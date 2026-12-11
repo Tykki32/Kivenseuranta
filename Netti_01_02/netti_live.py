@@ -51,7 +51,12 @@ YOUTUBE_OLETUS = "hnTTLqHr5x8"
 # ---------------------------------------------------------------------------------------------------------------------
 # LAHTEET
 # ---------------------------------------------------------------------------------------------------------------------
-YT_FORMAATTI = "bestvideo[protocol=https][vcodec^=avc1]/bestvideo[protocol=https]/bestvideo"       # oma testikoodi
+YT_FORMAATTI = "bestvideo[protocol=https][vcodec^=avc1]/bestvideo[protocol=https][vcodec!^=av01]/bestvideo[vcodec!^=av01]/bestvideo"       # oma testikoodi; AV1 vasta viimeisena (OpenCV:n FFmpeg ei pura sita)
+OPENCV_PROTOKOLLAT = ("http", "https", "m3u8", "m3u8_native")      # yt_dlp:n protokollat, joiden osoitteen OpenCV (FFmpeg) lukee suoraan; DASH-paloista (http_dash_segments, esim. juuri paattynyt lahetys) ei
+YT_LATAUS_VIDEO = "bestvideo[height<=1080][vcodec^=avc1]/bestvideo[height<=1080][vcodec^=vp09]/bestvideo[height<=1080][vcodec!^=av01]"     # tiedostoksi ladattavan videon kuva: H.264, muuten VP9, ei AV1
+YT_LATAUS_KANSIO = "lataukset"    # ladattu YouTube-video tulostiedostojen kansion alikansioon (oletus; --yt-lataus-kansio)
+YT_LATAUS_ILMOITUS_S = 15.0       # latauksen edistyminen lokiin enintaan nain usein (s)
+YT_LATAUS_RINNAKKAIN = 4          # DASH-paloja ladataan rinnakkain (yt-dlp -N): juuri paattyneen lahetyksen palat (noin 5 s videota / pala) tulevat muuten yksi kerrallaan
 
 
 YT_VALINTA_RUUTUJA = 12       # kalibrointikansion automaattinen valinta virrasta: mediaanikuva tasmalleen taman monesta ruudusta (haku virrassa on hidas)
@@ -109,9 +114,16 @@ def youtube_virta(ref, formaatti=YT_FORMAATTI):
     return t["url"], t["live"]
 
 
+def opencv_lukee(info):
+    """Voiko OpenCV (FFmpeg) lukea yt_dlp:n valitseman muodon osoitteen suoraan: tavallinen http(s)-tiedosto tai HLS (m3u8). Ei: DASH-palat (YouTube antaa vain niita esim. juuri paattyneesta
+    lahetyksesta, jota se viela kasittelee: osoite on palojen pohja tai manifesti, eika OpenCV:n FFmpeg tunne DASHia) eika AV1 (OpenCV:n FFmpeg ei pura sita ilman laitteistotukea)."""
+    protokolla = str(info.get("protocol") or "https")
+    return protokolla in OPENCV_PROTOKOLLAT and not info.get("fragments") and not str(info.get("vcodec") or "").startswith("av01")
+
+
 def youtube_tiedot(ref, formaatti=YT_FORMAATTI):
-    """YouTube-tunnus tai -osoite -> dict(url=virran URL, live=onko live, otsikko=videon nimi tai None). Sama kuin oma testikoodi: yt_dlp hakee virran osoitteen (ja samalla videon nimen; ei lisakutsua),
-    OpenCV (FFmpeg) lukee sen."""
+    """YouTube-tunnus tai -osoite -> dict(url=virran URL, live=onko live, otsikko=videon nimi tai None, luettava=voiko OpenCV lukea osoitteen suoraan (opencv_lukee), muoto=valittu muoto
+    lokiin). Sama kuin oma testikoodi: yt_dlp hakee virran osoitteen (ja samalla videon nimen; ei lisakutsua), OpenCV (FFmpeg) lukee sen."""
     try:
         import yt_dlp
     except ImportError:
@@ -132,10 +144,114 @@ def youtube_tiedot(ref, formaatti=YT_FORMAATTI):
             if info.get("height") and info["height"] > RUUTU_H:
                 print(f"Huom: virran korkeus {info['height']} px > {RUUTU_H}; ruudut pienennetaan (kalibrointi on tehty {RUUTU_W} x {RUUTU_H}). "
                       f"Kevyempi: --yt-formaatti 'bestvideo[height<={RUUTU_H}][protocol=https][vcodec^=avc1]/bestvideo[height<={RUUTU_H}]'", file=sys.stderr)
-            return dict(url=info["url"], live=bool(info.get("is_live")), otsikko=puhdista_otsikko(info.get("title")))
+            muoto = " ".join(str(x) for x in (info.get("format_id"), info.get("vcodec"), info.get("resolution"), info.get("protocol")) if x)
+            return dict(url=info["url"], live=bool(info.get("is_live")), otsikko=puhdista_otsikko(info.get("title")), luettava=opencv_lukee(info), muoto=muoto)
     except Exception as e:                                # yt_dlp.utils.DownloadError ym.
         raise SystemExit(f"YouTube-virran haku epaonnistui ({url}): {e}\n"
                          "Tarkista verkko, paivita yt-dlp (pip install -U yt-dlp) ja etta JavaScript-ajuri (deno) on asennettu.")
+
+
+def _tulosta(teksti):
+    print(teksti, flush=True)
+
+
+def yt_lataus_formaatti(video=YT_LATAUS_VIDEO, aani=True):
+    """yt_dlp-formaattivalitsin tiedostoksi ladattavalle videolle: kuva (video) ja aani yhdistettyna (vaatii ffmpegin), muuten pelkka kuva."""
+    return f"({video})+bestaudio[ext=m4a]/({video})+bestaudio/({video})" if aani else video
+
+
+def latauksen_edistyminen(tulosta=None, vali_s=YT_LATAUS_ILMOITUS_S, kello=time.monotonic):
+    """yt_dlp:n progress_hook: latauksen edistyminen lokiin enintaan vali_s sekunnin valein (yt_dlp:n oma edistymisrivi tulostuisi lokiin monta kertaa sekunnissa)."""
+    tulosta = tulosta or _tulosta
+    tila = dict(t=None)
+
+    def koukku(d):
+        if d.get("status") == "finished":
+            tulosta(f"  ladattu {os.path.basename(str(d.get('filename') or ''))} ({(d.get('total_bytes') or d.get('downloaded_bytes') or 0) / 1e9:.2f} Gt)")
+            tila["t"] = None
+            return
+        if d.get("status") != "downloading":
+            return
+        nyt = kello()
+        if tila["t"] is not None and nyt - tila["t"] < vali_s:
+            return
+        tila["t"] = nyt
+        ladattu = d.get("downloaded_bytes") or 0
+        koko = d.get("total_bytes") or d.get("total_bytes_estimate")
+        osat = [f"{ladattu / 1e9:.2f} / {koko / 1e9:.2f} Gt ({100.0 * ladattu / koko:.0f} %)" if koko else f"{ladattu / 1e9:.2f} Gt"]
+        if d.get("speed"):
+            osat.append(f"{d['speed'] / 1e6:.1f} Mt/s")
+        if d.get("eta") is not None:
+            osat.append(f"jaljella noin {max(1, round(d['eta'] / 60.0))} min")
+        tulosta("  YouTube-lataus: " + ", ".join(osat))
+    return koukku
+
+
+def lataa_youtube(ref, kansio, video=YT_LATAUS_VIDEO, ffmpeg=None, aani=True, tulosta=None):
+    """YouTube-video tiedostoksi kansio/yt_<tunnus>.mp4 (tai .mkv, jos aani ja kuva eivat sovi mp4:aan): kaytetaan, kun OpenCV ei voi lukea virtaa suoraan (opencv_lukee), esim. juuri paattynyt
+    lahetys, jonka YouTube antaa vain DASH-paloina. yt_dlp osaa ladata kaikki muodot. Valmista tiedostoa ei ladata uudelleen, ja keskeytynyt lataus jatkuu (esim. kontin uudelleenkaynnistyksen
+    jalkeen). Aani mukaan vain ffmpegin kanssa (yhdistaminen). Palauttaa tiedoston polun."""
+    tulosta = tulosta or _tulosta
+    try:
+        import yt_dlp
+    except ImportError:
+        raise SystemExit("yt_dlp puuttuu: pip install -U yt-dlp")
+    url = ref if ("youtube.com" in ref or "youtu.be" in ref) else f"https://www.youtube.com/watch?v={ref}"
+    os.makedirs(kansio, exist_ok=True)
+    aani = bool(aani and ffmpeg)
+    ydl_opts = {
+        "format": yt_lataus_formaatti(video, aani),
+        "outtmpl": os.path.join(kansio, "yt_%(id)s.%(ext)s"),
+        "merge_output_format": "mp4/mkv",
+        "noplaylist": True,
+        "noprogress": True,
+        "progress_hooks": [latauksen_edistyminen(tulosta)],
+        "concurrent_fragment_downloads": YT_LATAUS_RINNAKKAIN,
+        "js_runtimes": {"deno": {}},
+    }
+    if ffmpeg:
+        ydl_opts["ffmpeg_location"] = ffmpeg
+    keksit = na.keksitiedosto()
+    if keksit:
+        ydl_opts["cookiefile"] = keksit
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+    except Exception as e:                                # yt_dlp.utils.DownloadError ym.
+        raise SystemExit(f"YouTube-videon lataus epaonnistui ({url}): {e}\n"
+                         "Tarkista verkko ja levytila, paivita yt-dlp (pip install -U yt-dlp) ja etta JavaScript-ajuri (deno) on asennettu.")
+    polku = next((d.get("filepath") for d in (info.get("requested_downloads") or []) if d.get("filepath")), None) or info.get("filepath")
+    if not polku or not os.path.isfile(polku):
+        raise SystemExit(f"YouTube-videon lataus epaonnistui ({url}): ladattua tiedostoa ei loytynyt kansiosta {kansio}")
+    return polku
+
+
+def yt_lataus_kansio(a):
+    """Kansio, johon YouTube-video ladataan: --yt-lataus-kansio tai tulostiedostojen (--ulos / --csv) kansion alikansio YT_LATAUS_KANSIO (palvelimella jakokansio, ei kontin levykuva)."""
+    if a.yt_lataus_kansio:
+        return a.yt_lataus_kansio
+    ulos = a.ulos if a.ulos and a.ulos != "auto" else a.csv if a.csv and a.csv != "auto" else None
+    return os.path.join(os.path.dirname(os.path.abspath(ulos)) if ulos else os.getcwd(), YT_LATAUS_KANSIO)
+
+
+def youtube_tiedostoksi_tarvittaessa(a, tulosta=None):
+    """YouTube-lahde (--youtube): yt_dlp:n tiedot yhdella kutsulla (kalibrointikansion valinta kayttaa samoja). Jos video ei ole live eika OpenCV voi lukea sen osoitetta (opencv_lukee: esim. juuri
+    paattynyt lahetys, josta YouTube antaa vain DASH-paloja), video ladataan tiedostoksi ja ajetaan kuten tiedosto: a.lahde = ladattu tiedosto, a.youtube = None, a.youtube_ladattu = alkuperainen
+    tunnus (esilatauspuskuri ja kiri kuten YouTube-videolla). Palauttaa (yt-tiedot tai None, ladatun tiedoston polku tai None)."""
+    tulosta = tulosta or _tulosta
+    if not a.youtube or a.lahde or a.url:
+        return None, None
+    yt = youtube_tiedot(a.youtube, a.yt_formaatti)
+    if yt["live"] or yt["luettava"]:
+        return yt, None
+    kansio = yt_lataus_kansio(a)
+    tulosta(f"YouTube antaa taman videon muodossa, jota OpenCV ei lue suoraan ({yt['muoto'] or 'tuntematon muoto'}; esim. juuri paattynyt lahetys, jota YouTube viela kasittelee): "
+            f"video ladataan ensin tiedostoksi kansioon {kansio} (yt-dlp) ja analysoidaan sitten kuten tiedosto. Lataus voi kestaa minuutteja.")
+    t0 = time.time()
+    polku = lataa_youtube(a.youtube, kansio, ffmpeg=_etsi_ffmpeg(a.ffmpeg), aani=bool(a.ulos) and a.aani != "ei", tulosta=tulosta)       # aani vain tallenteeseen
+    tulosta(f"Ladattu {polku} ({os.path.getsize(polku) / 1e9:.2f} Gt, {(time.time() - t0) / 60.0:.1f} min)")
+    a.youtube_ladattu, a.lahde, a.youtube = a.youtube, polku, None
+    return yt, polku
 
 
 def valitse_aani(a, lahde):
@@ -169,6 +285,7 @@ class Lahde:
         self.alku_s, self.loppu_s = alku_s, loppu_s
         self.otsikko = None                                   # videon nimi (YouTube: yt_dlp antaa sen virran osoitteen mukana); tulostiedostojen nimiin ja selainnakymaan
         self.live = False
+        self.loppui = False                                   # lahde luettiin loppuun (tiedosto / VOD-virta: lukeminen paattyi videon loppuun, ei keskeytykseen)
         self.cap = None
         self.fps = 30.0
         self._avaa()
@@ -207,6 +324,7 @@ class Lahde:
             ok, fr = self.cap.read()
             if not ok:
                 if not self.live:
+                    self.loppui = True
                     return
                 virheita += 1                             # live: katko -> uudelleenavaus, enintaan 5 yritysta
                 if virheita > 5:
@@ -1129,7 +1247,7 @@ def aja_reaaliaika(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja, vahti=
     if vahti is not None:
         vahti.lisalaskurit.append(lambda: tilasto["piirretty"])
         vahti.kuvaus = jumin_tila
-    pitka_s = a.lataus if (a.youtube or a.url) and a.esilataus > 0 else 0.0              # virta: video ladataan jatkuvasti enintaan taman verran analyysin edelle
+    pitka_s = a.lataus if (a.youtube or a.url or getattr(a, "youtube_ladattu", None)) and a.esilataus > 0 else 0.0              # virta: video ladataan jatkuvasti enintaan taman verran analyysin edelle
     max_myohassa = a.max_myohassa if a.max_myohassa is not None else (0.8 if pitka_s <= 0 else min(6.0, max(0.8, a.viive - 3.0)))     # ruutu ohitetaan (ei analysoida), jos analyysi on taman verran myohassa
     piirtoa_tarvitaan = naytto is not None or kirjoittaja is not None
     pakkaus = concurrent.futures.ThreadPoolExecutor(2, thread_name_prefix="puskuri-pakkaus")     # cv2-kutsut vapauttavat GIL:n: rinnakkain analyysin kanssa
@@ -2126,6 +2244,10 @@ def main():
     ap.add_argument("--yt-formaatti", default=YT_FORMAATTI, help="yt_dlp-formaattivalitsin (oletus: oma testikoodi)")
     ap.add_argument("--lahde", help="videotiedosto")
     ap.add_argument("--url", help="suora virran osoite (http / https / rtsp / m3u8), luetaan kuten YouTube-virta")
+    ap.add_argument("--yt-lataus-kansio", default=None, help="YouTube-video, jota OpenCV ei voi lukea suoraan (esim. juuri paattynyt lahetys, jonka YouTube antaa vain DASH-paloina), ladataan ensin "
+                    f"tiedostoksi tahan kansioon ja ajetaan kuten tiedosto (kalibrointi ja aani tiedostosta, esilatauspuskuri ja kiri kuten YouTube-videolla). Oletus: tulostiedostojen kansion alikansio {YT_LATAUS_KANSIO}")
+    ap.add_argument("--yt-pida-lataus", action="store_true", help="ala poista ladattua YouTube-videota (--yt-lataus-kansio) ajon jalkeen; oletus: poistetaan, kun video on analysoitu loppuun "
+                    "(keskeytetyn ajon lataus jaa, ja seuraava ajo kayttaa sita uudelleen)")
     ap.add_argument("--kansio", default=None, help="kalibroinnit ja taustakuvat (kalibrointi_*.json, moodikuva_*[_puhdas].png, kivimalli_*.json, kierto_muoto_*.json). Oletus: tiedostolahde ja YouTube-video (ei live) kalibroidaan aina uudelleen kansioon tulokset_auto_<nimi> (--kalibrointi uusi; "
                     "kalibrointi_valinta.py), tai --kalibrointi valitse: sopiva vanha kansio valitaan automaattisesti (tulokset, tulokset_nettivideo2, ...); muulle lahteelle tulokset")
     ap.add_argument("--kalibrointi", choices=("uusi", "valitse"), default="uusi", help="ilman --kansio:ta: uusi (oletus) = video kalibroidaan aina uudelleen omista ruuduistaan (tiedosto noin 1 min, YouTube-video noin 0,5-2 min; vanhoja "
@@ -2193,6 +2315,8 @@ def main():
     ap.add_argument("--kello-loki", help="(testaus, vain --nopea) kirjoita kuvassa nakyvan kellon tila kerran sekunnissa CSV:hen: aika, kayva joukkue, kuluva aika, viimeisin heitto")
     a = ap.parse_args()
     asenna_sulkusignaali()
+    a.youtube_ladattu = None
+    yt, ladattu = youtube_tiedostoksi_tarvittaessa(a, tulosta=None if not a.hiljaa else (lambda teksti: None))     # YouTube-video, jota OpenCV ei lue suoraan -> tiedosto (a.lahde)
     cv_saikeet, cv_selitys = cv_saikeet_valinta(a.cv_saikeet, bool(a.nopea and a.lahde))
     if cv_saikeet is not None:
         cv2.setNumThreads(cv_saikeet)
@@ -2211,7 +2335,7 @@ def main():
             # (toinen kamera-asento tai kentta), tehdaan uusi kalibrointi suoraan virrasta kuten tiedostolle (kansio tulokset_auto_yt_<tunnus>); muu virta (--url): vain valinta
             import kalibrointi_valinta as kval
             try:
-                osoite, live = youtube_virta(a.youtube, a.yt_formaatti) if a.youtube else (a.url, False)
+                osoite, live = ((yt["url"], yt["live"]) if yt else youtube_virta(a.youtube, a.yt_formaatti)) if a.youtube else (a.url, False)
                 if live:
                     print("Huom: live-virralle kalibrointikansiota ei voi valita automaattisesti: kaytetaan kansiota tulokset (anna --kansio)", flush=True)
                 else:
@@ -2259,6 +2383,8 @@ def main():
               + ("" if "C++" in sovitin else f" ({ns.netti_fit_selitys()})"), flush=True)
     lahde = Lahde(tiedosto=a.lahde, youtube=a.youtube, alku_s=a.alku, loppu_s=a.loppu, yt_formaatti=a.yt_formaatti, url=a.url, dekoodaus_saikeet=a.dekoodaus_saikeet)
     an.fps = lahde.fps
+    if ladattu and yt:
+        lahde.otsikko = yt["otsikko"]                        # ladattu YouTube-video: nimi yt_dlp:lta kuten virrassa
     nimet_otsikolla(a, lahde.otsikko)                      # tulostiedostojen nimiin YouTube-videon nimi (--ulos, --csv; {otsikko}-paikka)
     if lahde.otsikko and not a.hiljaa:
         print(f"Video: {lahde.otsikko}", flush=True)
@@ -2302,6 +2428,22 @@ def main():
         vahti.sulje()
         if a.ulos and not a.hiljaa:
             print(f"kirjoitettu {a.ulos} ({kirjoittaja.n} ruutua)")
+    if ladattu:
+        poista_lataus(ladattu, lahde.loppui and not a.yt_pida_lataus, a.hiljaa)
+
+
+def poista_lataus(polku, poista, hiljaa=False):
+    """Ladattu YouTube-video (--yt-lataus-kansio) pois, kun se on analysoitu loppuun (poista); muuten se jaa (--yt-pida-lataus tai keskeytetty ajo: seuraava ajo kayttaa sita)."""
+    if not poista:
+        if not hiljaa:
+            print(f"Ladattu video jai talteen: {polku}", flush=True)
+        return
+    try:
+        os.remove(polku)
+        if not hiljaa:
+            print(f"Ladattu video poistettu (analysoitu loppuun): {polku}", flush=True)
+    except OSError as e:
+        print(f"Huom: ladattua videota {polku} ei voitu poistaa ({e})", file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":

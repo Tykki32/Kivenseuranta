@@ -3475,13 +3475,13 @@ def testaa_videon_nimi():
     try:
         EsiYDL.info = dict(url="https://palvelin/video.mp4", is_live=False, title="Matarmaa \x1b[31mSM-finaali\n2026", height=1080)
         t = nl.youtube_tiedot("hnTTLqHr5x8")
-        tarkista("youtube_tiedot: osoite, live ja nimi (ohjausmerkit pois) yhdella yt_dlp-kutsulla", t == dict(url="https://palvelin/video.mp4", live=False, otsikko="Matarmaa [31mSM-finaali 2026") and EsiYDL.url.endswith("watch?v=hnTTLqHr5x8"), str(t))
+        tarkista("youtube_tiedot: osoite, live ja nimi (ohjausmerkit pois) yhdella yt_dlp-kutsulla", t == dict(url="https://palvelin/video.mp4", live=False, otsikko="Matarmaa [31mSM-finaali 2026", luettava=True, muoto="") and EsiYDL.url.endswith("watch?v=hnTTLqHr5x8"), str(t))
         tarkista("youtube_virta: ennallaan (osoite, live)", nl.youtube_virta("hnTTLqHr5x8") == ("https://palvelin/video.mp4", False))
         for info_title in (None, "", "   ", 123, ["x"]):
             EsiYDL.info = dict(url="u", is_live=False, title=info_title)
             tarkista(f"youtube_tiedot: nimi {info_title!r} -> None", nl.youtube_tiedot("hnTTLqHr5x8")["otsikko"] is None)
         EsiYDL.info = dict(url="u")
-        tarkista("youtube_tiedot: nimi puuttuu kokonaan -> None, live epatosi", nl.youtube_tiedot("hnTTLqHr5x8") == dict(url="u", live=False, otsikko=None))
+        tarkista("youtube_tiedot: nimi puuttuu kokonaan -> None, live epatosi", nl.youtube_tiedot("hnTTLqHr5x8") == dict(url="u", live=False, otsikko=None, luettava=True, muoto=""))
         EsiYDL.info = dict(url="https://palvelin/live.m3u8", is_live=True, title="Live-lähetys 2026-01-01 12:00")
         l = nl.Lahde(youtube="hnTTLqHr5x8")
         tarkista("Lahde: YouTube-lahteella nimi ja live tulevat yt_dlp:lta", l.otsikko == "Live-lähetys 2026-01-01 12:00" and l.live is True)
@@ -3494,6 +3494,207 @@ def testaa_videon_nimi():
             sys.modules["yt_dlp"] = vanha_yt
     ohje = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "netti_live.py"), "--help"], capture_output=True, text=True, timeout=120).stdout
     tarkista("netti_live --help: --ulos ja --csv kertovat videon nimesta ja {otsikko}-paikasta", "{otsikko}" in ohje and "<videon nimi>" in ohje)
+
+
+def testaa_youtube_lataus():
+    print("YouTube-video, jota OpenCV ei lue suoraan (DASH-palat, AV1), ladataan tiedostoksi (opencv_lukee, YT_FORMAATTI, yt_lataus_formaatti, lataa_youtube, youtube_tiedostoksi_tarvittaessa)")
+    import argparse
+    import shutil
+    import subprocess
+    import tempfile
+    import types
+    import cv2
+    import netti_live as nl
+
+    # opencv_lukee: suora tiedosto ja HLS kelpaavat, DASH-palat ja AV1 eivat
+    tarkista("opencv_lukee: https / http / m3u8 H.264 tai VP9 -> luetaan suoraan", all(nl.opencv_lukee(dict(protocol=p, vcodec=v)) for p in ("https", "http", "m3u8", "m3u8_native") for v in ("avc1.640028", "vp9", None)))
+    tarkista("opencv_lukee: DASH-palat (juuri paattynyt lahetys) -> ei", not nl.opencv_lukee(dict(protocol="http_dash_segments", vcodec="avc1.640028"))
+             and not nl.opencv_lukee(dict(protocol="http_dash_segments_generator", vcodec="avc1.640028")) and not nl.opencv_lukee(dict(protocol="https", vcodec="avc1", fragments=[{"url": "x"}])))
+    tarkista("opencv_lukee: AV1 -> ei (OpenCV:n FFmpeg ei pura sita)", not nl.opencv_lukee(dict(protocol="https", vcodec="av01.0.08M.08")))
+    tarkista("opencv_lukee: protokolla puuttuu -> tavallinen osoite (kuten ennen)", nl.opencv_lukee(dict(url="u")))
+
+    # muodot kuten YouTube antoi juuri paattyneesta lahetyksesta (yt-dlp -F): kaikki kuvat DASH-paloina, H.264 / VP9 / AV1 joka koossa
+    def video(i, ext, w, h, vcodec, tbr, proto="http_dash_segments"):
+        return dict(format_id=str(i), ext=ext, width=w, height=h, fps=30, vcodec=vcodec, acodec="none", tbr=tbr, protocol=proto, url=f"https://manifest/{i}",
+                    fragments=[{"url": f"https://x/{i}/sq/0"}] if proto.startswith("http_dash") else None)
+
+    def aani(i, abr, codec):
+        return dict(format_id=str(i), ext="m4a", vcodec="none", acodec=codec, abr=abr, tbr=abr, protocol="http_dash_segments", url=f"https://manifest/{i}", fragments=[{"url": f"https://x/{i}/sq/0"}])
+    dash = [aani(139, 64, "mp4a.40.5"), aani(140, 144, "mp4a.40.2")]
+    for (h, w), (i_avc, avc, t_avc), (i_vp9, t_vp9), (i_av1, av1) in zip(
+            ((144, 256), (240, 426), (360, 640), (480, 854), (720, 1280), (1080, 1920)),
+            ((160, "avc1.42C00B", 192), (133, "avc1.4D4015", 419), (134, "avc1.4D401E", 773), (135, "avc1.4D401F", 1077), (136, "avc1.4D401F", 2187), (137, "avc1.640028", 4200)),
+            ((278, 111), (242, 121), (243, 237), (244, 528), (247, 733), (248, 2896)),
+            ((394, "av01.0.00M.08"), (395, "av01.0.00M.08"), (396, "av01.0.01M.08"), (397, "av01.0.04M.08"), (398, "av01.0.05M.08"), (399, "av01.0.08M.08"))):
+        dash += [video(i_avc, "mp4", w, h, avc, t_avc), video(i_vp9, "webm", w, h, "vp9", t_vp9), video(i_av1, "mp4", w, h, av1, t_vp9)]
+    for f in dash:
+        if f.get("fragments") is None:
+            f.pop("fragments")
+
+    def https(fs):
+        return [{k: v for k, v in dict(f, protocol="https").items() if k != "fragments"} for f in fs]
+    try:
+        import yt_dlp
+    except ImportError:
+        yt_dlp = None
+    if yt_dlp is None:
+        print("  (yt_dlp puuttuu: muodon valinnan testit ohitetaan)")
+    else:
+        def valitse(formaatti, muodot):
+            """yt_dlp:n oma muodon kasittely (lajittelu ja valinta) ilman verkkoa: (format_id, valitun tiedot)."""
+            with yt_dlp.YoutubeDL(dict(format=formaatti, quiet=True, no_warnings=True, merge_output_format="mp4/mkv", simulate=True, skip_download=True)) as ydl:
+                info = ydl.process_ie_result(dict(id="pYJJTMWInyA", title="peli", extractor="youtube", extractor_key="Youtube", webpage_url="https://www.youtube.com/watch?v=pYJJTMWInyA",
+                                                  formats=[dict(f) for f in muodot]), download=False)
+            return info.get("format_id"), info
+        fid, info = valitse(nl.YT_FORMAATTI, https(dash))
+        tarkista("YT_FORMAATTI: tavallinen video (https) -> 1080p H.264 kuten ennen (137), luetaan suoraan", fid == "137" and nl.opencv_lukee(info), str(fid))
+        fid, info = valitse(nl.YT_FORMAATTI, https([f for f in dash if not str(f["vcodec"]).startswith("avc1")]))
+        tarkista("YT_FORMAATTI: ei H.264:aa -> VP9, ei AV1:ta (ennen valittiin AV1, jota OpenCV ei pura)", fid == "248" and nl.opencv_lukee(info), str(fid))
+        fid, info = valitse(nl.YT_FORMAATTI, dash)
+        tarkista("YT_FORMAATTI: vain DASH-palat (juuri paattynyt lahetys) -> valinta ei ole AV1, mutta OpenCV ei lue sita -> ladataan tiedostoksi", fid in ("137", "248") and not nl.opencv_lukee(info), str(fid))
+        live = [dict(format_id=str(i), ext="mp4", width=w, height=h, fps=30, vcodec="avc1.4D401F", acodec="none", tbr=t, protocol="m3u8_native", url=f"https://live/{i}.m3u8")
+                for i, w, h, t in ((94, 854, 480, 1000), (95, 1280, 720, 2500), (96, 1920, 1080, 4500))]
+        fid, info = valitse(nl.YT_FORMAATTI, live)
+        tarkista("YT_FORMAATTI: live (HLS) -> 1080p HLS kuten ennen, luetaan suoraan", fid == "96" and nl.opencv_lukee(info), str(fid))
+        fid, _ = valitse(nl.yt_lataus_formaatti(), dash)
+        tarkista("yt_lataus_formaatti: lataus DASH-paloista -> 1080p H.264 + m4a-aani (137+140)", fid == "137+140", str(fid))
+        fid, _ = valitse(nl.yt_lataus_formaatti(aani=False), dash)
+        tarkista("yt_lataus_formaatti: ilman aanta (ei ffmpegia / ei tallennetta) -> pelkka kuva 137", fid == "137", str(fid))
+        fid, _ = valitse(nl.yt_lataus_formaatti(), [f for f in dash if not str(f["vcodec"]).startswith("avc1")])
+        tarkista("yt_lataus_formaatti: ei H.264:aa -> VP9 + aani, ei AV1:ta", fid == "248+140", str(fid))
+        fid, _ = valitse(nl.yt_lataus_formaatti(), [dict(f, height=2160, width=3840) if f["format_id"] == "248" else f for f in dash if not str(f["vcodec"]).startswith("avc1")])
+        tarkista("yt_lataus_formaatti: enintaan 1080p (4K VP9 ohitetaan)", fid == "247+140", str(fid))
+
+    # latauksen edistyminen lokiin harvakseltaan
+    rivit, kello = [], [100.0]
+    koukku = nl.latauksen_edistyminen(rivit.append, vali_s=15.0, kello=lambda: kello[0])
+    koukku(dict(status="downloading", downloaded_bytes=1.0e9, total_bytes=4.0e9, speed=12.0e6, eta=250))
+    kello[0] += 5.0
+    koukku(dict(status="downloading", downloaded_bytes=1.1e9, total_bytes=4.0e9))
+    kello[0] += 11.0
+    koukku(dict(status="downloading", downloaded_bytes=1.5e9, total_bytes_estimate=4.0e9))
+    koukku(dict(status="finished", filename="/x/yt_a.f137.mp4", total_bytes=4.0e9))
+    tarkista("latauksen_edistyminen: rivi enintaan 15 s valein (koko, prosentti, nopeus, arvio) ja valmis-rivi", len(rivit) == 3 and "1.00 / 4.00 Gt (25 %)" in rivit[0] and "12.0 Mt/s" in rivit[0]
+             and "noin 4 min" in rivit[0] and "(38 %)" in rivit[1] and "yt_a.f137.mp4" in rivit[2], str(rivit))
+
+    # lataa_youtube ja youtube_tiedostoksi_tarvittaessa korvatulla yt_dlp-moduulilla (ei verkkoa)
+    class EsiYDL:
+        info = {}
+        opts = []
+        lataukset = []
+
+        def __init__(self, opts):
+            EsiYDL.opts.append(opts)
+            self.o = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *e):
+            return False
+
+        def extract_info(self, url, download=False):
+            if not download:
+                return dict(EsiYDL.info)
+            EsiYDL.lataukset.append(url)
+            polku = self.o["outtmpl"].replace("%(id)s", "pYJJTMWInyA").replace("%(ext)s", "mp4")
+            with open(polku, "wb") as f:
+                f.write(b"video")
+            return dict(EsiYDL.info, requested_downloads=[dict(filepath=polku)])
+    esi = types.ModuleType("yt_dlp")
+    esi.YoutubeDL = EsiYDL
+    vanha_yt = sys.modules.get("yt_dlp")
+    sys.modules["yt_dlp"] = esi
+    kansio = tempfile.mkdtemp(prefix="yt_lataus_")
+    vanha_keksit = os.environ.pop("YTDLP_KEKSIT", None)
+    try:
+        polku = nl.lataa_youtube("pYJJTMWInyA", os.path.join(kansio, "lataukset"), ffmpeg="/usr/bin/ffmpeg", aani=True, tulosta=lambda t: None)
+        o = EsiYDL.opts[-1]
+        tarkista("lataa_youtube: tiedosto kansioon yt_<tunnus>.mp4, aani mukana ffmpegin kanssa, muodot yhdistetaan mp4:aan (tai mkv)",
+                 polku == os.path.join(kansio, "lataukset", "yt_pYJJTMWInyA.mp4") and os.path.isfile(polku) and o["format"] == nl.yt_lataus_formaatti(aani=True)
+                 and o["merge_output_format"] == "mp4/mkv" and o["ffmpeg_location"] == "/usr/bin/ffmpeg" and o["concurrent_fragment_downloads"] == nl.YT_LATAUS_RINNAKKAIN and EsiYDL.lataukset[-1].endswith("watch?v=pYJJTMWInyA") and o["noprogress"], str(o))
+        nl.lataa_youtube("pYJJTMWInyA", kansio, ffmpeg=None, aani=True, tulosta=lambda t: None)
+        tarkista("lataa_youtube: ilman ffmpegia pelkka kuva (yhdistaminen vaatisi ffmpegin)", EsiYDL.opts[-1]["format"] == nl.YT_LATAUS_VIDEO and "ffmpeg_location" not in EsiYDL.opts[-1])
+
+        class TyhjaYDL(EsiYDL):
+            def extract_info(self, url, download=False):
+                return dict(requested_downloads=[dict(filepath=os.path.join(kansio, "ei_ole.mp4"))])
+        esi.YoutubeDL = TyhjaYDL
+        try:
+            nl.lataa_youtube("pYJJTMWInyA", kansio, tulosta=lambda t: None)
+            tarkista("lataa_youtube: puuttuva tiedosto -> selkea virhe", False)
+        except SystemExit as e:
+            tarkista("lataa_youtube: puuttuva tiedosto -> selkea virhe", "ladattua tiedostoa ei loytynyt" in str(e), str(e))
+        esi.YoutubeDL = EsiYDL
+
+        def argumentit(**k):
+            d = dict(youtube="pYJJTMWInyA", lahde=None, url=None, yt_formaatti=nl.YT_FORMAATTI, yt_lataus_kansio=None, ulos=os.path.join(kansio, "kivenseuranta_x.mp4"), csv="auto",
+                     ffmpeg=None, aani="auto", youtube_ladattu=None)
+            d.update(k)
+            return argparse.Namespace(**d)
+        tarkista("yt_lataus_kansio: tulostiedostojen kansion alikansio lataukset (palvelin: jakokansio)", nl.yt_lataus_kansio(argumentit()) == os.path.join(kansio, "lataukset"))
+        tarkista("yt_lataus_kansio: --ulos auto ja --csv auto -> nykyinen kansio / lataukset; --yt-lataus-kansio voittaa",
+                 nl.yt_lataus_kansio(argumentit(ulos="auto")) == os.path.join(os.getcwd(), "lataukset") and nl.yt_lataus_kansio(argumentit(yt_lataus_kansio="/oma")) == "/oma")
+
+        n0 = len(EsiYDL.lataukset)
+        EsiYDL.info = dict(url="https://palvelin/video.mp4", protocol="https", vcodec="avc1.640028", is_live=False, title="Peli")
+        a = argumentit()
+        yt, ladattu = nl.youtube_tiedostoksi_tarvittaessa(a, tulosta=lambda t: None)
+        tarkista("youtube_tiedostoksi_tarvittaessa: tavallinen video -> virta kuten ennen (ei latausta)", ladattu is None and yt["luettava"] and a.youtube == "pYJJTMWInyA" and a.lahde is None and len(EsiYDL.lataukset) == n0)
+        EsiYDL.info = dict(url="https://live/96.m3u8", protocol="m3u8_native", vcodec="avc1.4D401F", is_live=True, title="Live")
+        a = argumentit()
+        yt, ladattu = nl.youtube_tiedostoksi_tarvittaessa(a, tulosta=lambda t: None)
+        tarkista("youtube_tiedostoksi_tarvittaessa: live -> virta kuten ennen", ladattu is None and yt["live"] and a.youtube == "pYJJTMWInyA" and len(EsiYDL.lataukset) == n0)
+        EsiYDL.info = dict(url="https://manifest/137", protocol="http_dash_segments", vcodec="avc1.640028", format_id="137", resolution="1920x1080", is_live=False, title="Peli \x1b[31m2026",
+                           fragments=[{"url": "x"}])
+        rivit = []
+        a = argumentit()
+        yt, ladattu = nl.youtube_tiedostoksi_tarvittaessa(a, tulosta=rivit.append)
+        tarkista("youtube_tiedostoksi_tarvittaessa: DASH-palat -> video ladataan ja ajetaan tiedostona (a.lahde), YouTube-tunnus talteen (esilatauspuskuri ja kiri)",
+                 ladattu == os.path.join(kansio, "lataukset", "yt_pYJJTMWInyA.mp4") and a.lahde == ladattu and a.youtube is None and a.youtube_ladattu == "pYJJTMWInyA"
+                 and yt["otsikko"] == "Peli [31m2026" and not yt["luettava"] and len(EsiYDL.lataukset) == n0 + 1, f"{ladattu} {vars(a)} {yt}")
+        tarkista("youtube_tiedostoksi_tarvittaessa: lokiin syy, muoto ja kansio", any("137 avc1.640028 1920x1080 http_dash_segments" in r and "ladataan ensin tiedostoksi" in r for r in rivit), str(rivit))
+        tarkista("youtube_tiedostoksi_tarvittaessa: aani ladataan vain tallenteeseen (ei --ulos -> pelkka kuva)",
+                 nl.youtube_tiedostoksi_tarvittaessa(argumentit(ulos=None), tulosta=lambda t: None)[1] is not None and EsiYDL.opts[-1]["format"] == nl.YT_LATAUS_VIDEO)
+        n1 = len(EsiYDL.opts)
+        tarkista("youtube_tiedostoksi_tarvittaessa: tiedosto tai --url -> ei yt_dlp-kutsua", nl.youtube_tiedostoksi_tarvittaessa(argumentit(lahde="x.mp4")) == (None, None)
+                 and nl.youtube_tiedostoksi_tarvittaessa(argumentit(youtube=None, url="http://x/y.m3u8")) == (None, None) and len(EsiYDL.opts) == n1)
+    finally:
+        if vanha_yt is None:
+            sys.modules.pop("yt_dlp", None)
+        else:
+            sys.modules["yt_dlp"] = vanha_yt
+        if vanha_keksit is not None:
+            os.environ["YTDLP_KEKSIT"] = vanha_keksit
+
+    # poista_lataus ja Lahde.loppui: ladattu video poistetaan vain, kun se on luettu loppuun
+    try:
+        p = os.path.join(kansio, "poisto.mp4")
+        open(p, "wb").close()
+        nl.poista_lataus(p, False, hiljaa=True)
+        sailyi = os.path.isfile(p)
+        nl.poista_lataus(p, True, hiljaa=True)
+        tarkista("poista_lataus: keskeytetty ajo / --yt-pida-lataus -> jaa, loppuun analysoitu -> poistetaan", sailyi and not os.path.exists(p))
+        vp = os.path.join(kansio, "lyhyt.avi")
+        w = cv2.VideoWriter(vp, cv2.VideoWriter_fourcc(*"MJPG"), 30.0, (64, 36))
+        for i in range(6):
+            w.write(np.full((36, 64, 3), 40 * i, np.uint8))
+        w.release()
+        nl_vanha_tulostus = sys.stderr
+        sys.stderr = open(os.devnull, "w")
+        try:
+            l1 = nl.Lahde(tiedosto=vp)
+            kesken = [f for f, _ in zip(range(3), l1.ruudut())]
+            l2 = nl.Lahde(tiedosto=vp)
+            kaikki = [f for f, _ in l2.ruudut()]
+        finally:
+            sys.stderr.close()
+            sys.stderr = nl_vanha_tulostus
+        tarkista("Lahde.loppui: tosi vasta kun tiedosto on luettu loppuun (kesken lopetettu -> epatosi)", len(kesken) == 3 and not l1.loppui and kaikki == list(range(6)) and l2.loppui, f"{kesken} {kaikki}")
+    finally:
+        shutil.rmtree(kansio, ignore_errors=True)
+    ohje = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "netti_live.py"), "--help"], capture_output=True, text=True, timeout=120).stdout
+    tarkista("netti_live --help: --yt-lataus-kansio ja --yt-pida-lataus", "--yt-lataus-kansio" in ohje and "--yt-pida-lataus" in ohje)
 
 
 def testaa_kuvan_reuna():
@@ -3538,7 +3739,7 @@ def testaa_kuvan_reuna():
 
 
 def main():
-    for t in (testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_kalibroinnin_tarkistus, testaa_videon_luku, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_pelaajatilasto, testaa_kuvan_reuna):
+    for t in (testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_kalibroinnin_tarkistus, testaa_videon_luku, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
         t()
     print()
     if VIRHEITA:
