@@ -602,6 +602,153 @@ def testaa_videon_luku():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def testaa_hackin_tausta():
+    print("kalibrointi_netti: hackin tausta puhtaaksi (moodikuva vahintaan 2 min, lisaa kunnes hackissa ei ole kivea eika heittajaa), live-virran luku")
+    import contextlib
+    import io
+    import json
+    import shutil
+    import tempfile
+    import time
+    import cv2
+    import kalibrointi_netti as kn
+    projekti = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    rng = np.random.default_rng(11)
+    JAA = np.array([212, 208, 205], np.float32)
+    # laatikon kuvaus: hack_leike_ruudusta = kierretyn puoliskon pala, laatikko kuvan sisalla ja hackin kohdalla
+    kal = {p: json.load(open(os.path.join(projekti, "tulokset", f"kalibrointi_{p}.json"))) for p in ("vasen", "oikea")}
+    ruutu = rng.integers(0, 256, (1080, 1920, 3), dtype=np.uint8)
+    for p in ("vasen", "oikea"):
+        box = kn.hack_laatikko(kal[p])
+        x, y, w, h = kn.PUOLET[p]
+        kierretty = cv2.rotate(ruutu[y:y + h, x:x + w], cv2.ROTATE_90_COUNTERCLOCKWISE)
+        x0, y0, x1, y1 = box
+        tarkista(f"hack_leike_ruudusta ({p}) = kierretyn puoliskon pala {box}", 0 <= x0 < x1 <= kierretty.shape[1] and 0 <= y0 < y1 <= kierretty.shape[0]
+                 and bool(np.array_equal(kn.hack_leike_ruudusta(ruutu, p, box), kierretty[y0:y1, x0:x1])))
+        s_px = kn.hack_skaala(kal[p])
+        ala = (x1 - x0) * (y1 - y0) / s_px ** 2
+        tarkista(f"hack_laatikko ({p}): ala {ala:.0f} cm2 noin X- ja Y-valin tulo (vahintaan, korkeus ja marginaali lisaavat)",
+                 1.0 <= ala / ((kn.HACK_TAUSTA_X_CM[1] - kn.HACK_TAUSTA_X_CM[0]) * (kn.HACK_TAUSTA_Y_CM[1] - kn.HACK_TAUSTA_Y_CM[0])) <= 3.0, f"skaala {s_px:.2f} px/cm")
+
+    # hack_tila synteettisilla leikkeilla (skaala 1 px/cm: ala px = cm2)
+    def leike(kivi=False, kahva=False, viiva=False, kumi=True):
+        k = np.clip(JAA + rng.normal(0, 3, (140, 220, 3)), 0, 255)
+        if kumi:
+            k[20:40, 30:60] = (25, 25, 25)                                   # hackin kumi: ei koskaan jaata
+        if kivi:
+            cv2.circle(k, (120, 70), 38, (95, 95, 100), -1)                    # kiven runko ~4500 cm2
+        if kahva:
+            k[60:80, 105:135] = (0, 200, 235)                                  # keltainen kahva 600 cm2
+        if viiva:
+            k[100:103, :] = (60, 60, 60)                                       # 3 px:n viiva (harja, varjo)
+        return k.astype(np.uint8)
+    n = 24
+    t60 = kn.hack_tila([leike(kivi=i < 0.6 * n) for i in range(n)], 1.0)
+    t25 = kn.hack_tila([leike(kivi=i < 0.25 * n) for i in range(n)], 1.0)
+    tarkista("hack_tila: kivi hackissa 60 %:ssa ruuduista (jaa nakyy lopuissa) -> ei puhdas", not t60["ok"] and t60["ala_cm2"] > 3000 and abs(t60["peitto"] - 0.6) < 0.1, kn._hack_selitys(t60))
+    tarkista("hack_tila: kivi 25 %:ssa ruuduista -> puhdas, mediaanissa jaata kiven kohdalla", t25["ok"] and float(np.abs(t25["mediaani"][70, 120].astype(np.float32) - JAA).max()) < 15, kn._hack_selitys(t25))
+    tv = kn.hack_tila([leike(viiva=i % 3 != 0) for i in range(n)], 1.0)
+    tarkista("hack_tila: kapea viiva peitossa 2/3:ssa ruuduista -> avataan pois, puhdas", tv["ok"], kn._hack_selitys(tv))
+    tk = kn.hack_tila([leike(kivi=True, kahva=True) for _ in range(n)], 1.0)
+    tarkista("hack_tila: kivi koko ajan paikallaan (jaata ei nay) -> mediaanin kahva loytyy, ei puhdas", not tk["ok"] and tk["kahvat"] and tk["kahvat"][0][0] == "keltainen", kn._hack_selitys(tk))
+    t0 = kn.hack_tila([leike() for _ in range(n)], 1.0)
+    tarkista("hack_tila: tyhja hack (kumi ei koskaan jaata) -> puhdas", t0["ok"] and t0["ala_cm2"] < 50, kn._hack_selitys(t0))
+
+    # puhdista_hack: oikean paan hackissa kivi (ja kahva) videon 95 ensimmaista sekuntia (19 ruutua) -> luetaan lisaa, kunnes kivi on alle 1/3:ssa ruuduista (300 s: 19 / 60), hackin alue moodikuvaan ilman kivea
+    laatikot = {p: kn.hack_laatikko(kal[p]) for p in ("vasen", "oikea")}
+    pohja = np.clip(JAA + rng.normal(0, 3, (1080, 1920, 3)), 0, 255).astype(np.float32)
+
+    def ruutu_ajassa(t):
+        r = np.clip(pohja + rng.normal(0, 2, pohja.shape), 0, 255).astype(np.uint8)
+        x, y, w, h = kn.PUOLET["oikea"]
+        kierretty = cv2.rotate(r[y:y + h, x:x + w], cv2.ROTATE_90_COUNTERCLOCKWISE)
+        x0, y0, x1, y1 = laatikot["oikea"]
+        cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+        cv2.rectangle(kierretty, (x0 + 5, cy - 30), (x0 + 15, cy - 20), (20, 20, 20), -1)          # hackin kumit: paikallaan, ei jaata
+        cv2.rectangle(kierretty, (x0 + 5, cy + 20), (x0 + 15, cy + 30), (20, 20, 20), -1)
+        if t < 95.0:
+            cv2.circle(kierretty, (cx, cy), 14, (95, 95, 100), -1)
+            cv2.rectangle(kierretty, (cx - 4, cy - 9), (cx + 4, cy + 9), (0, 200, 235), -1)
+        r[y:y + h, x:x + w] = cv2.rotate(kierretty, cv2.ROTATE_90_CLOCKWISE)
+        return r
+
+    class Lukija:
+        haettava = False
+
+        def __init__(self):
+            self.kutsut = []
+
+        def lue(self, t0, t1, kasittele, vali_s=kn.TAUSTA_VALI_S):
+            self.kutsut.append((t0, t1))
+            return [kasittele(ruutu_ajassa(t)) for t in np.arange(t0, t1 - 1e-9, vali_s)]
+    tmp = tempfile.mkdtemp()
+    try:
+        for p in ("vasen", "oikea"):
+            shutil.copy2(os.path.join(projekti, "tulokset", f"kalibrointi_{p}.json"), tmp)
+        kierretyt = {p: [] for p in ("vasen", "oikea")}
+        for t in np.arange(0.0, kn.TAUSTA_MIN_S, kn.TAUSTA_VALI_S):
+            r = ruutu_ajassa(t)
+            for p in ("vasen", "oikea"):
+                x, y, w, h = kn.PUOLET[p]
+                kierretyt[p].append(cv2.rotate(r[y:y + h, x:x + w], cv2.ROTATE_90_COUNTERCLOCKWISE))
+        alku = {}
+        for p in ("vasen", "oikea"):
+            alku[p] = np.median(np.stack(kierretyt[p], axis=0), axis=0).astype(np.uint8)
+            cv2.imwrite(os.path.join(tmp, f"moodikuva_{p}.png"), alku[p])
+        x0, y0, x1, y1 = laatikot["oikea"]
+        cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+        tarkista("(testin oletus) 2 minuutin moodikuvassa kivi oikean paan hackissa", float(np.abs(alku["oikea"][cy, cx].astype(np.float32) - JAA).max()) > 60)
+        luk = Lukija()
+        rivit = []
+        tila = kn.puhdista_hack(luk, ("vasen", "oikea"), tmp, kierretyt, kn.TAUSTA_MIN_S, tulosta=rivit.append)
+        uusi_o = cv2.imread(os.path.join(tmp, "moodikuva_oikea.png"))
+        uusi_v = cv2.imread(os.path.join(tmp, "moodikuva_vasen.png"))
+        tarkista("puhdista_hack: vasen puhdas heti, oikea luetaan minuutti kerrallaan lisaa 300 s:iin (kivi alle 1/3:ssa ruuduista)",
+                 tila["vasen"]["ok"] and tila["oikea"]["ok"] and luk.kutsut == [(120.0, 180.0), (180.0, 240.0), (240.0, 300.0)] and tila["oikea"]["n"] == 60, f"{luk.kutsut} n {tila['oikea']['n']}")
+        tarkista("puhdista_hack: oikean hackin alue kirjoitettu moodikuvaan ilman kivea, kumit sailyvat, muu kuva ennallaan",
+                 float(np.abs(uusi_o[cy, cx].astype(np.float32) - JAA).max()) < 15 and int(uusi_o[cy - 25, x0 + 10].max()) < 60
+                 and bool(np.array_equal(uusi_o[:y0 - 15], alku["oikea"][:y0 - 15])) and bool(np.array_equal(uusi_v, alku["vasen"])))
+        tarkista("puhdista_hack: loki kertoo kahvan, lisaruudut ja kirjoituksen", any("kiven kahva" in r for r in rivit) and any("kirjoitettu moodikuvaan" in r for r in rivit)
+                 and not any("VAROITUS" in r for r in rivit), " | ".join(rivit[:2]))
+        # aikaraja: lisaruutuja ei lueta, moodikuva ennallaan, varoitus
+        cv2.imwrite(os.path.join(tmp, "moodikuva_oikea.png"), alku["oikea"])
+        luk = Lukija()
+        rivit = []
+        tila = kn.puhdista_hack(luk, ("vasen", "oikea"), tmp, kierretyt, kn.TAUSTA_MIN_S, tulosta=rivit.append, takaraja=time.monotonic() - 1.0)
+        tarkista("puhdista_hack: aikaraja ylittynyt -> ei lisaruutuja, moodikuva ennallaan, VAROITUS", luk.kutsut == [] and not tila["oikea"]["ok"]
+                 and bool(np.array_equal(cv2.imread(os.path.join(tmp, "moodikuva_oikea.png")), alku["oikea"])) and any("VAROITUS: hackin tausta (oikea)" in r for r in rivit))
+        # kalibroi_puoli poistaa vanhan netti_tausta.py:n korjauksen (_puhdas), koska se kuului edelliseen moodikuvaan
+        cv2.imwrite(os.path.join(tmp, "moodikuva_vasen_puhdas.png"), alku["vasen"])
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                kn.kalibroi_puoli(None, "vasen", tmp, moodi=(np.zeros((960, 890, 3), np.uint8), 5))
+        except RuntimeError:
+            pass
+        tarkista("kalibroi_puoli: vanha moodikuva_<puoli>_puhdas.png poistetaan", not os.path.exists(os.path.join(tmp, "moodikuva_vasen_puhdas.png")))
+
+        # VirtaLukija (live: eteenpain) antaa samat ruudut kuin HakuLukija (haku); videon loppu
+        polku = os.path.join(tmp, "v.avi")
+        kirj = cv2.VideoWriter(polku, cv2.VideoWriter_fourcc(*"MJPG"), 30.0, (1920, 1080))
+        for i in range(40):
+            kirj.write(np.full((1080, 1920, 3), 3 * i, np.uint8))
+        kirj.release()
+        cap = cv2.VideoCapture(polku)
+        jarjestys = [int(cap.read()[1].mean()) for _ in range(40)]                           # ruudut perakkain luettuina (MJPG muuttaa harmaasavya hieman)
+        cap.release()
+        haku, virta = kn.HakuLukija(polku), kn.VirtaLukija(polku)
+        try:
+            a = haku.lue(0.0, 0.6, lambda k: int(k.mean()), vali_s=0.1)
+            b = virta.lue(0.0, 0.6, lambda k: int(k.mean()), vali_s=0.1)
+            c = virta.lue(0.6, 2.0, lambda k: int(k.mean()), vali_s=0.2)
+        finally:
+            virta.sulje()
+        tarkista("VirtaLukija: samat ruudut kuin HakuLukija (0, 3, 6, ... 15)", a == b == [jarjestys[i] for i in (0, 3, 6, 9, 12, 15)], f"{a} {b}")
+        tarkista("VirtaLukija: jatkaa eteenpain ja pysahtyy videon loppuun (ruudut 18, 24, 30, 36; tiedostoa ei avata uudelleen alusta)",
+                 c == [jarjestys[i] for i in (18, 24, 30, 36)] and virta.loppu, str(c))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def _heitto_hog_kohoumalla(rng, kohouma_cm=3.5, tyonto_loppu=None, v0=2.1, ruutuja_pois=0.17):
     """Synteettinen heittopaan rata (t, X, Y): nopeus v0 - 0,065 t (m/s), vapaa lento; hog-viivalla (Y = 635, puolileveys 40 cm) mitattuun Y:hyn lisataan kolmionmuotoinen kohouma kohouma_cm
     (B-sovituksen Y-harha: nopeus nousee ja laskee takaisin, mika nayttaa tyonnon loppuna; paikka palaa ennalleen). tyonto_loppu: kivea tyonnetaan (+0,6 m/s2) tahan Y:hyn asti, ei kohoumaa
@@ -674,6 +821,11 @@ def testaa_harva_rata():
             tarkista(f"{nimi}: ei poikkeusta", ok)
         except Exception as e:                                                                     # noqa: BLE001
             tarkista(f"{nimi}: ei poikkeusta", False, repr(e))
+
+
+def kalibrointivaroitus_tekstissa(selitys):
+    """netti_live.kalibrointivaroitus antaa VAROITUS-rivin tasta selityksesta (sama ehto; netti_live tuodaan raskaasti, joten ehto toistetaan)."""
+    return "ei sovi" in selitys or ("epaonnistui" in selitys and "sopii videoon" not in selitys)
 
 
 def testaa_kalibroinnin_valinta():
@@ -800,6 +952,36 @@ def testaa_kalibroinnin_valinta():
             k, sel = kv.valitse(virta, projekti=tmp, luo=True, nimi="yt_vanha", uusi=True, tulosta=lambda *a: None)
             tarkista("vanhojen kansioiden vertailu epaonnistuu (virta ei aukea): tulokset ja selitys, ei poikkeusta", os.path.basename(k) == "tulokset" and "vertailu epaonnistui" in sel, sel)
 
+            # live-virta: kalibroidaan aina uudelleen eteenpain luetuista ruuduista; vanhoja kansioita ei mitata (virrasta ei voi hakea), epaonnistuessa tulokset
+            elavat = []
+
+            def live_kalibroi(tulos):
+                def kalibroi(video, ulos, pohja=None, koko_video=0, tulosta=print, aikaraja_s=None, live=False):
+                    elavat.append((os.path.basename(ulos), aikaraja_s, live))
+                    if tulos == 0:
+                        os.makedirs(ulos, exist_ok=True)
+                        for t in kv.TARVITTAVAT:
+                            open(os.path.join(ulos, t), "w").close()
+                    return tulos
+                return kalibroi
+            ei_mittausta = (lambda *a, **k: (_ for _ in ()).throw(AssertionError("live-virtaa mitattiin")))
+            kh2.referenssi, tk2.siirtymat = ei_mittausta, ei_mittausta
+            uk.kalibroi_video = live_kalibroi(0)
+            tulosteet = []
+            k, sel = kv.valitse(virta, projekti=tmp, luo=True, nimi="yt_live1", aikaraja_s=900, live=True, tulosta=tulosteet.append)
+            tarkista("live: uusi kalibrointi virrasta (live = True, aikaraja), kansio tulokset_auto_<nimi>, vanhoja ei mitata",
+                     elavat == [("tulokset_auto_yt_live1", 900, True)] and os.path.basename(k) == "tulokset_auto_yt_live1" and "kalibroitu automaattisesti" in sel
+                     and any("live-virrasta: 2-10 min" in x for x in tulosteet), f"{elavat} {sel} {tulosteet}")
+            uk.kalibroi_video = live_kalibroi(1)
+            k, sel = kv.valitse(virta, projekti=tmp, luo=True, nimi="yt_live2", aikaraja_s=900, live=True, tulosta=lambda *a: None)
+            tarkista("live: kalibrointi epaonnistuu -> kansio tulokset ja selitys (ei vanhojen kansioiden mittausta)", os.path.basename(k) == "tulokset" and "live-virrasta epaonnistui" in sel
+                     and kalibrointivaroitus_tekstissa(sel), sel)
+            uk.kalibroi_video = esi_kalibroi(0)                                                     # vanha moduuli: ei live-parametria
+            k, sel = kv.valitse(virta, projekti=tmp, luo=True, nimi="yt_live3", aikaraja_s=900, live=True, tulosta=lambda *a: None)
+            tarkista("live, vanha uusi_kalibrointi (ei live-parametria): tulokset ja neuvo, ei kalibrointia ilman live-tilaa", os.path.basename(k) == "tulokset" and "vanha versio" in sel
+                     and not any(c[1] == "tulokset_auto_yt_live3" for c in kutsut), sel)
+            kh2.referenssi = lambda video, n=96, alku_s=30.0: {}
+
             # vanha tools/uusi_kalibrointi.py (ohjelmakansio paivitetty osittain): ei aikaraja_s-parametria eika AIKARAJA_KOODIa -> kalibroidaan ilman aikarajaa ja kerrotaan vanha tiedosto, ei TypeErroria
             tulosteet = []
             vanhat_kutsut = []
@@ -920,6 +1102,26 @@ def testaa_kalibroinnin_valinta():
             viestit = []
             uk.kalibroi_video("v.mp4", os.path.join(tmp, "uusi5"), pohja_k, tulosta=viestit.append, aikaraja_s=60)
             tarkista("kalibroi_video: vertailukuvien luku jumittaa -> aikaraja, taustaprosessi tapetaan ja tarkistus lukee videon itse", EsiPopen.luodut[-1].tapettu and "--ref" not in komennot[-1] and any("vertailukuvien luku" in v for v in viestit), str(viestit))
+            # live: vain kalibrointi_netti.py --live (ei vertailukuvia, varakalibrointia eika tarkistusta); hackin taustan lisaruuduille 75 % aikarajasta
+            ajot.clear()
+            komennot.clear()
+            EsiPopen.luodut.clear()
+            subprocess.run = esi_run2([0])
+            r = uk.kalibroi_video("https://manifest.example/live.m3u8", os.path.join(tmp, "uusi6"), pohja_k, tulosta=lambda *a: None, aikaraja_s=900, live=True)
+            tarkista("kalibroi_video(live): yksi vaihe kalibrointi_netti.py --live --aikaraja 675, ei taustaprosessia eika tarkistusta",
+                     r == 0 and ajot == [("kalibrointi_netti.py", False, 900)] and "--live" in komennot[0] and komennot[0][komennot[0].index("--aikaraja") + 1] == "675"
+                     and not EsiPopen.luodut, f"{ajot} {komennot}")
+            ajot.clear()
+            komennot.clear()
+            subprocess.run = esi_run2([1])
+            r = uk.kalibroi_video("https://manifest.example/live.m3u8", os.path.join(tmp, "uusi7"), pohja_k, tulosta=lambda *a: None, aikaraja_s=900, live=True)
+            tarkista("kalibroi_video(live): epaonnistuu -> paluukoodi, ei varakalibrointia koko videon yli", r == 1 and len(ajot) == 1, str(ajot))
+            ajot.clear()
+            komennot.clear()
+            subprocess.run = esi_run2([0, 0])
+            EsiPopen.paluut[:] = [0]
+            uk.kalibroi_video("v.mp4", os.path.join(tmp, "uusi8"), pohja_k, tulosta=lambda *a: None)
+            tarkista("kalibroi_video: tiedostolle ilman aikarajaa ei --aikaraja-valitsinta", "--aikaraja" not in komennot[0] and "--live" not in komennot[0], str(komennot[0]))
         finally:
             subprocess.run, subprocess.Popen = vanha_run, vanha_popen
     finally:
@@ -3739,7 +3941,7 @@ def testaa_kuvan_reuna():
 
 
 def main():
-    for t in (testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_kalibroinnin_tarkistus, testaa_videon_luku, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
+    for t in (testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_kalibroinnin_tarkistus, testaa_videon_luku, testaa_hackin_tausta, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
         t()
     print()
     if VIRHEITA:

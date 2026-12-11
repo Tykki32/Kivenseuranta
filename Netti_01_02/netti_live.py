@@ -2250,7 +2250,7 @@ def main():
                     "(keskeytetyn ajon lataus jaa, ja seuraava ajo kayttaa sita uudelleen)")
     ap.add_argument("--kansio", default=None, help="kalibroinnit ja taustakuvat (kalibrointi_*.json, moodikuva_*[_puhdas].png, kivimalli_*.json, kierto_muoto_*.json). Oletus: tiedostolahde ja YouTube-video (ei live) kalibroidaan aina uudelleen kansioon tulokset_auto_<nimi> (--kalibrointi uusi; "
                     "kalibrointi_valinta.py), tai --kalibrointi valitse: sopiva vanha kansio valitaan automaattisesti (tulokset, tulokset_nettivideo2, ...); muulle lahteelle tulokset")
-    ap.add_argument("--kalibrointi", choices=("uusi", "valitse"), default="uusi", help="ilman --kansio:ta: uusi (oletus) = video kalibroidaan aina uudelleen omista ruuduistaan (tiedosto noin 1 min, YouTube-video noin 0,5-2 min; vanhoja "
+    ap.add_argument("--kalibrointi", choices=("uusi", "valitse"), default="uusi", help="ilman --kansio:ta: uusi (oletus) = video kalibroidaan aina uudelleen omista ruuduistaan (tiedosto noin 1 min, YouTube-video noin 0,5-2 min, YouTube-live 2-10 min ennen analyysia; vanhoja "
                     "kalibrointeja ei kayteta, koska kamera voi olla siirtynyt viikkojen valilla); valitse = kaytetaan ensimmaista videoon sopivaa vanhaa kalibrointia ja uusi tehdaan vain, jos mikaan ei sovi (nopeampi)")
     ap.add_argument("--viive", type=float, default=10.0, help="tulosteen viive analyysiin nahden (s); oletus 10: 97 %%:lla heitoista viiva- ja irroitusestimaatti on jo lopullinen (muutos alle 10 cm) kun viiva ilmestyy (5 s: 12 %%)")
     ap.add_argument("--jalki", type=float, default=10.0, help="pistejoukko nakyvissa taman ajan heiton jalkeen (s)")
@@ -2336,8 +2336,14 @@ def main():
             import kalibrointi_valinta as kval
             try:
                 osoite, live = ((yt["url"], yt["live"]) if yt else youtube_virta(a.youtube, a.yt_formaatti)) if a.youtube else (a.url, False)
-                if live:
-                    print("Huom: live-virralle kalibrointikansiota ei voi valita automaattisesti: kaytetaan kansiota tulokset (anna --kansio)", flush=True)
+                if live and a.kalibrointi == "uusi" and a.youtube:
+                    # live: virtaa luetaan eteenpain ennen analyysia (moodikuva vahintaan 2 min, hackin tausta puhtaaksi enintaan 10 min; kalibrointi_netti.py --live)
+                    a.kansio, selitys = kval.valitse(osoite, luo=True, nimi=kval.virran_nimi(a.youtube), aikaraja_s=YT_KALIBROINTI_AIKARAJA_S, uusi=True, live=True)
+                    print(f"Kalibrointi: {selitys}", flush=True)
+                    if kalibrointivaroitus(selitys, virta=True):
+                        print(kalibrointivaroitus(selitys, virta=True), flush=True)
+                elif live:
+                    print("Huom: live-virralle kalibrointikansiota ei voi valita automaattisesti (vain --kalibrointi uusi kalibroi virrasta): kaytetaan kansiota tulokset (anna --kansio)", flush=True)
                 else:
                     uusi = a.kalibrointi == "uusi" and bool(a.youtube)
                     if not uusi:

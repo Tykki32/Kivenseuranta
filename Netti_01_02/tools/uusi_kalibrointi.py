@@ -6,8 +6,11 @@
 Kalibrointi (kalibrointi_netti.py: homografia + kamera renkaista ja viivoista) ja moodikuva (taustakuva, jota B-sovitus vertaa ruutuun) kuuluvat yhteen kameran asentoon; toinen asento antaa
 paikkavirheen (videolla 2: 6-17 cm), ~1 % nopeusvirheen ja B-sovitukseen haamureunoja (rata harva ja kohiseva, hog-viivan kohdalla 3-8 cm:n askel, irroitus lukittuu siihen). Tarkista, tarvitaanko
 uutta kalibrointia: tools/tarkista_kalibrointi.py video.mp4 --kansio tulokset. Kivi-, kahva- ja kierremallit (kivimalli_*, kahvamalli_asetukset_*, kierto_muoto_*) kopioidaan --pohja-kansiosta
-(oletus tulokset): ne ovat kiven ja kahvan muotoja senttimetreina, eivat kameran asentoa. Hackin haamukivi (netti_tausta.py) EI kopioidu: jos kivi lepaa hackissa yli puolet
-moodikuvan ruuduista, aja `python netti_tausta.py VIDEO --tyhja-vasen ... --ulos <kansio>`."""
+(oletus tulokset): ne ovat kiven ja kahvan muotoja senttimetreina, eivat kameran asentoa. Moodikuva on videon vahintaan 2 ensimmaisesta minuutista; hackin ymparisto luetaan pidemmalta,
+kunnes siella ei ole kivea eika heittajaa (kalibrointi_netti.puhdista_hack). Ellei se onnistu (tuloste: VAROITUS: hackin tausta ...), korjaa tausta kasin:
+`python netti_tausta.py VIDEO --tyhja-vasen ... --ulos <kansio>`.
+
+    python tools/uusi_kalibrointi.py --live VIRRAN_OSOITE --ulos tulokset_live           # live-virta: luetaan eteenpain 2-10 min, ei tarkistusta (koko videon yli ei voi hakea)"""
 import argparse
 import glob
 import os
@@ -54,14 +57,26 @@ def _lopeta(proc):
         proc.wait()
 
 
-def kalibroi_video(video, ulos, pohja=None, koko_video=0, tulosta=print, aikaraja_s=None):
+AIKARAJA_TAUSTA = 0.75                                        # hackin taustan lisaruutuja luetaan enintaan tama osuus kalibrointivaiheen aikarajasta (loput kalibrointiin ja kirjoitukseen)
+
+
+def kalibroi_video(video, ulos, pohja=None, koko_video=0, tulosta=print, aikaraja_s=None, live=False):
     """Kalibroi video kansioon ulos (mallit kopioidaan pohjasta, oletus tulokset); palauttaa 0, jos onnistui ja tulos sopii videoon (tools/tarkista_kalibrointi.py). Sama kuin komentorivi.
     video: tiedosto tai virran osoite (YouTube-VOD: ruudut haetaan hakemalla virrasta); aikaraja_s: kunkin vaiheen (kalibrointi, varakalibrointi, tarkistus) enimmaisaika, None = ei rajaa.
     Videota luetaan vain kahdesti: kalibrointi lukee molempien puoliskojen ruudut kerralla (kalibrointi_netti.moodikuvat), ja tarkistuksen vertailukuvat (ruudut koko videon yli) luetaan toisessa
-    prosessissa jo kalibroinnin aikana, kun kalibrointi sovittaa eika odota verkkoa; tarkistus vertaa vain valmiiseen vertailuun (aiemmin vasen, oikea ja tarkistus luettiin erikseen)."""
+    prosessissa jo kalibroinnin aikana, kun kalibrointi sovittaa eika odota verkkoa; tarkistus vertaa vain valmiiseen vertailuun (aiemmin vasen, oikea ja tarkistus luettiin erikseen).
+    live: live-virta (kalibrointi_netti.py --live): ruudut luetaan eteenpain (vahintaan 2 min, hackin taustaa varten enintaan 10 min); varakalibrointia koko videon yli ja tarkistusta ei tehda."""
     pohja = os.path.join(KOHDE, "tulokset") if pohja is None else pohja
     n = kopioi_mallit(pohja, ulos)
     tulosta(f"kopioitu {n} mallitiedostoa kansiosta {pohja}")
+    komento = [sys.executable, os.path.join(KOHDE, "kalibrointi_netti.py"), video, "--ulos", ulos]
+    if aikaraja_s is not None:
+        komento += ["--aikaraja", f"{AIKARAJA_TAUSTA * aikaraja_s:.0f}"]
+    if live:
+        r = _aja(komento + ["--live"], aikaraja_s, tulosta)
+        if r:
+            tulosta("kalibrointi live-virrasta epaonnistui: katso kalibrointi_netti.py:n tuloste")
+        return r
     tarkistus = [sys.executable, os.path.join(KOHDE, "tools", "tarkista_kalibrointi.py"), video]
     tmp = tempfile.mkdtemp(prefix="kalibrointi_ref_")
     ref = os.path.join(tmp, "ref.npz")
@@ -72,7 +87,6 @@ def kalibroi_video(video, ulos, pohja=None, koko_video=0, tulosta=print, aikaraj
             ref_proc = subprocess.Popen(tarkistus + ["--ref-ulos", ref], cwd=KOHDE)           # vertailukuvat taustalla; ellei kaynnisty, tarkistus lukee videon itse
         except OSError as e:
             tulosta(f"tarkistuksen vertailukuvien luku taustalla ei kaynnistynyt ({e!r}); tarkistus lukee videon itse")
-        komento = [sys.executable, os.path.join(KOHDE, "kalibrointi_netti.py"), video, "--ulos", ulos]
         r = _aja(komento + (["--koko-video", str(koko_video)] if koko_video else []), aikaraja_s, tulosta)
         if r and r != AIKARAJA_KOODI and not koko_video:       # videon alussa voi olla ihmisia viivoilla: moodikuva koko videon yli (aikarajaan keskeytynyt vaihe ei parane 40 haulla)
             tulosta("kalibrointi epaonnistui ensimmaisen 2 minuutin moodikuvalla, yritetaan moodikuvalla koko videon yli")
@@ -100,11 +114,14 @@ def main():
     ap.add_argument("--ulos", required=True, help="uusi kalibrointikansio")
     ap.add_argument("--pohja", default=os.path.join(KOHDE, "tulokset"), help="kansio, josta kivi- ja kahvamallit kopioidaan")
     ap.add_argument("--koko-video", type=int, default=0, metavar="N", help="moodikuva N ruudusta koko videon yli (oletus: ensin videon 2 ensimmaista minuuttia, sen epaonnistuessa 40 ruudusta koko videon yli)")
+    ap.add_argument("--live", action="store_true", help="live-virta: luetaan eteenpain (2-10 min), ei varakalibrointia eika tarkistusta")
     a = ap.parse_args()
+    if a.live and a.koko_video:
+        ap.error("--live ja --koko-video eivat sovi yhteen")
     if not cv2.VideoCapture(a.video).isOpened():
         print("videota ei voi avata:", a.video)
         return 1
-    r = kalibroi_video(a.video, a.ulos, a.pohja, a.koko_video)
+    r = kalibroi_video(a.video, a.ulos, a.pohja, a.koko_video, live=a.live)
     if r == 0:
         print(f"\nvalmis: python netti_live.py --lahde {a.video} --kansio {a.ulos} ...")
     return r

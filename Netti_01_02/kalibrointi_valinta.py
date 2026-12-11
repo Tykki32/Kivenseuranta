@@ -8,7 +8,8 @@
        ja valitaan ensimmainen, jonka moodikuva sopii videon kuvaan (tools/tarkista_kalibrointi.py; ikkunasiirtyman p90 < 1,5 px); vain jos mikaan ei sovi, kalibroidaan uusi (nopeampi,
        kun kamera pysyy samana).
     Sama kansio sopii videon osiin (osa-numero poistetaan nimesta). YouTube-video (ei live): ruudut haetaan hakemalla virrasta (OpenCV / FFmpeg lukee HLS- tai https-virran), ja kansio
-    nimetaan tunnuksella (tulokset_auto_yt_<tunnus>); live-lahetysta ei voi kalibroida eika siihen valita kansiota (netti_live.py kayttaa kansiota tulokset tai --kansio:ta).
+    nimetaan tunnuksella (tulokset_auto_yt_<tunnus>). Live-lahetys (vain uusi): virtaa luetaan eteenpain ennen analyysia (moodikuva vahintaan 2 min, hackin tausta enintaan 10 min);
+    vanhaa kansiota ei voi valita (siirtyman mittaus hakee ruutuja koko videon yli), joten epaonnistuessa kaytetaan kansiota tulokset.
 
 Kalibrointi ja moodikuva kuuluvat yhteen kameran asentoon: vaara kansio antaa vinot paikat (6-17 cm), ~1 % nopeusvirheen ja B-sovitukseen haamureunoja, joiden vuoksi kivia hukkuu
 (rata harva, B hylkaa kiven) ja irroitus lukittuu hog-viivalle."""
@@ -97,11 +98,17 @@ def _mittaa(video, projekti, n, tk):
     return {k: tk.siirtymat(video, k, ref_video=ref) for k in ehdokkaat(projekti)}
 
 
-def _kalibroi(uk, video, ulos, pohja, tulosta, aikaraja_s):
+def _kalibroi(uk, video, ulos, pohja, tulosta, aikaraja_s, live=False):
     """uk.kalibroi_video aikarajalla, jos moduuli tukee sita. Vanha tools/uusi_kalibrointi.py (ohjelmakansio paivitetty vain osittain, esim. tools-kansio jai kopioimatta) ei tunne aikaraja_s:aa:
-    silloin kalibroidaan ilman aikarajaa ja kerrotaan, mika tiedosto on vanha (muuten kalibrointi kaatuisi TypeErroriin ja kaytettaisiin vanhaa kansiota)."""
+    silloin kalibroidaan ilman aikarajaa ja kerrotaan, mika tiedosto on vanha (muuten kalibrointi kaatuisi TypeErroriin ja kaytettaisiin vanhaa kansiota). live: vanha versio ei osaa lukea
+    live-virtaa -> RuntimeError (kaytetaan kansiota tulokset)."""
     import inspect
-    if "aikaraja_s" in inspect.signature(uk.kalibroi_video).parameters:
+    parametrit = inspect.signature(uk.kalibroi_video).parameters
+    if live:
+        if "live" not in parametrit:
+            raise RuntimeError(f"{getattr(uk, '__file__', 'uusi_kalibrointi.py')} on vanha versio (ei osaa kalibroida live-virtaa): kopioi koko ohjelmakansio (myos tools/)")
+        return uk.kalibroi_video(video, ulos, pohja, tulosta=tulosta, aikaraja_s=aikaraja_s, live=True)
+    if "aikaraja_s" in parametrit:
         return uk.kalibroi_video(video, ulos, pohja, tulosta=tulosta, aikaraja_s=aikaraja_s)
     tulosta(f"Huom: {getattr(uk, '__file__', 'uusi_kalibrointi.py')} on vanha versio (ei tue aikarajaa): ohjelmakansio on paivitetty vain osittain. Kalibroidaan ilman aikarajaa; "
             "kopioi koko ohjelmakansio (myos tools/) ja rakenna kuva uudelleen.")
@@ -129,14 +136,17 @@ def _varakansio(video, projekti, n, tulokset, syy, tk):
     return oletus, f"automaattinen kalibrointi epaonnistui ({syy}); kaytetaan kansiota tulokset (tulokset epatarkkoja)"
 
 
-def valitse(video, projekti=KOHDE, luo=True, tulosta=print, n=24, nimi=None, aikaraja_s=None, uusi=False):
+def valitse(video, projekti=KOHDE, luo=True, tulosta=print, n=24, nimi=None, aikaraja_s=None, uusi=False, live=False):
     """(kansio, selitys). uusi = False: ensimmainen videoon sopiva kalibrointikansio; ellei sellaista ole, uusi automaattinen kalibrointi (luo = True) tai tulokset ja varoitus.
     uusi = True: vanhoja kalibrointeja ei kayteta, vaan video kalibroidaan aina uudelleen (luo = True oletettu); ellei kalibrointi onnistu, kaytetaan videoon sopivaa tai lahinta vanhaa kansiota.
     video: tiedosto tai virran osoite (YouTube-VOD: ruutuja haetaan hakemalla virrasta, myos uusi kalibrointi luetaan virrasta); n: mediaanikuvan ruutujen maara. nimi: uuden kansion nimi
-    (tulokset_auto_<nimi>; oletus tiedoston nimi, virralle virran_nimi(osoite)); aikaraja_s: uuden kalibroinnin kunkin vaiheen enimmaisaika (virta: verkko voi jumittaa; tiedostolle None)."""
+    (tulokset_auto_<nimi>; oletus tiedoston nimi, virralle virran_nimi(osoite)); aikaraja_s: uuden kalibroinnin kunkin vaiheen enimmaisaika (virta: verkko voi jumittaa; tiedostolle None).
+    live: live-virta (uusi = True oletettu): kalibroidaan eteenpain luetuista ruuduista; epaonnistuessa kansio tulokset (vanhoja kansioita ei voi mitata live-virrasta)."""
     import tarkista_kalibrointi as tk
     virta = on_virta(video)
     tulokset = None
+    if live:
+        uusi = True
     if uusi:
         luo = True
     else:
@@ -152,7 +162,7 @@ def valitse(video, projekti=KOHDE, luo=True, tulosta=print, n=24, nimi=None, aik
         if not luo:
             return os.path.join(projekti, "tulokset"), f"mikaan kalibrointikansio ei sovi videoon (ikkunasiirtyma p90 px vasen/oikea, raja {tk.RAJA_PX:g}; lahimmat: {lahimmat(tulokset)})"
     ulos = os.path.join(lisakansio() or projekti, automaattinen_nimi(nimi or (virran_nimi(video) if virta else video)))      # kontissa uudet kalibroinnit kayttajan volyymiin (sailyvat paivityksissa)
-    arvio = "(virrasta: ~0,5-2 min)" if virta else "(~1 min)"
+    arvio = "(live-virrasta: 2-10 min, analyysi alkaa sen jalkeen)" if live else "(virrasta: ~0,5-2 min)" if virta else "(~1 min)"
     if uusi:
         tulosta(f"Kalibroidaan video uudelleen (vanhoja kalibrointeja ei kayteta) kansioon {os.path.basename(ulos)} {arvio}")
     else:
@@ -162,11 +172,17 @@ def valitse(video, projekti=KOHDE, luo=True, tulosta=print, n=24, nimi=None, aik
             os.remove(os.path.join(ulos, f))
         except OSError:
             pass
+    oletus = os.path.join(projekti, "tulokset")
     try:
         import uusi_kalibrointi as uk
-        r = _kalibroi(uk, video, ulos, os.path.join(projekti, "tulokset"), tulosta, aikaraja_s)
+        r = _kalibroi(uk, video, ulos, oletus, tulosta, aikaraja_s, live=live)
     except Exception as e:                                       # noqa: BLE001
+        if live:
+            return oletus, f"kalibrointi live-virrasta epaonnistui ({e!r}); kaytetaan kansiota tulokset (tulokset epatarkkoja, anna --kansio)"
         return _varakansio(video, projekti, n, tulokset, repr(e), tk)
     if r != 0 and not all(os.path.exists(os.path.join(ulos, f)) for f in TARVITTAVAT):
-        return _varakansio(video, projekti, n, tulokset, "aikaraja ylittyi: virran luku on hidasta" if r == getattr(uk, "AIKARAJA_KOODI", 124) else "renkaita tai viivoja ei loytynyt", tk)
+        syy = "aikaraja ylittyi: virran luku on hidasta" if r == getattr(uk, "AIKARAJA_KOODI", 124) else "renkaita tai viivoja ei loytynyt"
+        if live:
+            return oletus, f"kalibrointi live-virrasta epaonnistui ({syy}); kaytetaan kansiota tulokset (tulokset epatarkkoja, anna --kansio)"
+        return _varakansio(video, projekti, n, tulokset, syy, tk)
     return ulos, f"kalibroitu automaattisesti kansioon {os.path.basename(ulos)}"

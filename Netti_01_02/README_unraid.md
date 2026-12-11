@@ -70,7 +70,7 @@ Kaikki ovat valinnaisia. Tyhjä arvo tarkoittaa samaa kuin asettamatta jättämi
 | `NETTI_CSV` | 1 | Tallenna heittojen tiedot CSV:hen |
 | `NETTI_VIIVE` | 10 | Kuva tulee tämän verran (s) analyysin perässä (vaikuttaa näkymään ja tallenteen piirtoon) |
 | `NETTI_KANSIO` | – | Kalibrointikansio (nimi tai polku), jota käytetään sellaisenaan; ohittaa `NETTI_KALIBROINTI`:n ([Kalibrointi](#4-kalibrointi)) |
-| `NETTI_KALIBROINTI` | uusi | Ilman `NETTI_KANSIO`:ta: `uusi` = jokainen video (tiedosto tai YouTube-video, ei live) kalibroidaan aina uudelleen omista ruuduistaan (tiedosto noin 1 min, YouTube noin 0,5–2 min ennen analyysia). `valitse` = käytetään ensimmäistä videoon sopivaa vanhaa kalibrointia ja uusi tehdään vain, jos mikään ei sovi |
+| `NETTI_KALIBROINTI` | uusi | Ilman `NETTI_KANSIO`:ta: `uusi` = jokainen video kalibroidaan aina uudelleen omista ruuduistaan (tiedosto noin 1 min, YouTube noin 0,5–2 min, YouTube-live 2–10 min ennen analyysia). `valitse` = käytetään ensimmäistä videoon sopivaa vanhaa kalibrointia ja uusi tehdään vain, jos mikään ei sovi |
 | `NETTI_NOPEA` | 1 | Tiedostolle: ajetaan niin nopeasti kuin ehtii (tulos ei riipu ajoituksesta). 0 = reaaliaikaa (esim. kun halutaan katsoa selaimessa kuin lähetystä) |
 | `NETTI_ALKU`, `NETTI_LOPPU` | – | Tiedostolle: aloitus ja lopetus videossa (s) |
 | `NETTI_AANI` | auto | Ääni tallenteeseen: `auto` (YouTube: oma ääniraita, tiedosto: tiedoston ääni), `ei`, tai polku / osoite. Live-lähetyksen ääntä ei liitetä |
@@ -175,11 +175,22 @@ kuvattuna ei aina sovi vanhaan kalibrointiin (kamera on voinut siirtyä), eikä 
 * **Jos uusi kalibrointi epäonnistuu** (renkaita tai viivoja ei löydy mediaanikuvasta, virta jumittaa): käytetään videoon sopivaa vanhaa kansiota, ellei sellaista ole, lähintä vanhaa kansiota (poikkeama
   lokissa: `ikkunasiirtyma p90 px vasen/oikea`, raja 1,5), ja lokiin tulee `VAROITUS: kalibrointi ei sovi tahan videoon, joten heittoja ei todennakoisesti tunnisteta`. Silloin lataa video ja pudota se kansioon
   `video` (tiedosto kalibroidaan itse, tarvittaessa koko videon mediaanikuvalla) tai kalibroi käsin (`python /app/tools/uusi_kalibrointi.py VIDEO --ulos /data/kalibroinnit/oma` ja `NETTI_KANSIO=oma`).
-* **Live-lähetys:** kuvaa ei voi hakea taaksepäin, joten sitä ei voi kalibroida eikä siihen voi valita kansiota: anna `NETTI_KANSIO` (esim. `tulokset_nettivideo3` tai aiemmin luotu `tulokset_auto_yt_<tunnus>`).
+* **Live-lähetys (YouTube):** kuvaa ei voi hakea taaksepäin, joten virtaa luetaan eteenpäin ennen analyysia: taustakuva vähintään 2 min ja hackin tausta tarvittaessa pidempään (enintään 10 min, ks.
+  alla), kansio `/data/kalibroinnit/tulokset_auto_yt_<tunnus>`. Analyysi ja selainnäkymä alkavat vasta sen jälkeen, ja analyysi alkaa siitä kohdasta lähetystä (alkua ei analysoida). Tarkistusta ei
+  tehdä (siihen tarvittaisiin ruutuja koko videon yli). Jos kalibrointi epäonnistuu, käytetään kansiota `tulokset` (vanhoja kansioita ei voi verrata live-virtaan). `NETTI_KANSIO` ohittaa
+  kalibroinnin (analyysi alkaa heti), samoin `NETTI_KALIBROINTI=valitse` (silloin käytetään kansiota `tulokset`).
 * **`NETTI_KALIBROINTI=valitse`** palauttaa vanhan tavan: videon kuvaa verrataan kunkin kansion (`tulokset*`, `/data/kalibroinnit/*`) taustakuvaan, käytetään **ensimmäistä** sopivaa (ikkunasiirtymän p90 < 1,5 px) ja
   uusi kalibrointi tehdään vain, jos mikään ei sovi. Se on nopeampi, kun kamera on varmasti samassa asennossa, mutta sopivuustarkistus on herkkä yksittäiselle huonolle ikkunalle, se valitsee ensimmäisen eikä
   parhaan sopivan, ja se ei kerro, oliko valittu kalibrointi alun perinkään hyvä.
 * `NETTI_KANSIO` (kansion nimi tai polku) ohittaa molemmat: sitä kansiota käytetään sellaisenaan.
+
+**Taustakuva ja hack.** Seuranta tunnistaa heiton alun hackissa lepäävästä kivestä vertaamalla kuvaa taustakuvaan (moodikuva = ruutujen mediaani). Jos kivi tai heittäjä on ollut hackissa yli
+puolet taustakuvan ruuduista (esim. videon alussa ennen peliä), se jää taustaan, eikä samaan kohtaan laskettua kiveä enää tunnisteta (Julkunen – Nilhamn-Kuosmanen: keltainen kivi oikean pään
+hackissa taustassa, 14 heittoa puuttui). Siksi taustakuva otetaan vähintään 2 minuutista, ja kalibroinnin jälkeen tarkistetaan hackin ympäristö (noin ±55 cm keskilinjasta, hackin takaa
+pesän takaosaan): jos siellä on laaja kohta, jossa jää näkyy osassa ruuduista mutta on peitossa yli kolmanneksessa (kivi tai heittäjä tuli tai lähti), tai mediaanissa on kiven kahva, ruutuja
+luetaan minuutti kerrallaan lisää (enintään 10 min, tiedostolle ja YouTube-videolle sen jälkeen vielä 48 ruutua koko videon yli), ja hackin alue kirjoitetaan taustakuvaan kaikkien ruutujen
+mediaanista. Loki: `hackin tausta (oikea): 24 ruutua (0-120 s): mediaanissa kiven kahva …: luetaan lisaa ruutuja` … `puhdas` ja `hackin alue kirjoitettu moodikuvaan`. Ellei tausta puhdistu,
+lokiin tulee `VAROITUS: hackin tausta (…) ei ole puhdas`.
 
 Jokaisesta kalibroidusta videosta jää kansio `/data/kalibroinnit/tulokset_auto_…` (noin 4 Mt); saman videon uusinta-ajo kirjoittaa sen uudelleen. Vanhat kansiot voi poistaa, jos et tarvitse niitä (`NETTI_KANSIO`-viittaukset
 tai `valitse`-tila käyttävät niitä).
@@ -343,7 +354,8 @@ lukuoikeuden, ja vain tulostiedostoihin (`mp4`, `csv`, `json`, `txt`, `log` suor
 | Loki: `automaattinen kalibrointi epaonnistui (TypeError(… unexpected keyword argument 'aikaraja_s'))` tai `Huom: … uusi_kalibrointi.py on vanha versio` | Ohjelmakansio on päivitetty vain osittain (tyypillisesti alikansio `tools/` jäi kopioimatta): kopioi koko `Netti_01_02` (myös `tools/`) ja rakenna kuva uudelleen ([Päivitys](#8-päivitys)). Nykyversio kalibroi silti (ilman aikarajaa) ja kertoo, mikä tiedosto on vanha; aiemmat versiot kaatuivat tähän virheeseen ja käyttivät vanhaa kansiota |
 | Kalibrointivaroitus `kalibrointi … ei sovi tähän videoon` | Kamera-asento on eri kuin kalibroinnissa: ks. [Kalibrointi](#4-kalibrointi) |
 | Heittoja ei tunnisteta (tai vain osa) ja lokissa `VAROITUS: kalibrointi ei sovi tahan videoon` | Uusi kalibrointi ei onnistunut (renkaita tai viivoja ei löytynyt) ja käytetään vanhaa kansiota: katso lokista kalibroinnin viestit (`kalibrointi epaonnistui …`, `kaytetaan lahinta vanhaa kansiota … poikkeama …`) ja ks. [Kalibrointi](#4-kalibrointi) |
-| Videon alussa pitkä viive ennen kuin kuva tulee (YouTube) | Video kalibroidaan ensin virrasta (noin 0,5–2 min, lokissa `Kalibroidaan video uudelleen …`); `NETTI_KANSIO` ohittaa kalibroinnin, `NETTI_KALIBROINTI=valitse` käyttää sopivaa vanhaa |
+| Videon alussa pitkä viive ennen kuin kuva tulee (YouTube) | Video kalibroidaan ensin virrasta (noin 0,5–2 min, live-lähetys 2–10 min, lokissa `Kalibroidaan video uudelleen …` ja `hackin tausta …`); `NETTI_KANSIO` ohittaa kalibroinnin, `NETTI_KALIBROINTI=valitse` käyttää sopivaa vanhaa |
+| Toisen pään heittoja puuttuu (usein saman joukkueen), lokissa `VAROITUS: hackin tausta (vasen/oikea) ei ole puhdas` | Hackissa oli kivi tai heittäjä niin suuren osan kalibroinnin ruuduista, ettei taustasta tullut puhdasta: korjaa tausta käsin ruuduista, joissa hack on tyhjä: `docker exec kivenseuranta python /app/netti_tausta.py VIDEO --tyhja-oikea T0-T1 --ulos /data/kalibroinnit/tulokset_auto_…` (ks. [Kalibrointi](#4-kalibrointi)) |
 | Kontti kuolee ilman virhettä | Muistin loppuminen: pienennä `NETTI_LATAUS` (8) tai anna kontille lisää muistia |
 | Lokin käynnistysrivi | `N ydinta kaytossa (koneessa M…)`, `muistia X Gt`, lähde, valvonta, kansiot ja portti: tarkista, että rajat ovat odotetut |
 
