@@ -6,6 +6,7 @@
 Ei tarvitse videota, YouTubea eika verkkoa. Poistumiskoodi 1, jos jokin testi epaonnistuu."""
 import base64
 import collections
+import contextlib
 import csv
 import io
 import json
@@ -1254,6 +1255,197 @@ def testaa_web_lisaviive():
     tarkista("sivu: lisaviiveella toisto etenee 1x (tuotannon vauhtia seurataan vain nopeassa ajossa, S.nopea)", "S.kiri&&S.nopea" in sivu and "S.nopea=t.viive_s===null" in sivu)
 
 
+def lue_syote_hitaasti(w, kuittaus=None, historia=0, kesto_s=3.0, kasittely_s=0.0, tauko=None, uudelleen=True):
+    """Selain puskuroivan valityspalvelimen (esim. Cloudflare) takana: kaikki luetaan heti muistiin (palvelimen kirjoitukset eivat koskaan esty, joten palvelin ei nae jaamista), mutta
+    "selain" saa kuvat vasta kasittely_s s:n valein (hidas yhteys) ja kuittaa viimeisimman saamansa kuvan (kuittaus = yhteyden kuittaustunnus; None: vanha sivu, ei kuittauksia).
+    tauko = (alku_s, loppu_s): kuittaukset eivat mene perille (kuvat luetaan silti); uudelleen: tauon jalkeen viimeisin kuva kuitataan uudelleen (kuten sivu tekee epaonnistuneelle
+    kuittaukselle), muuten vasta seuraava saapuva kuva kuitataan. Palauttaa [(hetki yhteyden alusta s, video-aika, seq, liput, palvelimen uusin video-aika kuvan perille tullessa)]
+    (myos sydankohdat: jarjestysnumero 0)."""
+    jono, valmis = collections.deque(), threading.Event()
+    param = f"historia={historia}" + (f"&kuittaus={kuittaus}" if kuittaus else "")
+    sock = socket.create_connection(("127.0.0.1", w.portti), timeout=5)
+    sock.sendall(f"GET /syote?{param} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+
+    def valityspalvelin():
+        puskuri, otsakkeet, koko = b"", False, nw.SYOTE_OTSIKKO.size
+        sock.settimeout(0.1)
+        while not valmis.is_set():
+            try:
+                osa = sock.recv(1 << 20)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            if not osa:
+                break
+            puskuri += osa
+            if not otsakkeet:
+                i = puskuri.find(b"\r\n\r\n")
+                if i < 0:
+                    continue
+                otsakkeet, puskuri = True, puskuri[i + 4:]
+            while len(puskuri) >= koko:
+                n, aika, seq, liput = nw.SYOTE_OTSIKKO.unpack(puskuri[:koko])
+                if len(puskuri) < koko + n:
+                    break
+                jono.append((n, aika, seq, liput))
+                puskuri = puskuri[koko + n:]
+
+    t_ = threading.Thread(target=valityspalvelin, daemon=True)
+    t_.start()
+    tulos, alku, viim, kuitattu = [], time.monotonic(), None, None
+    try:
+        while time.monotonic() - alku < kesto_s:
+            if jono:
+                n, aika, seq, liput = jono.popleft()
+                if n > 0 and kasittely_s:
+                    time.sleep(kasittely_s)
+                tulos.append((time.monotonic() - alku, aika, seq, liput, syote_aika(w, -1)))
+                if n > 0:
+                    viim = seq
+            else:
+                time.sleep(0.005)
+            if kuittaus and viim is not None and viim != kuitattu:
+                if tauko and tauko[0] <= time.monotonic() - alku < tauko[1]:
+                    if not uudelleen:
+                        kuitattu = viim                                 # kuittaus hukkui, eika sita yriteta uudelleen
+                else:
+                    pyyda(w.portti, f"/kuittaus?k={kuittaus}&n={viim}")
+                    kuitattu = viim
+    finally:
+        valmis.set()
+        sock.close()
+        t_.join(2)
+    return tulos
+
+
+def testaa_web_syote_kuittaus():
+    print("selaimen kuittaukset (/kuittaus, /syote?kuittaus=): hitaalle yhteydelle kuvia ohitetaan, ettei viive kasva, vaikka valityspalvelin puskuroi")
+    vanhat = (nw.SYOTE_MATKALLA_S, nw.SYOTE_KUITTAUS_ODOTUS_S, nw.SYOTE_SYDAN_S, nw.SYOTE_KUITTAUKSIA_MAX, nw.SYOTE_IKKUNA_MIN, nw.SYOTE_MATKALLA_MAX_S)
+    w = nw.WebNaytto(0, None, leveys=160, fps=10, laatu=95, tila=lambda: dict(lahde="testi", viive_s=10.0))
+    p = w.portti
+    tuottaja, seis = None, threading.Event()
+
+    def tuota():
+        t0 = 100.0
+        while not seis.is_set():
+            tuota_kuvia(w, t0, 0.5)
+            t0 += 0.5
+
+    def kuvat(tulos, alku_s=0.0):
+        return [x for x in tulos if x[2] > 0 and x[0] >= alku_s]
+
+    def viive(x):
+        return x[4] - x[1]
+
+    try:
+        nw.SYOTE_MATKALLA_S, nw.SYOTE_SYDAN_S, nw.SYOTE_IKKUNA_MIN = 0.6, 1.0, 1        # pienet testikuvat (muutama kt): ikkuna vain mitatun siirtonopeuden mukaan
+        tarkista("oletukset: matkalla noin 1 s siirtoa, vanhin enintaan 3 s, luotain sydankohdan tahtiin (5 s)", vanhat[0] == 1.0 and vanhat[5] == 3.0 and vanhat[4] >= 128 * 1024 and vanhat[2] == 5.0)
+        sivu = pyyda(p, "/")[2].decode("utf-8")
+        tarkista("sivu: syoteyhteys kuitataan omalla tunnuksellaan, kuittaukset /kuittaus, ohituksesta ilmoitus", all(x in sivu for x in ('"&kuittaus="', '"kuittaus?k="', "hidas yhteys", "o.liput&2")))
+        for kysely in ("", "?k=abc", "?n=1", "?k=abc&n=x", "?k=abc&n=-1", "?k=a%20b&n=1", "?k=" + "a" * 41 + "&n=1", f"?k=abc&n={2 ** 32}"):
+            tarkista(f"/kuittaus{kysely or ' (ei parametreja)'}: virheellinen pyynto -> 400", pyyda(p, "/kuittaus" + kysely)[0] == 400)
+        s, _, b = pyyda(p, "/kuittaus?k=tuntematon&n=5")
+        tarkista("/kuittaus tuntemattomalle yhteydelle: 404, tyhja vastaus", s == 404 and b == b"")
+        tarkista("/tila: hitaille katsojille ohitetut kuvat (alussa 0)", json.loads(pyyda(p, "/tila")[2])["syote_ohitettu_hidas"] == 0)
+
+        tuottaja = threading.Thread(target=tuota, daemon=True)
+        tuottaja.start()
+        odota(lambda: len(w._syote) > 0 or w._syote_katsojia == 0, 1.0)
+
+        # nopea, kuittaava selain: kaikki kuvat tulevat, mitaan ei ohiteta
+        t1 = threading.Thread(target=lambda: tulos1.append(lue_syote_hitaasti(w, "nopea1", kesto_s=2.5)), daemon=True)
+        tulos1 = []
+        t1.start()
+        tarkista("kuittaava yhteys rekisteroidaan (kuittaus tunnetaan: 200)", odota(lambda: "nopea1" in w._syote_vuot, 3.0) and pyyda(p, "/kuittaus?k=nopea1&n=0")[0] == 200)
+        s, _, b = pyyda(p, "/kuittaus?k=nopea1&n=0", metodi="HEAD")
+        tarkista("HEAD /kuittaus: 200 ilman sisaltoa", s == 200 and b == b"")
+        t1.join(10)
+        k1 = kuvat(tulos1[0])
+        tarkista("nopea kuittaava selain: kuvia tulee (noin 10 / s)", len(k1) >= 15, str(len(k1)))
+        tarkista("nopea kuittaava selain: jarjestysnumerot perakkaisia (ei ohitettuja kuvia), ei lippua 2", [x[2] for x in k1] == list(range(k1[0][2], k1[0][2] + len(k1))) and not any(x[3] & 2 for x in k1) if k1 else False)
+        tarkista("yhteyden suljettua kuittaustunnus unohdetaan (404)", odota(lambda: "nopea1" not in w._syote_vuot, 3.0) and pyyda(p, "/kuittaus?k=nopea1&n=1")[0] == 404)
+
+        # hidas selain puskuroivan valityspalvelimen takana: ilman kuittauksia (vanha sivu) viive kasvaa koko ajan
+        kesto, kasittely = 4.0, 0.3                                     # kuvia tulee perille noin 3 / s, tuotetaan 10 / s
+        k_vanha = kuvat(lue_syote_hitaasti(w, None, kesto_s=kesto, kasittely_s=kasittely))
+        tarkista("vertailu: ilman kuittauksia hidas katsoja jaa yha kauemmas (viive kasvaa, palvelin ei huomaa: valityspalvelin ottaa kaiken)",
+                 len(k_vanha) >= 6 and viive(k_vanha[-1]) > 2.0 and viive(k_vanha[-1]) > viive(k_vanha[len(k_vanha) // 2]) + 0.5,
+                 f"viive puolivalissa {viive(k_vanha[len(k_vanha) // 2]):.1f} s, lopussa {viive(k_vanha[-1]):.1f} s" if k_vanha else "ei kuvia")
+
+        # sama hidas selain kuittaa: kuvia ohitetaan, viive pysyy rajattuna
+        ohitettu_ennen = w.syote_ohitettu_hidas()
+        tulos3 = lue_syote_hitaasti(w, "hidas1", kesto_s=kesto, kasittely_s=kasittely)
+        k3 = kuvat(tulos3)
+        loppu = [x for x in k3 if x[0] >= 2.0]
+        tarkista("hidas kuittaava selain: kuvia tulee koko ajan", len(k3) >= 8 and len(loppu) >= 4, f"{len(k3)} kuvaa, joista {len(loppu)} jalkimmaisella puoliskolla")
+        tarkista("hidas kuittaava selain: viive pysyy rajattuna (enintaan SYOTE_MATKALLA_S + kasittely + vara), ei kasva",
+                 bool(loppu) and max(viive(x) for x in loppu) <= nw.SYOTE_MATKALLA_S + kasittely + 0.6, f"viive lopussa enintaan {max(viive(x) for x in loppu):.2f} s" if loppu else "")
+        tarkista("hidas kuittaava selain: kuvia ohitettiin (jarjestysnumeroissa aukkoja), ohitusta seuraava kuva lipulla 2",
+                 any(b[2] - a[2] > 1 for a, b in zip(k3, k3[1:])) and all(bool(b[3] & 2) == (b[2] - a[2] > 1) for a, b in zip(k3, k3[1:])), str([(x[2], x[3]) for x in k3][:12]))
+        aukot = [b[2] - a[2] - 1 for a, b in zip(loppu, loppu[1:])]
+        tarkista("hidas kuittaava selain: ohitus tasaista (yksittaisia kuvia jaa valista, ei pitkia aukkoja eika kuvaryppaita)", bool(aukot) and max(aukot) <= 5 and min(aukot) >= 1,
+                 f"ohitettuja kuvia valeissa: {aukot}")
+        tarkista("hidas kuittaava selain: video-aika kasvaa (jarjestys sailyy)", all(b[1] > a[1] for a, b in zip(k3, k3[1:])))
+        tarkista("/tila: ohitetut kuvat lasketaan (syote_ohitettu_hidas kasvoi)", odota(lambda: json.loads(pyyda(p, "/tila")[2])["syote_ohitettu_hidas"] > ohitettu_ennen, 3.0))
+
+        # historia (yhteyden alku, esim. sivun uudelleenlataus): nopealle kokonaan; hitaalle harvennettuna niin, etta se on perilla viimeistaan SYOTE_HISTORIA_MIN_S:ssa (ei minuutteja)
+        odota(lambda: syote_aika(w, -1) - syote_aika(w, 0) >= 2.5, 5.0)
+        k4 = [x for x in kuvat(lue_syote_hitaasti(w, "nopea2", historia=2, kesto_s=1.0)) if x[3] & 1]
+        tarkista("historia nopealle kuittaavalle selaimelle: kokonaan (perakkaiset jarjestysnumerot)", len(k4) >= 15 and [x[2] for x in k4] == list(range(k4[0][2], k4[0][2] + len(k4))), str(len(k4)))
+        uusin_alussa = syote_aika(w, -1)
+        tulos4 = kuvat(lue_syote_hitaasti(w, "hidas2", historia=2, kesto_s=4.5, kasittely_s=0.3))
+        hist, elava = [x for x in tulos4 if x[3] & 1], [x for x in tulos4 if not x[3] & 1]
+        tarkista("historia hitaalle: harvennettu (kuvia jaa valiin, lippu 2), mutta mukana historian uusin kuva",
+                 3 <= len(hist) <= 12 and any(x[3] & 2 for x in hist[1:]) and hist[-1][1] >= uusin_alussa - 0.15, f"{len(hist)} kuvaa: {[(round(x[1] - uusin_alussa, 2), x[3]) for x in hist]}")
+        tarkista("historia hitaalle: perilla ajoissa (noin SYOTE_HISTORIA_MIN_S), sen jalkeen tuoreet kuvat pienella viiveella",
+                 bool(hist) and hist[-1][0] <= nw.SYOTE_HISTORIA_MIN_S + 0.8 and len(elava) >= 4 and max(viive(x) for x in elava[1:]) <= nw.SYOTE_MATKALLA_S + 0.3 + 0.6,
+                 f"historia perilla {hist[-1][0]:.2f} s, tuoreiden viive enintaan {max(viive(x) for x in elava[1:]):.2f} s" if hist and len(elava) > 1 else str(len(elava)))
+
+        # kuittaukset eivat mene perille (yhteys jumissa): kuvia lahtee vain luotaimena (enintaan SYOTE_SYDAN_S valein); kuittausten palattua kuvat jatkuvat heti tuoreina
+        tulos5 = lue_syote_hitaasti(w, "jumi1", kesto_s=3.5, tauko=(0.5, 2.5))
+        jumissa = [x for x in kuvat(tulos5) if 1.4 <= x[0] < 2.5]
+        tarkista("kuittaukset jumissa: tuoreita kuvia ohitetaan, vain luotain (enintaan 1 kuva / SYOTE_SYDAN_S)", len(jumissa) <= 2, str([(round(x[0], 2), x[2]) for x in jumissa]))
+        jalkeen = [x for x in kuvat(tulos5) if x[0] >= 2.5]
+        tarkista("kuittausten palattua (sivu kuittaa uudelleen) kuvat jatkuvat heti: ensimmainen lipulla 2 ja tuore (ei vanhoja kuvia jonosta)",
+                 bool(jalkeen) and jalkeen[0][0] < 2.9 and jalkeen[0][3] & 2 and viive(jalkeen[0]) < 0.5 and len(jalkeen) >= 5,
+                 str([(round(x[0], 2), round(viive(x), 2), x[3]) for x in jalkeen[:3]]))
+        tulos5b = lue_syote_hitaasti(w, "jumi2", kesto_s=4.0, tauko=(0.5, 2.0), uudelleen=False)
+        jalkeen = [x for x in kuvat(tulos5b) if x[0] >= 2.0 + nw.SYOTE_SYDAN_S + 0.3]
+        tarkista("hukkuneet kuittaukset (ei uudelleenyritysta): luotainkuva korjaa tilanteen, kuvat jatkuvat SYOTE_SYDAN_S:n kuluessa",
+                 len(jalkeen) >= 4 and all(b[0] - a[0] < 0.4 for a, b in zip(jalkeen, jalkeen[1:])), str([round(x[0], 2) for x in kuvat(tulos5b) if x[0] >= 1.5]))
+
+        # selain ei kuittaa lainkaan (esim. valityspalvelin estaa kuittaukset): vuonohjaus pois SYOTE_KUITTAUS_ODOTUS_S:n jalkeen, kuvat tulevat kuten ennen
+        nw.SYOTE_KUITTAUS_ODOTUS_S = 1.0
+        virheet = io.StringIO()
+        with contextlib.redirect_stderr(virheet):
+            tulos6 = lue_syote_hitaasti(w, "eikuittaa", kesto_s=3.0, tauko=(0.0, 99.0))
+        k6 = kuvat(tulos6, 1.3)
+        tarkista("ei kuittauksia: vuonohjaus pois, kuvat tulevat taas kaikki (perakkaiset jarjestysnumerot) ja lokiin ilmoitus",
+                 len(k6) >= 10 and [x[2] for x in k6] == list(range(k6[0][2], k6[0][2] + len(k6))) and "vuonohjaus pois" in virheet.getvalue(), f"{len(k6)} kuvaa; {virheet.getvalue().strip()[-120:]}")
+
+        # sama kuittaustunnus kahdesti samaan aikaan: jalkimmainen ilman vuonohjausta (ei sotke ensimmaista)
+        nw.SYOTE_KUITTAUS_ODOTUS_S = vanhat[1]
+        ta = threading.Thread(target=lambda: lue_syote_hitaasti(w, "sama", kesto_s=1.5), daemon=True)
+        ta.start()
+        odota(lambda: "sama" in w._syote_vuot, 3.0)
+        ensimmainen = w._syote_vuot.get("sama")
+        tb = threading.Thread(target=lambda: lue_syote_hitaasti(w, "sama", kesto_s=0.8), daemon=True)
+        tb.start()
+        tb.join(5)
+        tarkista("sama kuittaustunnus toiseen yhteyteen: ensimmaisen vuonohjaus sailyy", ensimmainen is not None and w._syote_vuot.get("sama") is ensimmainen)
+        ta.join(5)
+        nw.SYOTE_KUITTAUKSIA_MAX = 0
+        k8 = kuvat(lue_syote_hitaasti(w, "liikaa", kesto_s=1.5, kasittely_s=0.3))
+        tarkista("kuittaavia yhteyksia enimmaismaara: ylimenevat ilman vuonohjausta (kaikki kuvat jonosta)", bool(k8) and [x[2] for x in k8] == list(range(k8[0][2], k8[0][2] + len(k8))) and "liikaa" not in w._syote_vuot)
+    finally:
+        seis.set()
+        if tuottaja is not None:
+            tuottaja.join(5)
+        w.sulje()
+        nw.SYOTE_MATKALLA_S, nw.SYOTE_KUITTAUS_ODOTUS_S, nw.SYOTE_SYDAN_S, nw.SYOTE_KUITTAUKSIA_MAX, nw.SYOTE_IKKUNA_MIN, nw.SYOTE_MATKALLA_MAX_S = vanhat
+
+
 def testaa_web_syote_ei_hukkaa():
     print("selaimen syote ei hukkaa kuvia (julkaisijan saie valitsee, koodaaja koodaa jonosta): viivastynyt paasaie tai koodaaja ei jata aukkoa video-aikaan -> soitin ei pysahdy eika hyppaa")
     vanhat = (nw.SYOTE_JONO_MAX, nw.SYOTE_ODOTUS_S, nw.SYOTE_SYDAN_S)
@@ -1838,7 +2030,7 @@ def testaa_joutilas():
 
 def main():
     for t in (testaa_ymparisto, testaa_asetukset, testaa_komento, testaa_tiedostot_ja_muisti, testaa_silmukka, testaa_linkkilista, testaa_odotuksen_ylivuoto, testaa_lapsiprosessi, testaa_web, testaa_netti_live_palvelinosat,
-              testaa_videon_nimi_palvelin, testaa_web_resoluutio, testaa_web_videon_nimi, testaa_web_syote, testaa_web_syote_ei_hukkaa, testaa_web_lisaviive, testaa_web_tilasto, testaa_joutilas):
+              testaa_videon_nimi_palvelin, testaa_web_resoluutio, testaa_web_videon_nimi, testaa_web_syote, testaa_web_syote_kuittaus, testaa_web_syote_ei_hukkaa, testaa_web_lisaviive, testaa_web_tilasto, testaa_joutilas):
         t()
     print()
     if VIRHEITA:

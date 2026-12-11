@@ -8,6 +8,8 @@ netti_live.py --web PORTTI korvaa ikkunan (Naytto) talla: WebNaytto tarjoaa sama
                      tasaisesti aikaleimojen mukaan, ja ± napeilla saadettava lisaviive (enintaan LISAVIIVE_MAX_S s) nayttaa kuvan vain myohemmin (analyysin viive ei muutu). ?historia=<s>: heti alkuun
                      lahetettavat aiemmat kuvat; id = sivun tunnus, lisa = sivun lisaviive. Kehys = SYOTE_OTSIKKO (pituus, video-aika, jarjestysnumero, liput) + JPEG; pituus 0 = sydankohta
   /lisa              ?id=<sivun tunnus>&s=<lisaviive s>: sivu ilmoittaa lisaviiveensa; > 0: kuvan pitaa edeta reaaliajassa (VOD-ajon kiri tauolle, ks. reaaliaika_haluttu)
+  /kuittaus          ?k=<yhteyden kuittaustunnus>&n=<jarjestysnumero>: selain kuittaa perille tulleet syotteen kuvat (/syote?kuittaus=<tunnus>). Hidas yhteys: palvelin ohittaa yksittaisia
+                     tuoreita kuvia, ettei viive kasva (myos kun valissa oleva valityspalvelin, esim. Cloudflare, puskuroi), ks. SyoteVuo
   /kuva.jpg          tuorein kuva yksittaisena JPEG:na
   /tila              JSON: ajon tila, kuvien maara, katsojat
   /loki              viimeiset rivit konsolitulosteesta (teksti)
@@ -54,7 +56,18 @@ SYOTE_LISA_ODOTUS_S = 5.0                                          # katsojan li
 SYOTE_LISA_VANHENEE_S = 20.0                                       # sivun lisaviive vanhenee, ellei sivu vahvista sita (se tekee sen 3 s valein): hiljaa kuollut yhteys ei pida kiria tauolla
 SYOTE_LISA_TUNNUKSIA_MAX = 256                                     # sivutunnusten enimmaismaara (muistin suoja)
 SYOTE_TUNNUS_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")             # sivun (katsojan) tunnus: selain arpoo sen sivun latauksessa
-SYOTE_OTSIKKO = struct.Struct("<IdII")                             # kehyksen otsikko: JPEG:n pituus (tavua), video-aika (s), jarjestysnumero, liput (1 = historiaa: ei tuoretta tuotantoa)
+SYOTE_OTSIKKO = struct.Struct("<IdII")                             # kehyksen otsikko: JPEG:n pituus (tavua), video-aika (s), jarjestysnumero, liput (1 = historiaa: ei tuoretta tuotantoa;
+                                                                   # 2 = ennen tata kuvaa ohitettiin kuvia, koska katsojan yhteys ei ehtinyt mukaan)
+SYOTE_MATKALLA_S = 1.0                                             # kuittaava selain: matkalla (lahetetty, kuittaamaton) saa olla enintaan taman ajan verran kuvia mitatulla siirtonopeudella, muuten
+                                                                   # tuore kuva ohitetaan: hidas katsoja saa harvemmin kuvia, mutta viive pysyy noin tassa (ei kasva)
+SYOTE_MATKALLA_MAX_S = 3.0                                         # ... eika vanhin kuittaamaton kuva saa olla tata vanhempi (siirtonopeus voi pudota akkia, arvio on silloin liian suuri)
+SYOTE_IKKUNA_MIN = 256 * 1024                                      # matkalla saa aina olla ainakin taman verran (tavua; ja aina yksi kuva)
+SYOTE_NOPEUS_IKKUNA_S = 2.0                                        # siirtonopeus mitataan taman ajan kuittauksista
+SYOTE_KUITTAUS_VALI_S = 0.2                                        # selain kuittaa enintaan nain usein (s; nopeusarvion korjaus: ensimmainen kuittaus kattaa edeltavan valin)
+SYOTE_HISTORIA_MIN_S = 2.0                                         # kuittaava selain: historia (yhteyden alku) lahetetaan viimeistaan max(tama, SYOTE_HISTORIA_OSUUS * historian pituus) s:ssa;
+SYOTE_HISTORIA_OSUUS = 0.25                                        # hitaalle yhteydelle historiasta jaa kuvia valiin (muuten esim. 7 s:n historia veisi minuutin)
+SYOTE_KUITTAUS_ODOTUS_S = 10.0                                     # ellei ensimmaista kuittausta tule taman ajan kuluessa ensimmaisesta kuvasta, vuonohjaus pois (kuittaukset eivat kulje: syote kuten ilman niita)
+SYOTE_KUITTAUKSIA_MAX = 256                                        # samanaikaisten kuittaavien syoteyhteyksien enimmaismaara (muistin suoja; ylimenevat ilman vuonohjausta)
 TIEDOSTO_PAATTEET = (".mp4", ".csv", ".json", ".txt", ".log")        # listalle vain tulostiedostot (ei piilotiedostoja eika tilapaisia, kuten latautuvaa aanta)
 SIVU = """<!doctype html>
 <html lang="fi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -126,7 +139,7 @@ async function paivita(){
       kuva.style.display="none";if(kuva.getAttribute("src"))kuva.removeAttribute("src");soitinEl.style.display="";ohjain.hidden=false;
       S.yht=typeof t.viive_s==="number"?t.viive_s:null;S.nopea=t.viive_s===null;S.max=t.lisaviive_max_s||30;S.pit=t.syote_s||40;S.lisa=Math.min(S.lisa,S.max);
       if(!S.ac||t.alkoi!==S.epoch)soitinKaynnista(t.alkoi);
-      else{if(t.kaynnissa&&performance.now()/1000-S.viimKehys>15)soitinYhdista(true);soitinLahetaLisa(true)}       // syote on hiljentynyt: yhdista uudelleen (puskuri sailyy); lisaviive ilmoitetaan toistuvasti (hukkuneen ilmoituksen varalta)
+      else{const nytS=performance.now()/1000;if(t.kaynnissa&&(nytS-S.viimKehys>15||(t.viim_kuva_ika_s!=null&&t.viim_kuva_ika_s<5&&nytS-S.viimKuva>20)))soitinYhdista(true);soitinLahetaLisa(true)}       // syote on hiljentynyt (tai tulee vain sydankohtia, vaikka kuvia tuotetaan): yhdista uudelleen (puskuri sailyy); lisaviive ilmoitetaan toistuvasti (hukkuneen ilmoituksen varalta)
     }
     else{kuva.style.display="";if(t.alkoi!==edAlkoi||!kuva.getAttribute("src"))kuva.src="video.mjpg?"+Date.now()}       // varapolku: MJPEG ilman viiveensaatoa
     edAlkoi=t.alkoi;
@@ -145,33 +158,44 @@ async function paivita(){
 // Lisaviive (S.lisa, napit) muuttaa vain sita, kuinka kaukana tuotannon uusimmasta kuvasta toisto on; analyysin oma viive ei muutu. Lisaviive 0: nayta uusin kuva heti (kuten ennen).
 // Lisaviive > 0: toisto etenee aina oikealla nopeudella (1x). Jotta se onnistuu myos VOD-ajon kirin (esim. 2x) aikana, sivu ilmoittaa lisaviiveensa palvelimelle (S.id, /lisa), ja palvelin pysayttaa kirin
 // niin kauan kuin joku nakyva valilehti kayttaa lisaviivetta. Piilossa oleva valilehti ilmoittaa 0 (kukaan ei katso). Vain nopeassa ajossa (S.nopea: ei perusviivetta) toisto seuraa tuotannon vauhtia.
+// Kuittaus (S.kuit, /kuittaus): sivu kertoo palvelimelle, mihin kuvaan asti se on saanut syotteen. Hitaalle yhteydelle palvelin ohittaa yksittaisia kuvia, ettei viive kasva (valissa oleva
+// valityspalvelin, esim. Cloudflare, voi muuten puskuroida kuvia rajatta); ohitusta seuraava kuva tulee lipulla 2 ("hidas yhteys" viivetekstiin).
 const SOITIN_TUKI=!!(window.fetch&&window.ReadableStream&&window.createImageBitmap&&window.AbortController);
 function soitinTunnus(){let t="";try{t=crypto.randomUUID().replace(/-/g,"")}catch(e){}if(!t)t=(Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2)+Date.now().toString(36)).replace(/[^A-Za-z0-9]/g,"");return t.slice(0,32)}
-const S={puskuri:[],tavut:0,L:null,P:null,tila:"toisto",lisa:0,max:30,pit:40,yht:null,nopea:false,id:soitinTunnus(),lahLisa:null,nayt:null,haettu:null,naytteet:[],kiri:false,ac:null,epoch:null,viimKehys:0,edT:0,edKehysT:null,silmukka:false};
+const S={puskuri:[],tavut:0,L:null,P:null,tila:"toisto",lisa:0,max:30,pit:40,yht:null,nopea:false,id:soitinTunnus(),lahLisa:null,nayt:null,haettu:null,naytteet:[],kiri:false,ac:null,epoch:null,viimKehys:0,viimKuva:0,ohitettuT:-1e9,kuit:null,edT:0,edKehysT:null,silmukka:false};
 {const l=parseInt(tsMuisti("viive_lisa")||"0",10);if(isFinite(l))S.lisa=Math.max(0,Math.min(30,l))}
 function soitinLisaNyt(){return document.hidden?0:S.lisa}                                         // piilossa oleva valilehti ei katso: lisaviive 0 (kiri saa jatkua)
 function soitinLahetaLisa(pakko){const e=soitinLisaNyt();if(!pakko&&e===S.lahLisa)return;S.lahLisa=e;fetch("lisa?id="+S.id+"&s="+e,{cache:"no-store"}).catch(()=>{})}
+function soitinKuittaa(K){                                                                       // kuittaus: viimeisin perille tullut kuva (enintaan 5 / s; yksi kerrallaan; epaonnistunut yritetaan uudelleen)
+  if(K!==S.kuit||K.pois||K.kesken||K.n===null||K.n===K.lah)return;
+  const nyt=performance.now(),odota=K.viim+200-nyt;
+  if(odota>0){if(!K.ajastin)K.ajastin=setTimeout(()=>{K.ajastin=null;soitinKuittaa(K)},odota);return}
+  K.kesken=true;K.lah=K.n;K.viim=nyt;
+  fetch("kuittaus?k="+K.k+"&n="+K.lah,{cache:"no-store"}).then(r=>{if(r.status===404)K.pois=true;else if(!r.ok)K.lah=null},()=>{K.lah=null}).then(()=>{K.kesken=false;soitinKuittaa(K)});
+}
 function soitinNollaa(){S.puskuri=[];S.tavut=0;S.L=S.P=null;S.nayt=null;S.naytteet=[];S.kiri=false;S.tila="toisto"}
 function soitinPysayta(){if(S.ac){S.ac.abort();S.ac=null}}
 function soitinKaynnista(epoch){soitinPysayta();soitinNollaa();S.epoch=epoch;S.viimKehys=performance.now()/1000;soitinYhdista(false);if(!S.silmukka){S.silmukka=true;requestAnimationFrame(soitinSilmukka)}}
 async function soitinYhdista(uusi){
   if(uusi)soitinPysayta();
   const ac=S.ac=new AbortController();
+  S.viimKuva=performance.now()/1000;
   while(!ac.signal.aborted){
     S.edKehysT=null;
     try{
       const h=Math.min(S.pit,Math.ceil(S.lisa+(S.L===null?2:8))),e=soitinLisaNyt();                 // historia heti alkuun: toisto voi alkaa lisaviiveen paassa
+      const K=S.kuit={k:soitinTunnus(),n:null,lah:null,viim:0,kesken:false,ajastin:null,pois:false};   // tama yhteys kuitataan omalla tunnuksellaan (404: palvelin ei seuraa -> ei kuittauksia)
       S.lahLisa=e;
-      const v=await fetch("syote?historia="+h+"&id="+S.id+"&lisa="+e,{signal:ac.signal,cache:"no-store"});
+      const v=await fetch("syote?historia="+h+"&id="+S.id+"&lisa="+e+"&kuittaus="+K.k,{signal:ac.signal,cache:"no-store"});
       if(!v.ok)throw new Error("HTTP "+v.status);
-      S.viimKehys=performance.now()/1000;soitinLahetaLisa();                                          // lisaviive voi olla vaihtunut yhteyden avautuessa
-      await soitinLue(v.body.getReader());
+      S.viimKehys=S.viimKuva=performance.now()/1000;soitinLahetaLisa();                               // lisaviive voi olla vaihtunut yhteyden avautuessa
+      await soitinLue(v.body.getReader(),K);
     }catch(e){}
     if(ac.signal.aborted)return;
     await new Promise(r=>setTimeout(r,1000));
   }
 }
-async function soitinLue(lukija){
+async function soitinLue(lukija,K){
   let osat=[],osia=0,ot=null;
   const ota=n=>{const u=new Uint8Array(n);let k=0;while(k<n){const o=osat[0],m=Math.min(n-k,o.length);u.set(o.subarray(0,m),k);k+=m;if(m===o.length)osat.shift();else osat[0]=o.subarray(m)}osia-=n;return u};
   for(;;){
@@ -182,10 +206,11 @@ async function soitinLue(lukija){
       if(!ot){
         if(osia<20)break;
         const dv=new DataView(ota(20).buffer);
-        ot={n:dv.getUint32(0,true),t:dv.getFloat64(4,true),liput:dv.getUint32(16,true)};
+        ot={n:dv.getUint32(0,true),t:dv.getFloat64(4,true),s:dv.getUint32(12,true),liput:dv.getUint32(16,true)};
         if(ot.n>2e7)throw new Error("virheellinen kehys");
       }
       if(osia<ot.n)break;
+      if(ot.n>0){K.n=ot.s;soitinKuittaa(K)}                                                        // kuva tuli perille: kuittaus palvelimelle (vuonohjaus)
       soitinKehys(ot,ota(ot.n));
       ot=null;
     }
@@ -195,6 +220,8 @@ function soitinKehys(o,u){
   const nyt=performance.now()/1000;
   S.viimKehys=nyt;
   if(o.n===0)return;                                                                              // sydankohta
+  S.viimKuva=nyt;
+  if(o.liput&2)S.ohitettuT=nyt;                                                                   // palvelin ohitti kuvia ennen tata: yhteys ei ehdi mukaan
   if(S.edKehysT!==null&&o.t<S.edKehysT-0.5)soitinNollaa();                                        // video-aika hyppasi taaksepain (uusi aikaperusta): aloita puskuri alusta
   S.edKehysT=o.t;
   if(S.L!==null&&o.t<=S.L+1e-6)return;                                                            // jo puskurissa (uudelleenyhteyden historia)
@@ -259,6 +286,7 @@ function soitinOhjain(){
   let h="<b>Viive "+(D!==null?f(D+S.lisa)+" s</b>"+(S.lisa>0?" ("+f(D)+" + "+S.lisa+")":""):(S.lisa>0?"+"+S.lisa:"0")+" s</b>");
   if(S.tila==="puskuroi"&&S.lisa>0&&S.L!==null&&S.P!==null)h+=" &middot; puskuroidaan "+f(Math.max(0,S.L-S.P))+" / "+S.lisa+" s";
   if(S.nopea&&S.kiri&&S.lisa>0)h+=" &middot; nopea ajo: kuva etenee reaaliaikaa nopeammin, viive on videon aikaa";
+  if(performance.now()/1000-S.ohitettuT<5)h+=" &middot; hidas yhteys: osa kuvista ohitetaan";
   const el=$("viive-teksti");if(el.innerHTML!==h)el.innerHTML=h;
   for(const b of $("viiveohjain").querySelectorAll("button")){const d=+b.dataset.d;b.disabled=d<0?S.lisa<=0:S.lisa>=S.max}
 }
@@ -407,6 +435,98 @@ def odotuskuva(teksti="Odotetaan ensimmaista kuvaa ..."):
     return kuva
 
 
+class SyoteVuo:
+    """Yhden syoteyhteyden vuonohjaus: selain kuittaa perille tulleet kuvat (/kuittaus), joten palvelin tietaa, mitka kuvat ovat viela matkalla (verkossa, valityspalvelimen puskurissa tai
+    selaimen lukematta), ja kuinka nopeasti kuvat menevat perille. Palvelin ei voi paatella tata kirjoituksista: valissa oleva valityspalvelin (esim. Cloudflare) ottaa kuvat vastaan heti ja
+    puskuroi ne, joten hidas katsoja jaisi ilman kuittauksia yha kauemmas jalkeen (viive kasvaisi rajatta).
+    Matkalla saa olla enintaan SYOTE_MATKALLA_S s:n verran kuvia mitatulla siirtonopeudella (vahintaan SYOTE_IKKUNA_MIN tavua, ja aina yksi kuva), eika vanhin kuittaamaton kuva saa olla yli
+    SYOTE_MATKALLA_MAX_S s vanha. Muuten kuvia ohitetaan: hidas katsoja saa tasaisesti harvennettuja kuvia (yksittaisia kuvia jaa valista), mutta viive pysyy noin SYOTE_MATKALLA_S sekunnissa.
+    Kuva lahtee aina viimeistaan SYOTE_SYDAN_S s:n valein (luotain: kuva nakyy ja hukkunut kuittaus korjautuu).
+    Ellei ensimmaista kuittausta tule SYOTE_KUITTAUS_ODOTUS_S s kuluessa, kuittaukset eivat kulje (esim. valityspalvelin estaa ne): vuonohjaus pois, syote kuten ilman kuittauksia."""
+
+    def __init__(self):
+        self._ehto = threading.Condition()
+        self._matkalla = collections.deque()                       # (jarjestysnumero, lahetyshetki monotonic, tavua): lahetetyt, kuittaamattomat kuvat
+        self._matkalla_tavut = 0
+        self._perilla = collections.deque()                        # (kuittaushetki, tavua) viimeiset SYOTE_NOPEUS_IKKUNA_S s: siirtonopeuden arvio
+        self.kuitattu = None                                       # viimeisin kuitattu jarjestysnumero
+        self._ensimmainen = None                                   # ensimmaisen kuvan lahetyshetki (ensimmaisen kuittauksen odotus)
+        self.viim_lahetys = None                                   # viimeisimman kuvan lahetyshetki (luotain)
+        self.kaytossa = True
+        self.lahetetty = 0
+        self.ohitettu = 0
+        self.ohitettu_ennen = False                                # kuvia ohitettiin edellisen lahetetyn jalkeen: seuraava lahetettava saa lipun 2
+
+    def lahetetty_kuva(self, seq, tavua, nyt):
+        with self._ehto:
+            self.lahetetty += 1
+            self.viim_lahetys = nyt
+            if self._ensimmainen is None:
+                self._ensimmainen = nyt
+            if self.kaytossa:
+                self._matkalla.append((seq & 0xFFFFFFFF, nyt, tavua))
+                self._matkalla_tavut += tavua
+
+    def kuittaa(self, seq, nyt=None):
+        """Selain on saanut kuvat jarjestysnumeroon seq asti (kumulatiivinen kuittaus: vanhempi tai toistuva kuittaus ei haittaa)."""
+        nyt = time.monotonic() if nyt is None else nyt
+        with self._ehto:
+            if self.kuitattu is None or seq > self.kuitattu:
+                self.kuitattu = seq
+            tavut = 0
+            while self._matkalla and self._matkalla[0][0] <= seq:
+                tavut += self._matkalla.popleft()[2]
+            self._matkalla_tavut -= tavut
+            if tavut:
+                self._perilla.append((nyt, tavut))
+            self._ehto.notify_all()
+
+    def odota(self, s):
+        """Odottaa kuittausta enintaan s sekuntia (historian tahdistus)."""
+        with self._ehto:
+            self._ehto.wait(s)
+
+    def _nopeus(self, nyt):
+        """(lukittuna) Perille menneet tavut sekunnissa viimeisen SYOTE_NOPEUS_IKKUNA_S s:n kuittauksista; 0, jos kuittauksia ei ole."""
+        while self._perilla and nyt - self._perilla[0][0] > SYOTE_NOPEUS_IKKUNA_S:
+            self._perilla.popleft()
+        if not self._perilla:
+            return 0.0
+        return sum(x[1] for x in self._perilla) / max(nyt - self._perilla[0][0] + SYOTE_KUITTAUS_VALI_S, 0.05)
+
+    def nopeus(self, nyt=None):
+        with self._ehto:
+            return self._nopeus(time.monotonic() if nyt is None else nyt)
+
+    def _vapaa(self, nyt):
+        """(lukittuna) (vapaa tila matkalla tavuina | None = ei rajoitusta, luotain: kuva lahtee joka tapauksessa). Kytkee vuonohjauksen pois, ellei selain kuittaa lainkaan."""
+        if not self.kaytossa:
+            return None, True
+        if self.kuitattu is None and self._matkalla and nyt - self._ensimmainen > SYOTE_KUITTAUS_ODOTUS_S:
+            self.kaytossa = False
+            self._matkalla.clear()
+            self._matkalla_tavut = 0
+            return None, True
+        luotain = not self._matkalla or (self.viim_lahetys is not None and nyt - self.viim_lahetys >= SYOTE_SYDAN_S)
+        if self._matkalla and nyt - self._matkalla[0][1] > SYOTE_MATKALLA_MAX_S:
+            return 0, luotain
+        return max(SYOTE_IKKUNA_MIN, self._nopeus(nyt) * SYOTE_MATKALLA_S) - self._matkalla_tavut, luotain
+
+    def mahtuu(self, nyt, tavua):
+        """True: kuva (tavua) voidaan lahettaa nyt."""
+        with self._ehto:
+            vapaa, luotain = self._vapaa(nyt)
+            return vapaa is None or luotain or tavua <= vapaa
+
+    def valitse(self, nyt, koot):
+        """Tuoreista kuvista (vanhin ensin; koot tavuina) lahetettavien indeksit: kaikki, jos mahtuvat; muuten vain uusin (jos mahtuu), jottei vanhentuneita kuvia lahdeta jonosta."""
+        with self._ehto:
+            vapaa, luotain = self._vapaa(nyt)
+            if vapaa is None or sum(koot) <= vapaa:
+                return list(range(len(koot)))
+            return [len(koot) - 1] if luotain or koot[-1] <= vapaa else []
+
+
 class WebNaytto:
     """Ikkunan korvike: sama rajapinta kuin netti_live.Naytto (anna, nayta_heti, paasilmukka, sulje, n_nayt), kuvat selaimeen HTTP:lla.
     portti 0 = vapaa portti (testaus; todellinen portti: self.portti). ulos_kansio: kansio, jonka tiedostot ovat ladattavissa. tila: kutsuttava, joka palauttaa lisatiedot /tila-vastaukseen."""
@@ -448,6 +568,8 @@ class WebNaytto:
         self._syote_dt = None                                      # lahteen kuvavali (s), arvio
         self._syote_katsojia = 0
         self._syote_lisat = {}                                     # sivun tunnus -> [lisaviive s, yhteyksia, yhteydet poissa -> voimassa asti (monotonic) | None, viimeisin vahvistus (monotonic)]
+        self._syote_vuot = {}                                      # syoteyhteyden kuittaustunnus -> SyoteVuo (vuonohjaus: hitaalle katsojalle kuvia ohitetaan)
+        self._syote_ohitettu_hidas = 0                             # hitaille katsojille ohitetut kuvat yhteensa (/tila: syote_ohitettu_hidas)
         self._syote_aktiivinen_asti = 0.0
         self._syote_saie = None
         self._kayttaja = os.environ.get("NETTI_WEB_KAYTTAJA") or ""
@@ -651,6 +773,34 @@ class WebNaytto:
             kirje[0], kirje[3] = self._lisa_rajaa(lisa), time.monotonic()
             return True
 
+    def syote_vuo_auki(self, tunnus):
+        """Kuittaava syoteyhteys avautui: uusi SyoteVuo (None: tunnus on jo kaytossa tai yhteyksia on liikaa -> yhteys ilman vuonohjausta)."""
+        with self._syote_ehto:
+            if tunnus in self._syote_vuot or len(self._syote_vuot) >= SYOTE_KUITTAUKSIA_MAX:
+                return None
+            vuo = self._syote_vuot[tunnus] = SyoteVuo()
+            return vuo
+
+    def syote_vuo_kiinni(self, tunnus, vuo):
+        with self._syote_ehto:
+            if self._syote_vuot.get(tunnus) is vuo:
+                del self._syote_vuot[tunnus]
+            self._syote_ohitettu_hidas += vuo.ohitettu
+
+    def syote_kuittaa(self, tunnus, seq):
+        """Selaimen kuittaus (/kuittaus). True, jos yhteys on tunnettu (auki)."""
+        with self._syote_ehto:
+            vuo = self._syote_vuot.get(tunnus)
+        if vuo is None:
+            return False
+        vuo.kuittaa(seq)
+        return True
+
+    def syote_ohitettu_hidas(self):
+        """Hitaille katsojille ohitetut kuvat yhteensa (suljetut ja avoimet yhteydet)."""
+        with self._syote_ehto:
+            return self._syote_ohitettu_hidas + sum(v.ohitettu for v in self._syote_vuot.values())
+
     @staticmethod
     def _lisa_rajaa(lisa):
         try:
@@ -730,7 +880,8 @@ class WebNaytto:
 
     def tila(self):
         t = dict(kaynnissa=self.kaynnissa, kuvia=self.n_nayt, katsojia=self._katsojat, alkoi=self.alkoi, kuva_leveys=self.leveys,
-                 viim_kuva_ika_s=None if self._viim_t is None else round(time.time() - self._viim_t, 2), syote_s=SYOTE_S, lisaviive_max_s=LISAVIIVE_MAX_S, syote_fps=self.fps, reaaliaika=self.reaaliaika_haluttu(), syote_pudotettu=self._syote_pudotettu)
+                 viim_kuva_ika_s=None if self._viim_t is None else round(time.time() - self._viim_t, 2), syote_s=SYOTE_S, lisaviive_max_s=LISAVIIVE_MAX_S, syote_fps=self.fps, reaaliaika=self.reaaliaika_haluttu(), syote_pudotettu=self._syote_pudotettu,
+                 syote_ohitettu_hidas=self.syote_ohitettu_hidas())
         if self.tila_fn is not None:
             try:
                 t.update(self.tila_fn() or {})
@@ -886,6 +1037,8 @@ class _Kasittelija(http.server.BaseHTTPRequestHandler):
                 self._syote(n, urllib.parse.urlsplit(self.path).query, head)
             elif polku == "/lisa":
                 self._lisa(n, urllib.parse.urlsplit(self.path).query, head)
+            elif polku == "/kuittaus":
+                self._kuittaus(n, urllib.parse.urlsplit(self.path).query, head)
             elif polku == "/kuva.jpg":
                 jpeg, _ = n.jpeg()
                 if jpeg is None:
@@ -947,7 +1100,9 @@ class _Kasittelija(http.server.BaseHTTPRequestHandler):
 
     def _syote(self, n, kysely, head):
         """/syote?historia=<s>: aikaleimattu kuvasyote selaimen soittimelle (puskuri ja lisaviive selaimessa). Binaarikehykset: SYOTE_OTSIKKO (JPEG:n pituus, video-aika s, jarjestysnumero, liput) + JPEG;
-        pituus 0 = sydankohta (ei kuvaa). historia: montako sekuntia aiempia kuvia lahetetaan heti alkuun (liput = 1); sen jalkeen kuvat tulevat sita mukaa kun ne valmistuvat."""
+        pituus 0 = sydankohta (ei kuvaa). historia: montako sekuntia aiempia kuvia lahetetaan heti alkuun (liput = 1); sen jalkeen kuvat tulevat sita mukaa kun ne valmistuvat.
+        kuittaus=<tunnus>: selain kuittaa perille tulleet kuvat (/kuittaus?k=<tunnus>&n=<jarjestysnumero>); hitaalle katsojalle tuoreita kuvia ohitetaan (SyoteVuo), ja ohitusta seuraava
+        kuva saa lipun 2. Ilman kuittaustunnusta kuvat lahtevat kaikki (vanha sivu)."""
         q = {k: v[0] for k, v in urllib.parse.parse_qs(kysely, keep_blank_values=True).items()}
         try:
             historia = max(0.0, min(SYOTE_S, float(q.get("historia") or 0.0)))
@@ -958,6 +1113,7 @@ class _Kasittelija(http.server.BaseHTTPRequestHandler):
         if historia != historia:                                       # NaN
             historia = 0.0
         tunnus = q.get("id") if SYOTE_TUNNUS_RE.match(q.get("id") or "") else None        # sivun tunnus: lisaviive (kiri tauolle) seuraa sivua; ilman tunnusta sivu ei ilmoita lisaviivettaan
+        kuittaus = q.get("kuittaus") if SYOTE_TUNNUS_RE.match(q.get("kuittaus") or "") else None     # yhteyden kuittaustunnus: vuonohjaus (hidas katsoja ei jaa yha kauemmas jalkeen)
         if head:
             self._vastaa(200, b"", "application/octet-stream", head=True)
             return
@@ -971,26 +1127,104 @@ class _Kasittelija(http.server.BaseHTTPRequestHandler):
         n.syote_katsoja(+1)
         if tunnus:
             n.syote_lisa_auki(tunnus, lisa)
+        vuo = n.syote_vuo_auki(kuittaus) if kuittaus else None
+        ilmoitettu = set()
+        alku, tavuja, sydan = time.monotonic(), 0, time.monotonic()
+
+        def laheta(seq, aika, tavut, liput):
+            nonlocal tavuja, sydan
+            if vuo is not None and vuo.ohitettu_ennen:
+                liput |= 2
+                vuo.ohitettu_ennen = False
+            self.wfile.write(SYOTE_OTSIKKO.pack(len(tavut), aika, seq & 0xFFFFFFFF, liput))
+            self.wfile.write(tavut)
+            tavuja += len(tavut)
+            sydan = time.monotonic()
+            if vuo is not None:
+                vuo.lahetetty_kuva(seq, len(tavut), sydan)
+
+        def ohita():
+            vuo.ohitettu += 1
+            vuo.ohitettu_ennen = True
+            if "ruuhka" not in ilmoitettu:
+                ilmoitettu.add("ruuhka")
+                print("web: katsojan yhteys ei ehdi mukaan: kuvia ohitetaan, ettei viive kasva (kevyempi kuva: NETTI_WEB_LEVEYS / NETTI_WEB_LAATU)", file=sys.stderr, flush=True)
+
         try:
-            viim, sydan = None, time.monotonic()
+            viim = None
             while not n._lopeta.is_set():
                 kehykset, historiaa = n.syote_odota(viim, historia, min(1.0, SYOTE_SYDAN_S))
                 if kehykset:
+                    viim = kehykset[-1][0]
+                if not kehykset:
+                    if time.monotonic() - sydan >= SYOTE_SYDAN_S:     # ei kuvia: sydankohta, jotta katkennut yhteys huomataan (molemmin puolin)
+                        self.wfile.write(SYOTE_OTSIKKO.pack(0, 0.0, 0, 0))
+                        self.wfile.flush()
+                        sydan = time.monotonic()
+                elif vuo is None:                                     # ei kuittauksia (vanha sivu): kaikki kuvat
                     for seq, aika, tavut in kehykset:
-                        self.wfile.write(SYOTE_OTSIKKO.pack(len(tavut), aika, seq & 0xFFFFFFFF, 1 if historiaa else 0))
-                        self.wfile.write(tavut)
-                        viim = seq
+                        laheta(seq, aika, tavut, 1 if historiaa else 0)
                     self.wfile.flush()
-                    sydan = time.monotonic()
-                elif time.monotonic() - sydan >= SYOTE_SYDAN_S:        # ei kuvia: sydankohta, jotta katkennut yhteys huomataan (molemmin puolin)
-                    self.wfile.write(SYOTE_OTSIKKO.pack(0, 0.0, 0, 0))
-                    self.wfile.flush()
-                    sydan = time.monotonic()
+                elif historiaa:                                       # historia tahdistetaan kuittauksiin; hitaalle yhteydelle siita jaa kuvia valiin, jotta se on perilla ajoissa
+                    h_alku, t0 = time.monotonic(), kehykset[0][1]
+                    pituus = kehykset[-1][1] - t0
+                    kesto = max(SYOTE_HISTORIA_MIN_S, SYOTE_HISTORIA_OSUUS * pituus)
+                    for i, (seq, aika, tavut) in enumerate(kehykset):
+                        while not n._lopeta.is_set():
+                            nyt = time.monotonic()
+                            if i < len(kehykset) - 1 and aika < t0 + pituus * min(1.0, (nyt - h_alku) / kesto):
+                                ohita()
+                                break
+                            if vuo.mahtuu(nyt, len(tavut)):
+                                laheta(seq, aika, tavut, 1)
+                                self.wfile.flush()
+                                break
+                            vuo.odota(0.05)
+                else:                                                 # tuoreet kuvat: kaikki, jos mahtuvat; muuten vain uusin tai ei mitaan (viive ei kasva)
+                    valitut = set(vuo.valitse(time.monotonic(), [len(x[2]) for x in kehykset]))
+                    for i, (seq, aika, tavut) in enumerate(kehykset):
+                        if i in valitut:
+                            laheta(seq, aika, tavut, 0)
+                        else:
+                            ohita()
+                    if valitut:
+                        self.wfile.flush()
+                    elif time.monotonic() - sydan >= SYOTE_SYDAN_S:
+                        self.wfile.write(SYOTE_OTSIKKO.pack(0, 0.0, 0, 0))
+                        self.wfile.flush()
+                        sydan = time.monotonic()
+                if vuo is not None and not vuo.kaytossa and "pois" not in ilmoitettu:
+                    ilmoitettu.add("pois")
+                    print(f"web: selain ei kuittaa syotteen kuvia {SYOTE_KUITTAUS_ODOTUS_S:g} s:ssa: kuvia ei ohiteta talle katsojalle (vuonohjaus pois)", file=sys.stderr, flush=True)
         finally:
+            if vuo is not None:
+                n.syote_vuo_kiinni(kuittaus, vuo)
+                if vuo.ohitettu:
+                    kesto = max(1e-3, time.monotonic() - alku)
+                    print(f"web: hidas katsoja poistui: {vuo.lahetetty} kuvaa lahetetty ({vuo.lahetetty / kesto:.1f} / s, {tavuja * 8 / kesto / 1e6:.1f} Mbit/s), {vuo.ohitettu} ohitettu "
+                          f"({100.0 * vuo.ohitettu / max(1, vuo.lahetetty + vuo.ohitettu):.0f} %)", flush=True)
             if tunnus:
                 n.syote_lisa_kiinni(tunnus)
             n.syote_katsoja(-1)
             n.katsojia(-1)
+
+    def _kuittaus(self, n, kysely, head):
+        """/kuittaus?k=<syoteyhteyden kuittaustunnus>&n=<jarjestysnumero>: selain on saanut syotteen kuvat jarjestysnumeroon n asti (vuonohjaus, ks. SyoteVuo). 200 (tyhja vastaus);
+        tuntematon (suljettu) yhteys 404; virheellinen pyynto 400. HEAD ei kuittaa."""
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(kysely, keep_blank_values=True).items()}
+        tunnus = q.get("k") or ""
+        try:
+            seq = int(q.get("n"))
+        except (TypeError, ValueError):
+            seq = -1
+        if not SYOTE_TUNNUS_RE.match(tunnus) or not 0 <= seq <= 0xFFFFFFFF:
+            self._virhe_json(400, "k: syoteyhteyden kuittaustunnus (kirjaimia, numeroita, - ja _, enintaan 40 merkkia), n: kuvan jarjestysnumero", head)
+            return
+        if head:
+            tunnettu = tunnus in n._syote_vuot
+        else:
+            tunnettu = n.syote_kuittaa(tunnus, seq)
+        self._vastaa(200 if tunnettu else 404, b"", "text/plain; charset=utf-8", head=head)
 
     def _lisa(self, n, kysely, head):
         """/lisa?id=<sivun tunnus>&s=<lisaviive s>: sivu ilmoittaa lisaviiveensa (napit +-1 s / +-5 s; piilossa oleva valilehti ilmoittaa 0). Lisaviive > 0: kuvan pitaa edeta reaaliajassa, joten VOD-ajon kiri
