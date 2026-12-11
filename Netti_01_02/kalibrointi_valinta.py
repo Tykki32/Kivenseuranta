@@ -8,7 +8,7 @@
        ja valitaan ensimmainen, jonka moodikuva sopii videon kuvaan (tools/tarkista_kalibrointi.py; ikkunasiirtyman p90 < 1,5 px); vain jos mikaan ei sovi, kalibroidaan uusi (nopeampi,
        kun kamera pysyy samana).
     Sama kansio sopii videon osiin (osa-numero poistetaan nimesta). YouTube-video (ei live): ruudut haetaan hakemalla virrasta (OpenCV / FFmpeg lukee HLS- tai https-virran), ja kansio
-    nimetaan tunnuksella (tulokset_auto_yt_<tunnus>). Live-lahetys (vain uusi): virtaa luetaan eteenpain ennen analyysia (moodikuva vahintaan 2 min, hackin alue tyhjan hackin ruuduista enintaan 10 min);
+    nimetaan tunnuksella (tulokset_auto_yt_<tunnus>). Live-lahetys (vain uusi): virtaa luetaan eteenpain ennen analyysia (kalibrointi 2 min, moodikuva ruuduista, joissa hackit ovat tyhjia, enintaan 10 min);
     vanhaa kansiota ei voi valita (siirtyman mittaus hakee ruutuja koko videon yli), joten epaonnistuessa kaytetaan kansiota tulokset.
 
 Kalibrointi ja moodikuva kuuluvat yhteen kameran asentoon: vaara kansio antaa vinot paikat (6-17 cm), ~1 % nopeusvirheen ja B-sovitukseen haamureunoja, joiden vuoksi kivia hukkuu

@@ -6,8 +6,8 @@
 Kalibrointi (kalibrointi_netti.py: homografia + kamera renkaista ja viivoista) ja moodikuva (taustakuva, jota B-sovitus vertaa ruutuun) kuuluvat yhteen kameran asentoon; toinen asento antaa
 paikkavirheen (videolla 2: 6-17 cm), ~1 % nopeusvirheen ja B-sovitukseen haamureunoja (rata harva ja kohiseva, hog-viivan kohdalla 3-8 cm:n askel, irroitus lukittuu siihen). Tarkista, tarvitaanko
 uutta kalibrointia: tools/tarkista_kalibrointi.py video.mp4 --kansio tulokset. Kivi-, kahva- ja kierremallit (kivimalli_*, kahvamalli_asetukset_*, kierto_muoto_*) kopioidaan --pohja-kansiosta
-(oletus tulokset): ne ovat kiven ja kahvan muotoja senttimetreina, eivat kameran asentoa. Moodikuva on videon vahintaan 2 ensimmaisesta minuutista; hackin alue otetaan ruuduista,
-joissa hack on tyhja, ja niita luetaan tarvittaessa pidemmalta (kalibrointi_netti.puhdista_hack). Ellei se onnistu (tuloste: VAROITUS: hackin tausta ...), korjaa tausta kasin:
+(oletus tulokset): ne ovat kiven ja kahvan muotoja senttimetreina, eivat kameran asentoa. Kalibrointi tehdaan videon 2 ensimmaisen minuutin moodikuvasta; lopullinen moodikuva on
+ruuduista, joissa kaikki hackit ovat tyhjia, ja niita luetaan tarvittaessa pidemmalta (kalibrointi_netti.puhdista_tausta). Ellei se onnistu (tuloste: VAROITUS: tausta ...), korjaa tausta kasin:
 `python netti_tausta.py VIDEO --tyhja-vasen ... --ulos <kansio>`.
 
     python tools/uusi_kalibrointi.py --live VIRRAN_OSOITE --ulos tulokset_live           # live-virta: luetaan eteenpain 2-10 min, ei tarkistusta (koko videon yli ei voi hakea)"""
@@ -57,7 +57,7 @@ def _lopeta(proc):
         proc.wait()
 
 
-AIKARAJA_TAUSTA = 0.75                                        # hackin taustan lisaruutuja luetaan enintaan tama osuus kalibrointivaiheen aikarajasta (loput kalibrointiin ja kirjoitukseen)
+AIKARAJA_TAUSTA = 0.75                                        # moodikuvan lisaruutuja (tyhjat hackit) luetaan enintaan tama osuus kalibrointivaiheen aikarajasta (loput kalibrointiin ja kirjoitukseen)
 
 
 def kalibroi_video(video, ulos, pohja=None, koko_video=0, tulosta=print, aikaraja_s=None, live=False):
@@ -65,7 +65,7 @@ def kalibroi_video(video, ulos, pohja=None, koko_video=0, tulosta=print, aikaraj
     video: tiedosto tai virran osoite (YouTube-VOD: ruudut haetaan hakemalla virrasta); aikaraja_s: kunkin vaiheen (kalibrointi, varakalibrointi, tarkistus) enimmaisaika, None = ei rajaa.
     Videota luetaan vain kahdesti: kalibrointi lukee molempien puoliskojen ruudut kerralla (kalibrointi_netti.moodikuvat), ja tarkistuksen vertailukuvat (ruudut koko videon yli) luetaan toisessa
     prosessissa jo kalibroinnin aikana, kun kalibrointi sovittaa eika odota verkkoa; tarkistus vertaa vain valmiiseen vertailuun (aiemmin vasen, oikea ja tarkistus luettiin erikseen).
-    live: live-virta (kalibrointi_netti.py --live): ruudut luetaan eteenpain (vahintaan 2 min, hackin taustaa varten enintaan 10 min); varakalibrointia koko videon yli ja tarkistusta ei tehda."""
+    live: live-virta (kalibrointi_netti.py --live): ruudut luetaan eteenpain (vahintaan 2 min, moodikuvaa varten enintaan 10 min); varakalibrointia koko videon yli ja tarkistusta ei tehda."""
     pohja = os.path.join(KOHDE, "tulokset") if pohja is None else pohja
     n = kopioi_mallit(pohja, ulos)
     tulosta(f"kopioitu {n} mallitiedostoa kansiosta {pohja}")

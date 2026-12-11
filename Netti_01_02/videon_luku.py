@@ -24,10 +24,10 @@ def tiedot(video):
         cap.release()
 
 
-def lue_ruudut(video, paikat, kasittele=None, saikeita=None):
+def lue_ruudut(video, paikat, kasittele=None, saikeita=None, indeksi=False):
     """Ruudut paikoista (0-pohjaiset ruutunumerot) [kasittele(ruutu) | ruutu | None]: tulos on samassa jarjestyksessa kuin paikat, None = ruutua ei saatu luetuksi.
-    kasittele: ruudun kasittely jo lukusaikeessa (rajaus, harmaasavy), ettei kokonaisia ruutuja kerry muistiin; sen palautusarvo on tulos. Kullakin lukijalla on oma VideoCapture ja oma
-    perakkainen osa paikoista; saikeita = 1 lukee yhdella (kuten ennen), None = SAIKEITA."""
+    kasittele: ruudun kasittely jo lukusaikeessa (rajaus, harmaasavy), ettei kokonaisia ruutuja kerry muistiin; sen palautusarvo on tulos (indeksi = True: kasittele(i, ruutu),
+    i = paikan jarjestysnumero paikat-listassa). Kullakin lukijalla on oma VideoCapture ja oma perakkainen osa paikoista; saikeita = 1 lukee yhdella (kuten ennen), None = SAIKEITA."""
     saikeita = SAIKEITA if saikeita is None else saikeita
     paikat = [int(k) for k in paikat]
     tulos = [None] * len(paikat)
@@ -43,7 +43,7 @@ def lue_ruudut(video, paikat, kasittele=None, saikeita=None):
                 cap.set(cv2.CAP_PROP_POS_FRAMES, paikat[i])
                 ok, kuva = cap.read()
                 if ok:
-                    tulos[i] = kasittele(kuva) if kasittele is not None else kuva
+                    tulos[i] = kuva if kasittele is None else (kasittele(i, kuva) if indeksi else kasittele(kuva))
         finally:
             cap.release()
 

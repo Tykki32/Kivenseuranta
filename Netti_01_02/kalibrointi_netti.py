@@ -10,9 +10,9 @@ X lateraalisesti. Kuva kaannetaan 90 astetta vastapaivaan, jotta pesa on vasemma
 alkuperaisessa kuvassa rata kulkee vaakasuunnassa): kuvassa +Y = oikealle, +X = alas (ei peilausta).
 
 Menetelma:
- 1) moodikuva (mediaani 5 s valein otetuista ruuduista, vahintaan 2 min) -> ihmiset ja kivet haviavat. Hackin alue otetaan kalibroinnin jalkeen vain ruuduista,
-    joissa hack on tyhja (puhdista_hack: ruutuja luetaan lisaa, kunnes tyhjia on 60 s:n edesta; seuranta vertaa hackissa lepaavaa kivea taustaan: taustaan jaanyt
-    kivi estaa heiton tunnistuksen)
+ 1) moodikuva (mediaani 5 s valein otetuista ruuduista, 2 min) -> ihmiset ja kivet haviavat. Kalibroinnin jalkeen (hackien paikka tunnetaan) moodikuva tehdaan uudelleen
+    ruuduista, joissa kaikki hackit ovat tyhjia (puhdista_tausta: tyhjyys tarkistetaan 1 s valein, ruudut tyhjien jaksojen keskelta 5 s valein, 8 ruutua tai 4 min jalkeen 4;
+    seuranta vertaa hackissa lepaavaa kivea taustaan: taustaan jaanyt kivi estaa heiton tunnistuksen)
  2) sinisen/punaisen renkaan ellipsit (kalibrointi_perus), T-viiva ja keskiviiva -> alkuhomografia 4 pisteesta
     (keskiviivan ja T-viivan leikkaukset ulkorenkaan kanssa)
  3) epalineaarinen sovitus (homografia + objektiivin k1): renkaiden reunat ovat ympyroita, T-viiva Y = 0, keskiviiva X = 0,
@@ -86,20 +86,22 @@ def moodikuva(video, puoli, vali_s=5.0, max_s=120.0, koko_video=0):
 
 
 # =====================================================================================================================
-# HACKIN TAUSTA: moodikuvaan ei saa jaada hackissa lepaavaa kivea eika heittajaa
+# TAUSTA: moodikuvaan ei saa jaada hackissa lepaavaa kivea, heittajaa eika pesassa seisovia
 # =====================================================================================================================
 # Seuranta toteaa hackissa lepaavan kiven vertaamalla kuvaa moodikuvaan (B-sovitus, graniittihaku). Jos kivi on lepaanyt hackissa yli puolet moodikuvan ruuduista (esim. videon
 # alussa ennen pelia), se jaa taustaan, eika samaan kohtaan laskettua kivea enaa todeta: heitto jaa tunnistamatta (Julkunen - Nilhamn-Kuosmanen: keltainen kivi taustassa oikean
-# paan hackissa, 14 heittoa oikean paan paista puuttui). Siksi moodikuvan ruutuja luetaan vahintaan TAUSTA_MIN_S, ja kalibroinnin jalkeen (hackin paikka tunnetaan) hackin alue
-# (hack_tila) otetaan vain ruuduista, joissa hack on tyhja: ruudun ei-jaata-ala (pikselit, jotka poikkeavat ruudun jaan variista) on enintaan pienin ei-jaata-ala + HACK_TYHJA_VARA_CM2
-# (tyhjassa hackissa vain kumit ja viivat, ~1500 cm2; kivi ja heittaja lisaavat tuhansia). Ruutuja luetaan lisaa, kunnes tyhjia on HACK_TYHJA_N (60 s) eika niiden mediaanissa ole kiven
-# kahvaa (kivi, joka ei liikkunut koko aikana: silloin jokainen ruutu on "tyhja"). Hackin alue kirjoitetaan moodikuvaan tyhjien ruutujen mediaanista; muu moodikuva (ja kalibrointi)
-# on ensimmaisten TAUSTA_MIN_S sekuntien mediaanista.
-TAUSTA_VALI_S = 5.0                 # moodikuvan ruutujen vali (s)
-TAUSTA_MIN_S = 120.0                # moodikuva vahintaan videon (live: luvun) ensimmaisista TAUSTA_MIN_S sekunnista ...
-TAUSTA_JATKO_S = 60.0               # ... ja jos tyhjan hackin ruutuja ei ole tarpeeksi, luetaan lisaa taman kokoisin askelin ...
-TAUSTA_MAX_S = 600.0                # ... enintaan tahan asti (s alusta). Tiedosto ja VOD: sen jalkeen viela TAUSTA_KOKO_N ruutua tasaisesti koko videon yli
-TAUSTA_KOKO_N = 48
+# paan hackissa, 14 heittoa oikean paan paista puuttui). Siksi kalibrointi tehdaan ensimmaisten TAUSTA_MIN_S sekuntien mediaanista, ja kalibroinnin jalkeen (hackien paikka tunnetaan)
+# moodikuva tehdaan uudelleen ruuduista, joissa KAIKKI hackit ovat tyhjia yhta aikaa (puhdista_tausta): silloin heittoa ei ole kaynnissa eika pesassa tai hackilla seiso ketaan
+# (kalibrointi tehdaan pelin alussa tai harjoituksen aikana, ei kesken pelin). Hackien tyhjyys tarkistetaan HACK_TARKISTUS_S valein: hack on tyhja, kun ruudun ei-jaata-ala hackin
+# ymparistossa (pikselit, jotka poikkeavat ruudun jaan variista) on enintaan pienin ei-jaata-ala + HACK_TYHJA_VARA_CM2 (tyhjassa hackissa vain kumit ja viivat, ~1500 cm2; kivi ja
+# heittaja lisaavat tuhansia). Jokaisesta jaksosta, jonka ajan kaikki hackit ovat tyhjia, otetaan mediaaniin niin monta ruutua kuin TAUSTA_VALI_S valein mahtuu, jakson keskelta
+# (jakson reunoilla heittaja on juuri lahtenyt tai tulossa). Ruutuja luetaan lisaa, kunnes niita on HACK_TYHJA_N (HACK_MYOH_S:n jalkeen HACK_MYOH_N) eika mediaanin hackeissa ole kiven
+# kahvaa (kivi, joka ei liikkunut koko aikana: silloin jokainen ruutu on "tyhja").
+TAUSTA_VALI_S = 5.0                 # kalibroinnin moodikuvan ruutujen vali; tyhjien hackien ruudut mediaaniin vahintaan nain harvaan (s)
+TAUSTA_MIN_S = 120.0                # kalibroinnin moodikuva videon (live: luvun) ensimmaisista TAUSTA_MIN_S sekunnista; tyhjia hackeja etsitaan alusta alkaen ...
+TAUSTA_JATKO_S = 30.0               # ... ja ellei ruutuja ole tarpeeksi, luetaan lisaa taman kokoisin paloin ...
+TAUSTA_MAX_S = 600.0                # ... enintaan tahan asti (s alusta)
+HACK_TARKISTUS_S = 1.0              # hackien tyhjyys tarkistetaan nain usein (s): 5 s:n valein Julkusen 10 minuutista loytyi 4 ruutua, joissa molemmat hackit tyhjia, 1 s:n valein 21 s
 HACK_TAUSTA_X_CM = (-55.0, 55.0)    # hackin ymparisto: lepaava kivi on jalkatukien (keskikohdat +-15 cm) edessa, keskikohta |X| <~ 40 cm + sade 14,5 cm (seurannan hakualue
                                     # netti_seuranta.HACK_X +-75 on vain hakualue; leveampi laatikko ottaisi mukaan sivulla seisovat ja sailytetyt kivet) ...
 HACK_TAUSTA_Y_CM = (-390.0, -205.0)  # ... Y: seurannan HACK_Y -370...-225 + vara; Y = -205 jattaa pesan takaosan pois (takaviiva -183: pesan kivi ei ole hackin taustaa)
@@ -108,11 +110,23 @@ HACK_TAUSTA_Z_CM = (0.0, 15.0)      # kiven korkeus kahvan levyyn asti: matala k
 HACK_MARGINAALI_PX = 6
 HACK_JAA_ERO = 30                   # pikseli on jaata, kun sen ero ruudun jaan variin (hack-alueen mediaani, suurin kanava) on alle taman
 HACK_JAA_POIKKEAMA = 40             # ruudun jaan vari saa poiketa moodikuvan jaan variista enintaan taman (suurin kanava): muuten ruutu ei kelpaa (musta ruutu, grafiikka, kamera vaihtui)
-HACK_TYHJA_VARA_CM2 = 300.0         # ruutu on tyhja, kun sen ei-jaata-ala on enintaan pienin + tama (Julkunen: tyhjat 1380-1560 cm2, kivi tai heittaja 3000-34000 cm2)
-HACK_TYHJA_N = 12                   # tyhjia ruutuja tarvitaan nain monta (TAUSTA_VALI_S valein 60 s) ...
-HACK_TYHJA_MIN_N = 3                # ... ellei niita kerry, hackin alue kirjoitetaan silti, jos tyhjia on vahintaan tama (varoitus); muuten hackin alue jaa ennalleen
+HACK_TYHJA_VARA_CM2 = 300.0         # hack on tyhja, kun ruudun ei-jaata-ala on enintaan pienin + tama (Julkunen: tyhjat 1380-1560 cm2, kivi tai heittaja 3000-34000 cm2)
+HACK_TYHJA_N = 8                    # moodikuvaan tarvitaan nain monta ruutua, joissa kaikki hackit ovat tyhjia ...
+HACK_MYOH_S = 240.0                 # ... tai kun ruutuja on luettu tahan asti (s alusta), riittaa ...
+HACK_MYOH_N = 4                     # ... nain monta (Julkunen: 270 s, 6 ruutua; 600 s:iin asti ei tullut lisaa) ...
+HACK_TYHJA_MIN_N = 3                # ... ellei niitakaan kerry, moodikuva tehdaan silti, jos ruutuja on vahintaan tama (varoitus); muuten vain hackin alue puolen omista tyhjan hackin ruuduista
 HACK_KAHVA_MIN_CM2 = 45.0           # mediaanin kahvan varinen alue vahintaan tama: kivi taustassa (netti_seuranta: kahvan ala >= 89 cm2, osittain peitetty runkoviritys 0,5 x)
 HACK_SAUMA_SIGMA_PX = 4.0           # hackin alueen ja muun moodikuvan sauma pehmennetaan (kuten netti_tausta.py)
+HACK_JPEG_LAATU = 95                # tyhjien hackien ruudut sailytetaan JPEG-pakattuina, kunnes valinta on valmis (2 min sekunnin valein: ~240 puoliskoa)
+
+
+def _aikasarja(t0, t1, vali_s):
+    """Ajat t0, t0 + vali_s, ... < t1 (pyoristettyina: samat ajat ovat samoja avaimia)."""
+    return [round(t0 + i * vali_s, 6) for i in range(max(0, int(math.ceil((t1 - t0) / vali_s - 1e-9))))]
+
+
+def _ruutu_ajassa(t, fps):
+    return int(t * fps + 1e-6)
 
 
 class HakuLukija:
@@ -123,12 +137,15 @@ class HakuLukija:
         self.video = video
         self.fps, self.n = vl.tiedot(video)
 
-    def _paikat(self, ajat):
-        return [int(t * self.fps) for t in ajat if self.n <= 0 or int(t * self.fps) < self.n]
+    def lue_ajoin(self, t0, t1, kasittele, vali_s=TAUSTA_VALI_S):
+        """[(t, kasittele(t, ruutu))] ruuduista t0, t0 + vali_s, ... < t1 (s videon alusta); lukematta jaaneet (videon loppu, verkkovirhe) pois."""
+        ajat = [t for t in _aikasarja(t0, t1, vali_s) if self.n <= 0 or _ruutu_ajassa(t, self.fps) < self.n]
+        tulos = vl.lue_ruudut(self.video, [_ruutu_ajassa(t, self.fps) for t in ajat], lambda i, ruutu: kasittele(ajat[i], ruutu), indeksi=True)
+        return [(t, r) for t, r in zip(ajat, tulos) if r is not None]
 
     def lue(self, t0, t1, kasittele, vali_s=TAUSTA_VALI_S):
-        """[kasittele(ruutu)] ruuduista t0, t0 + vali_s, ... < t1 (s videon alusta); lukematta jaaneet (videon loppu, verkkovirhe) pois."""
-        return [r for r in vl.lue_ruudut(self.video, self._paikat(np.arange(t0, t1 - 1e-9, vali_s)), kasittele) if r is not None]
+        """[kasittele(ruutu)] ruuduista t0, t0 + vali_s, ... < t1."""
+        return [r for _, r in self.lue_ajoin(t0, t1, lambda t, ruutu: kasittele(ruutu), vali_s)]
 
     def lue_koko(self, n, kasittele):
         """n ruutua tasaisesti koko videon yli (alusta ja lopusta 20 s pois, kuten moodikuvat(koko_video=n))."""
@@ -182,20 +199,23 @@ class VirtaLukija:
             if not self._katko():
                 return False, None
 
-    def lue(self, t0, t1, kasittele, vali_s=TAUSTA_VALI_S):
+    def lue_ajoin(self, t0, t1, kasittele, vali_s=TAUSTA_VALI_S):
         out = []
-        t = t0
-        while t < t1 - 1e-9 and not self.loppu:
-            k = int(t * self.fps)
+        for t in _aikasarja(t0, t1, vali_s):
+            if self.loppu:
+                break
+            k = _ruutu_ajassa(t, self.fps)
             while self.i < k:
                 if not self._seuraava(False)[0]:
                     return out
             ok, kuva = self._seuraava(True)
             if not ok:
                 break
-            out.append(kasittele(kuva))
-            t += vali_s
+            out.append((t, kasittele(t, kuva)))
         return out
+
+    def lue(self, t0, t1, kasittele, vali_s=TAUSTA_VALI_S):
+        return [r for _, r in self.lue_ajoin(t0, t1, lambda t, ruutu: kasittele(ruutu), vali_s)]
 
     def sulje(self):
         self.cap.release()
@@ -261,29 +281,137 @@ def hack_ei_jaata(leike, jaa_ref):
     return int(np.count_nonzero(np.max(np.abs(leike.astype(np.int16) - jaa.astype(np.int16)), axis=2) >= HACK_JAA_ERO))
 
 
-def hack_tila(leikkeet, skaala, jaa_ref=None):
-    """Hackin ympariston tila ruuduista (hack_leike, samankokoiset): dict(ok, tyhjat, n, kahvat, mediaani, ei_jaata_cm2).
-    Ruutu on tyhja, kun sen ei-jaata-ala (hack_ei_jaata) on enintaan pienin ei-jaata-ala + HACK_TYHJA_VARA_CM2; mediaani = tyhjien ruutujen mediaani (None, ellei tyhjia ole),
-    kahvat = mediaanin kiven kahvan variset alueet [(vari, ala_cm2)] (kivi, joka ei liikkunut koko aikana). ok = tyhjia vahintaan HACK_TYHJA_N eika kahvoja.
-    jaa_ref: moodikuvan jaan vari (oletus: ruutujen mediaanin jaan vari)."""
-    s2 = float(skaala) ** 2
-    if jaa_ref is None:
-        jaa_ref = hack_jaan_vari(np.median(np.stack(leikkeet, axis=0), axis=0))
-    ala = [hack_ei_jaata(k, jaa_ref) for k in leikkeet]
-    kelpaa = [a for a in ala if a is not None]
-    raja = (min(kelpaa) + HACK_TYHJA_VARA_CM2 * s2) if kelpaa else -1.0
-    tyhjat = [k for k, a in zip(leikkeet, ala) if a is not None and a <= raja]
-    mediaani = np.median(np.stack(tyhjat, axis=0), axis=0).astype(np.uint8) if tyhjat else None
-    kahvat = [(v, a / s2) for v, a in _kahvat(mediaani, HACK_KAHVA_MIN_CM2 * s2)] if mediaani is not None else []
-    return dict(ok=len(tyhjat) >= HACK_TYHJA_N and not kahvat, tyhjat=len(tyhjat), n=len(leikkeet), kahvat=kahvat, mediaani=mediaani,
-                ei_jaata_cm2=(min(kelpaa) / s2) if kelpaa else None)
+def tyhjat_jaksot(ajat, tarkistus_s=HACK_TARKISTUS_S):
+    """Tyhjien hetkien ajat (nousevassa jarjestyksessa) yhtenaisiksi jaksoiksi [(alku, loppu)]: perakkaiset tarkistukset (vali enintaan tarkistus_s) samaan jaksoon.
+    Puuttuva tarkistus (ruutua ei saatu luetuksi) katkaisee jakson."""
+    out = []
+    for t in ajat:
+        if out and t - out[-1][1] <= tarkistus_s + 1e-6:
+            out[-1][1] = t
+        else:
+            out.append([t, t])
+    return [tuple(j) for j in out]
 
 
-def _hack_selitys(t):
-    osat = [f"hack tyhja {t['tyhjat']} / {t['n']} ruudussa" + ("" if t["tyhjat"] >= HACK_TYHJA_N else f" (tarvitaan {HACK_TYHJA_N})")]
-    if t["kahvat"]:
-        osat.append("tyhjien ruutujen mediaanissa kiven kahva (" + ", ".join(f"{v} {a:.0f} cm2" for v, a in t["kahvat"]) + ")")
-    return ("puhdas: " if t["ok"] else "") + "; ".join(osat)
+def valitse_keskelta(jaksot, vali_s=TAUSTA_VALI_S, tarkistus_s=HACK_TARKISTUS_S):
+    """Mediaanin ruutujen ajat tyhjista jaksoista: jokaisesta jaksosta niin monta kuin vali_s:n valein mahtuu, jakson keskelta (tarkistusten ruudukossa); edellisen jakson
+    viimeisesta ruudusta vahintaan vali_s."""
+    out = []
+    for a, b in jaksot:
+        if out:
+            a = max(a, round(out[-1] + vali_s, 6))
+        if a > b + 1e-6:
+            continue
+        k = int(math.floor((b - a) / vali_s + 1e-6)) + 1
+        vara = math.floor(((b - a) - (k - 1) * vali_s) / 2.0 / tarkistus_s + 1e-6) * tarkistus_s     # jakson keskelle, tarkistusten ruudukossa
+        out += [round(a + vara + i * vali_s, 6) for i in range(k)]
+    return out
+
+
+def _jpeg(kuva):
+    return cv2.imencode(".jpg", kuva, [cv2.IMWRITE_JPEG_QUALITY, HACK_JPEG_LAATU])[1]
+
+
+def _jpegista(data):
+    return cv2.imdecode(data, cv2.IMREAD_COLOR)
+
+
+def _ajat_tekstina(ajat):
+    return ", ".join(f"{t:g}" for t in ajat) + " s"
+
+
+class TaustanKeruu:
+    """Tyhjien hackien haku ruuduista (ks. TAUSTA): tarkistetut ajat ja niiden ei-jaata-alat, ruudut joissa kaikki hackit ovat tyhjia (JPEG, kiertamattomat puoliskot) ja kunkin puolen
+    tyhjan hackin leikkeet. Kun pienin ei-jaata-ala pienenee, raja tiukkenee: aiemmin tyhja voi muuttua ei-tyhjaksi, mutta ei painvastoin, joten ruudut, jotka eivat ole tyhjia
+    nykyisella rajalla, voidaan unohtaa.
+    puolet: puoliskojen nimet, alueet = {puoli: (hack_laatikko, hack_skaala)}, jaa = {puoli: moodikuvan jaan vari hackin laatikossa}."""
+
+    def __init__(self, puolet, alueet, jaa):
+        self.puolet, self.alueet, self.jaa = tuple(puolet), alueet, jaa
+        self.ala = {}                                      # t -> {puoli: ei-jaata-ala px | None}
+        self.pienin = {p: None for p in self.puolet}
+        self.kuvat = {}                                    # t -> [JPEG per puoli]: kaikki hackit tyhjia
+        self.leikkeet = {p: {} for p in self.puolet}       # t -> hackin leike: puolen hack tyhja
+
+    def raja(self, p):
+        if self.pienin[p] is None:
+            return math.inf
+        return self.pienin[p] + HACK_TYHJA_VARA_CM2 * self.alueet[p][1] ** 2
+
+    def rajat(self):
+        return {p: self.raja(p) for p in self.puolet}
+
+    def tyhja(self, p, t):
+        a = self.ala[t][p]
+        return a is not None and a <= self.raja(p)
+
+    def mittaa(self, rajat, puoliskot, jpeg=None):
+        """Yhden ruudun mittaus (lukusaikeessa): puoliskot = kiertamattomat puoliskot puolet-jarjestyksessa, rajat = self.rajat() ennen lukua (vanhempi raja on vahintaan yhta
+        suuri kuin lopullinen: ruutu, joka ei ole sen alla tyhja, ei ole tyhja myohemminkaan). -> (alat, leikkeet, jpeg): leikkeet vain tyhjista hackeista, jpeg vain, jos kaikki ovat
+        tyhjia (jpeg-argumentti: valmiiksi pakattu)."""
+        alat, leikkeet = {}, {}
+        for p, ps in zip(self.puolet, puoliskot):
+            leike = hack_leike(ps, self.alueet[p][0])
+            alat[p] = hack_ei_jaata(leike, self.jaa[p])
+            if alat[p] is not None and alat[p] <= rajat[p]:
+                leikkeet[p] = leike
+        kaikki = len(leikkeet) == len(self.puolet)
+        return alat, leikkeet, ((jpeg if jpeg is not None else [_jpeg(ps) for ps in puoliskot]) if kaikki else None)
+
+    def mittaa_ruutu(self, rajat, ruutu):
+        return self.mittaa(rajat, [ruutu[y:y + h, x:x + w] for x, y, w, h in (PUOLET[p] for p in self.puolet)])
+
+    def lisaa(self, tulokset):
+        """tulokset: [(t, (alat, leikkeet, jpeg))] mittaa-funktiosta. Paivittaa pienimmat alat ja unohtaa ruudut, jotka eivat ole tyhjia uudella rajalla."""
+        for t, (alat, leikkeet, jpeg) in tulokset:
+            self.ala[t] = alat
+            for p in self.puolet:
+                if alat[p] is not None and (self.pienin[p] is None or alat[p] < self.pienin[p]):
+                    self.pienin[p] = alat[p]
+                if p in leikkeet:
+                    self.leikkeet[p][t] = leikkeet[p]
+            if jpeg is not None:
+                self.kuvat[t] = jpeg
+        for p in self.puolet:
+            for t in [t for t in self.leikkeet[p] if not self.tyhja(p, t)]:
+                del self.leikkeet[p][t]
+        for t in [t for t in self.kuvat if not all(self.tyhja(p, t) for p in self.puolet)]:
+            del self.kuvat[t]
+
+    def valinta(self, puolet=None):
+        """Mediaanin ruutujen ajat: jaksot, joina puolet-puoliskojen (oletus: kaikki) hackit ovat tyhjia, ja niiden keskelta TAUSTA_VALI_S valein. -> (ajat, jaksot, tyhjia_s)."""
+        puolet = self.puolet if puolet is None else tuple(puolet)
+        tyhjat = [t for t in sorted(self.ala) if all(self.tyhja(p, t) for p in puolet)]
+        jaksot = tyhjat_jaksot(tyhjat)
+        return valitse_keskelta(jaksot), jaksot, len(tyhjat)
+
+    def tila(self, t_luettu):
+        """dict(ok, riittaa, ajat, jaksot, tyhjia_s, kahvat = {puoli: [(vari, ala_cm2)]}): kahvat = valittujen ruutujen hackin mediaanin kiven kahvan variset alueet (kivi, joka ei
+        liikkunut koko aikana). riittaa = ruutuja vahintaan HACK_TYHJA_N, tai HACK_MYOH_N, kun ruutuja on luettu t_luettu >= HACK_MYOH_S sekuntiin asti; ok = riittaa eika kahvoja."""
+        ajat, jaksot, tyhjia = self.valinta()
+        kahvat = {p: self.kahvat(p, ajat) for p in self.puolet}
+        riittaa = len(ajat) >= HACK_TYHJA_N or (t_luettu >= HACK_MYOH_S - 1e-6 and len(ajat) >= HACK_MYOH_N)
+        return dict(ok=riittaa and not any(kahvat.values()), riittaa=riittaa, ajat=ajat, jaksot=jaksot, tyhjia_s=tyhjia, kahvat=kahvat)
+
+    def hack_mediaani(self, p, ajat):
+        return np.median(np.stack([self.leikkeet[p][t] for t in ajat], axis=0), axis=0).astype(np.uint8) if ajat else None
+
+    def kahvat(self, p, ajat):
+        s2 = self.alueet[p][1] ** 2
+        m = self.hack_mediaani(p, ajat)
+        return [(v, a / s2) for v, a in _kahvat(m, HACK_KAHVA_MIN_CM2 * s2)] if m is not None else []
+
+    def moodikuva(self, i, ajat):
+        """Puolen puolet[i] moodikuva (kierretty kuten moodikuva_<puoli>.png) ruutujen ajat mediaanista."""
+        return cv2.rotate(np.median(np.stack([_jpegista(self.kuvat[t][i]) for t in ajat], axis=0), axis=0).astype(np.uint8), cv2.ROTATE_90_COUNTERCLOCKWISE)
+
+    def selitys(self, t):
+        osat = [f"kaikki hackit tyhjia {t['tyhjia_s']} s ({len(t['jaksot'])} jaksoa), mediaaniin {len(t['ajat'])} ruutua"
+                + ("" if t["riittaa"] else f" (tarvitaan {HACK_TYHJA_N}, {HACK_MYOH_S:.0f} s:n jalkeen {HACK_MYOH_N})")]
+        for p in self.puolet:
+            if t["kahvat"][p]:
+                osat.append(f"{p}: mediaanin hackissa kiven kahva (" + ", ".join(f"{v} {a:.0f} cm2" for v, a in t["kahvat"][p]) + ")")
+        return ("valmis: " if t["ok"] else "") + "; ".join(osat)
 
 
 def kirjoita_hack(polku, laatikko, mediaani):
@@ -301,81 +429,110 @@ def kirjoita_hack(polku, laatikko, mediaani):
     cv2.imwrite(polku, (pohja.astype(np.float32) * (1.0 - m[..., None]) + uusi.astype(np.float32) * m[..., None]).round().astype(np.uint8))
 
 
-def puhdista_hack(lukija, puolet, ulos, leikkeet_alku, t_luettu, tulosta=print, takaraja=None):
-    """Hackin alue moodikuvaan tyhjan hackin ruuduista (ks. HACKIN TAUSTA): kalibrointi_<puoli>.json ja moodikuva_<puoli>.png on jo kirjoitettu (hackin paikka), leikkeet_alku = {puoli:
-    [kierretyt puoliskot]} moodikuvan ruuduista, joita on luettu t_luettu sekuntiin asti (None: ruudut ovat koko videon yli, eteenpain ei lueta). Ellei tyhjia ruutuja ole HACK_TYHJA_N, luetaan TAUSTA_JATKO_S kerrallaan lisaa (vain kesken olevien
-    puolten hack-alue) enintaan TAUSTA_MAX_S:iin, ja haettavalla lahteella viela TAUSTA_KOKO_N ruutua koko videon yli. Hackin alue kirjoitetaan moodikuvaan tyhjien ruutujen mediaanista
-    (vahintaan HACK_TYHJA_MIN_N tyhjaa ruutua eika kahvaa; muuten alue jaa ennalleen ja tulee varoitus). Palauttaa {puoli: hack_tila}.
-    takaraja: time.monotonic()-hetki, jonka jalkeen lisaruutuja ei enaa lueta (virran luku voi olla hidasta: kalibroinnin aikaraja ei saa ylittya), None = ei rajaa."""
-    alueet, leikkeet, tila, jaa = {}, {}, {}, {}
+def puhdista_tausta(lukija, puolet, ulos, alku, t_luettu, tulosta=print, takaraja=None):
+    """Moodikuvat ruuduista, joissa kaikki hackit ovat tyhjia (ks. TAUSTA). kalibrointi_<puoli>.json ja moodikuva_<puoli>.png on jo kirjoitettu (hackien paikka, jaan vari).
+    alku = [(t, [JPEG-pakattu kiertamaton puolisko per puoli])]: kalibroinnin aikana HACK_TARKISTUS_S valein luetut ruudut t_luettu sekuntiin asti. Ellei ruutuja ole HACK_TYHJA_N
+    (HACK_MYOH_S:n jalkeen HACK_MYOH_N) tai mediaanin hackissa on kiven kahva, luetaan TAUSTA_JATKO_S kerrallaan lisaa enintaan TAUSTA_MAX_S:iin. Moodikuva kirjoitetaan valittujen ruutujen mediaanista (vahintaan
+    HACK_TYHJA_MIN_N eika puolen hackissa kahvaa); muuten puolen hackin alue (kirjoita_hack) sen omista tyhjan hackin ruuduista, tai moodikuva jaa ennalleen (varoitus).
+    takaraja: time.monotonic()-hetki, jonka jalkeen lisaruutuja ei enaa lueta (virran luku voi olla hidasta: kalibroinnin aikaraja ei saa ylittya), None = ei rajaa.
+    Palauttaa dict(tila, kirjoitettu = {puoli: "moodikuva" | "hack" | None}, keruu)."""
+    puolet = tuple(puolet)
+    alueet, jaa = {}, {}
     for p in puolet:
         with open(os.path.join(ulos, f"kalibrointi_{p}.json")) as f:
             kal = json.load(f)
         alueet[p] = (hack_laatikko(kal), hack_skaala(kal))
         x0, y0, x1, y1 = alueet[p][0]
-        leikkeet[p] = [np.ascontiguousarray(k[y0:y1, x0:x1]) for k in leikkeet_alku[p]]
         jaa[p] = hack_jaan_vari(cv2.imread(os.path.join(ulos, f"moodikuva_{p}.png"))[y0:y1, x0:x1])
-        tila[p] = hack_tila(leikkeet[p], alueet[p][1], jaa[p])
-    for p in puolet:
-        tulosta(f"hackin tausta ({p}): {len(leikkeet[p])} ruutua ({'koko videon yli' if t_luettu is None else f'0-{t_luettu:.0f} s'}): {_hack_selitys(tila[p])}"
-                + ("" if tila[p]["ok"] else ": luetaan lisaa ruutuja"))
-    t = TAUSTA_MAX_S if t_luettu is None else t_luettu
-    myohassa = False
-    while t < TAUSTA_MAX_S - 1e-9:
-        kesken = [p for p in puolet if not tila[p]["ok"]]
-        if not kesken:
-            break
+    keruu = TaustanKeruu(puolet, alueet, jaa)
+    if alku:
+        rajat = keruu.rajat()
+        keruu.lisaa([(t, keruu.mittaa(rajat, [_jpegista(j) for j in jpeg], jpeg)) for t, jpeg in alku])
+    tila = keruu.tila(t_luettu)
+    if alku:
+        tulosta(f"tausta: hackien tyhjyys tarkistettu {HACK_TARKISTUS_S:g} s valein 0-{t_luettu:.0f} s: {keruu.selitys(tila)}" + ("" if tila["ok"] else ": luetaan lisaa"))
+    else:
+        tulosta(f"tausta: hackien tyhjyys tarkistetaan {HACK_TARKISTUS_S:g} s valein videon alusta")
+    t = t_luettu
+    while not tila["ok"] and t < TAUSTA_MAX_S - 1e-9:
         if takaraja is not None and time.monotonic() > takaraja:
-            myohassa = True
-            tulosta(f"hackin tausta: aikaraja tuli vastaan ({t:.0f} s luettu): lisaruutuja ei lueta")
+            tulosta(f"tausta: aikaraja tuli vastaan ({t:.0f} s luettu): lisaruutuja ei lueta")
             break
         t1 = min(t + TAUSTA_JATKO_S, TAUSTA_MAX_S)
-        uudet = lukija.lue(t, t1, lambda ruutu: {p: hack_leike_ruudusta(ruutu, p, alueet[p][0]) for p in kesken})
+        rajat = keruu.rajat()
+        uudet = lukija.lue_ajoin(t, t1, lambda _t, ruutu: keruu.mittaa_ruutu(rajat, ruutu), vali_s=HACK_TARKISTUS_S)
         t = t1
         if not uudet:
-            tulosta(f"hackin tausta: video loppui ({t:.0f} s)")
+            tulosta(f"tausta: video loppui ({t:.0f} s)")
             break
-        for p in kesken:
-            leikkeet[p] += [u[p] for u in uudet]
-            tila[p] = hack_tila(leikkeet[p], alueet[p][1], jaa[p])
-            tulosta(f"hackin tausta ({p}): {len(leikkeet[p])} ruutua (0-{t:.0f} s): {_hack_selitys(tila[p])}")
-    kesken = [p for p in puolet if not tila[p]["ok"]]
-    if kesken and lukija.haettava and getattr(lukija, "n", 0) > 0 and not myohassa and (takaraja is None or time.monotonic() < takaraja):
-        tulosta(f"hackin tausta ({', '.join(kesken)}): tyhjia ruutuja ei tarpeeksi: lisaksi {TAUSTA_KOKO_N} ruutua koko videon yli")
-        uudet = lukija.lue_koko(TAUSTA_KOKO_N, lambda ruutu: {p: hack_leike_ruudusta(ruutu, p, alueet[p][0]) for p in kesken})
-        for p in kesken:
-            leikkeet[p] += [u[p] for u in uudet]
-            tila[p] = hack_tila(leikkeet[p], alueet[p][1], jaa[p])
-            tulosta(f"hackin tausta ({p}): {len(leikkeet[p])} ruutua (alku + koko video): {_hack_selitys(tila[p])}")
-    for p in puolet:
-        tp = tila[p]
-        if tp["tyhjat"] >= HACK_TYHJA_MIN_N and not tp["kahvat"]:
-            kirjoita_hack(os.path.join(ulos, f"moodikuva_{p}.png"), alueet[p][0], tp["mediaani"])
-            tulosta(f"hackin tausta ({p}): hackin alue kirjoitettu moodikuvaan {tp['tyhjat']} tyhjan hackin ruudun mediaanista")
-        if not tp["ok"]:
-            tulosta(f"VAROITUS: hackin tausta ({p}) ei ole varmasti puhdas ({_hack_selitys(tp)}"
-                    + ("; hackin alue jai ennalleen" if tp["tyhjat"] < HACK_TYHJA_MIN_N or tp["kahvat"] else "; kaytettiin vahia tyhjia ruutuja") + "): hackissa lepaavia kivia voi jaada "
-                    "tunnistamatta. Kalibroi video, jossa hack on valilla tyhja (tiedosto: koko video), tai korjaa tausta: python netti_tausta.py VIDEO --tyhja-" + p + " T0-T1 --ulos KANSIO")
-    return tila
+        keruu.lisaa(uudet)
+        tila = keruu.tila(t)
+        tulosta(f"tausta: 0-{t:.0f} s: {keruu.selitys(tila)}")
+    ajat = tila["ajat"]
+    if ajat:
+        tulosta(f"tausta: tyhjat jaksot {', '.join(f'{a:g}' if a == b else f'{a:g}-{b:g}' for a, b in tila['jaksot'])} s; mediaanin ruudut {_ajat_tekstina(ajat)}")
+    kirjoitettu = {}
+    for i, p in enumerate(puolet):
+        polku = os.path.join(ulos, f"moodikuva_{p}.png")
+        kirjoitettu[p] = None
+        if len(ajat) >= HACK_TYHJA_MIN_N and not tila["kahvat"][p]:
+            cv2.imwrite(polku, keruu.moodikuva(i, ajat))
+            kirjoitettu[p] = "moodikuva"
+            tulosta(f"tausta ({p}): moodikuva kirjoitettu {len(ajat)} ruudun mediaanista (kaikki hackit tyhjia)")
+            if tila["riittaa"]:
+                continue
+            syy = (f"vain {len(ajat)} ruutua, joissa kaikki hackit tyhjia (tarvitaan {HACK_TYHJA_N}, {HACK_MYOH_S:.0f} s:n jalkeen {HACK_MYOH_N}); moodikuvassa voi olla ihmisia "
+                   "tai kivia")
+        else:
+            omat, jaksot_p, _ = keruu.valinta((p,))
+            kahvat_p = keruu.kahvat(p, omat)
+            syy = (f"{len(ajat)} ruutua, joissa kaikki hackit tyhjia" if not tila["kahvat"][p] else
+                   "mediaanin hackissa kiven kahva (" + ", ".join(f"{v} {a:.0f} cm2" for v, a in tila["kahvat"][p]) + ")")
+            if len(omat) >= HACK_TYHJA_MIN_N and not kahvat_p:
+                kirjoita_hack(polku, alueet[p][0], keruu.hack_mediaani(p, omat))
+                kirjoitettu[p] = "hack"
+                tulosta(f"tausta ({p}): vain hackin alue kirjoitettu moodikuvaan {len(omat)} ruudun mediaanista, joissa taman puolen hack tyhja ({_ajat_tekstina(omat)})")
+                syy += "; vain hackin alue taman puolen tyhjista ruuduista, muu moodikuva 2 ensimmaisen minuutin mediaanista"
+            else:
+                syy += (f"; taman puolen tyhjia ruutuja {len(omat)}" + ("" if not kahvat_p else ", niidenkin mediaanissa kiven kahva") + "; moodikuva jai ennalleen")
+        tulosta(f"VAROITUS: tausta ({p}) ei ole varmasti puhdas ({syy}): hackissa lepaavia kivia voi jaada tunnistamatta. Kalibroi kohta, jossa hackit ovat valilla tyhjia "
+                "(alku tai harjoitus, ei kesken pelin), tai korjaa tausta: python netti_tausta.py VIDEO --tyhja-" + p + " T0-T1 --ulos KANSIO")
+    return dict(tila=tila, kirjoitettu=kirjoitettu, keruu=keruu)
+
+
+def _ruudukossa(t, vali_s=TAUSTA_VALI_S):
+    return abs(t / vali_s - round(t / vali_s)) < 1e-6
 
 
 def kalibroi(lukija, ulos, puolet=("vasen", "oikea"), k1_vapaa=True, koko_video=0, tulosta=print, takaraja=None):
-    """Puoliskojen kalibrointi lukijasta (HakuLukija: tiedosto / VOD, VirtaLukija: live): moodikuva TAUSTA_MIN_S sekunnin ruuduista (koko_video = n: n ruutua koko videon yli), kalibrointi
-    (kalibroi_puoli) ja hackin alue tyhjan hackin ruuduista (puhdista_hack). Kalibroinnin virhe (renkaita tai viivoja ei loydy) nousee poikkeuksena.
-    takaraja: ks. puhdista_hack."""
+    """Puoliskojen kalibrointi lukijasta (HakuLukija: tiedosto / VOD, VirtaLukija: live): moodikuva TAUSTA_MIN_S sekunnin ruuduista TAUSTA_VALI_S valein (koko_video = n: n ruutua koko
+    videon yli), kalibrointi (kalibroi_puoli) ja moodikuva uudelleen ruuduista, joissa kaikki hackit ovat tyhjia (puhdista_tausta; alun ruudut luetaan HACK_TARKISTUS_S valein ja
+    sailytetaan JPEG-pakattuina, koska hackien paikka selviaa vasta kalibroinnista). Kalibroinnin virhe (renkaita tai viivoja ei loydy) nousee poikkeuksena.
+    takaraja: ks. puhdista_tausta."""
     puolet = tuple(puolet)
     rajaukset = [PUOLET[p] for p in puolet]
     t0 = time.time()
-    leikkaa = (lambda fr: [np.ascontiguousarray(fr[y:y + h, x:x + w]) for x, y, w, h in rajaukset]) if not lukija.haettava else (lambda fr: [fr[y:y + h, x:x + w] for x, y, w, h in rajaukset])
-    ruudut = lukija.lue_koko(koko_video, leikkaa) if koko_video else lukija.lue(0.0, TAUSTA_MIN_S, leikkaa)
+    if koko_video:
+        ruudut = lukija.lue_koko(koko_video, lambda fr: [fr[y:y + h, x:x + w] for x, y, w, h in rajaukset])
+        alku, t_luettu = [], 0.0
+    else:
+        def alkuruutu(t, fr):
+            osat = [np.ascontiguousarray(fr[y:y + h, x:x + w]) for x, y, w, h in rajaukset]
+            return (osat if _ruudukossa(t) else None), [_jpeg(o) for o in osat]
+        luettu = lukija.lue_ajoin(0.0, TAUSTA_MIN_S, alkuruutu, vali_s=HACK_TARKISTUS_S)
+        ruudut = [r for _, (r, _) in luettu if r is not None]
+        alku, t_luettu = [(t, j) for t, (_, j) in luettu], TAUSTA_MIN_S
+        del luettu
     if not ruudut:
         raise RuntimeError("videosta ei saatu luettua yhtaan ruutua")
-    tulosta(f"luettu {len(ruudut)} ruutua {time.time() - t0:.1f} s (kummankin puoliskon moodikuva samoista ruuduista)")
-    kierretyt = {p: [cv2.rotate(r[i], cv2.ROTATE_90_COUNTERCLOCKWISE) for r in ruudut] for i, p in enumerate(puolet)}
+    tulosta(f"luettu {len(ruudut)} ruutua {time.time() - t0:.1f} s (kummankin puoliskon moodikuva samoista ruuduista)"
+            + (f"; hackien tyhjyyden tarkistukseen {len(alku)} ruutua" if alku else ""))
+    for i, p in enumerate(puolet):
+        kierretyt = np.stack([cv2.rotate(r[i], cv2.ROTATE_90_COUNTERCLOCKWISE) for r in ruudut], axis=0)
+        kalibroi_puoli(None, p, ulos, k1_vapaa=k1_vapaa, moodi=(np.median(kierretyt, axis=0).astype(np.uint8), len(ruudut)))
+        del kierretyt
     del ruudut
-    for p in puolet:
-        kalibroi_puoli(None, p, ulos, k1_vapaa=k1_vapaa, moodi=(np.median(np.stack(kierretyt[p], axis=0), axis=0).astype(np.uint8), len(kierretyt[p])))
-    puhdista_hack(lukija, puolet, ulos, kierretyt, None if koko_video else TAUSTA_MIN_S, tulosta=tulosta, takaraja=takaraja)
+    return puhdista_tausta(lukija, puolet, ulos, alku, t_luettu, tulosta=tulosta, takaraja=takaraja)
 
 
 # =====================================================================================================================
@@ -862,10 +1019,11 @@ if __name__ == "__main__":
     ap.add_argument("--ulos", default="tulokset")
     ap.add_argument("--puolet", default="vasen,oikea")
     ap.add_argument("--ei-k1", action="store_true", help="ei objektiivin vaaristymaa")
-    ap.add_argument("--koko-video", type=int, default=0, metavar="N", help="moodikuva N ruudusta tasaisesti koko videon yli (oletus: videon 2 ensimmaista minuuttia, ja lisaa, kunnes hackin "
-                    "tausta on puhdas); kayta, jos viivoja ei loydy")
-    ap.add_argument("--live", action="store_true", help="live-virta: ruudut luetaan eteenpain (hakea ei voi), moodikuva luvun ensimmaisista 2 minuutista ja lisaa, kunnes hackin tausta on puhdas")
-    ap.add_argument("--aikaraja", type=float, default=None, metavar="S", help="hackin taustan lisaruutuja ei lueta, kun ohjelman alusta on kulunut S sekuntia (tools/uusi_kalibrointi.py: "
+    ap.add_argument("--koko-video", type=int, default=0, metavar="N", help="kalibroinnin moodikuva N ruudusta tasaisesti koko videon yli (oletus: videon 2 ensimmaista minuuttia); kayta, "
+                    "jos viivoja ei loydy. Lopullinen moodikuva on joka tapauksessa ruuduista, joissa kaikki hackit ovat tyhjia (videon alusta, enintaan 10 min)")
+    ap.add_argument("--live", action="store_true", help="live-virta: ruudut luetaan eteenpain (hakea ei voi): kalibrointi luvun ensimmaisista 2 minuutista, moodikuva ruuduista, joissa kaikki "
+                    "hackit ovat tyhjia (luetaan, kunnes niita on tarpeeksi, enintaan 10 min)")
+    ap.add_argument("--aikaraja", type=float, default=None, metavar="S", help="moodikuvan lisaruutuja ei lueta, kun ohjelman alusta on kulunut S sekuntia (tools/uusi_kalibrointi.py: "
                     "osa vaiheen aikarajasta, jotta kalibrointi valmistuu)")
     a = ap.parse_args()
     t_alku = time.monotonic()

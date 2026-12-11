@@ -2337,7 +2337,7 @@ def main():
             try:
                 osoite, live = ((yt["url"], yt["live"]) if yt else youtube_virta(a.youtube, a.yt_formaatti)) if a.youtube else (a.url, False)
                 if live and a.kalibrointi == "uusi" and a.youtube:
-                    # live: virtaa luetaan eteenpain ennen analyysia (moodikuva vahintaan 2 min, hackin alue tyhjan hackin ruuduista enintaan 10 min; kalibrointi_netti.py --live)
+                    # live: virtaa luetaan eteenpain ennen analyysia (kalibrointi 2 min, moodikuva ruuduista, joissa hackit ovat tyhjia, enintaan 10 min; kalibrointi_netti.py --live)
                     a.kansio, selitys = kval.valitse(osoite, luo=True, nimi=kval.virran_nimi(a.youtube), aikaraja_s=YT_KALIBROINTI_AIKARAJA_S, uusi=True, live=True)
                     print(f"Kalibrointi: {selitys}", flush=True)
                     if kalibrointivaroitus(selitys, virta=True):
