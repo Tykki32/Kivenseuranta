@@ -6,8 +6,8 @@
 Kalibrointi (kalibrointi_netti.py: homografia + kamera renkaista ja viivoista) ja moodikuva (taustakuva, jota B-sovitus vertaa ruutuun) kuuluvat yhteen kameran asentoon; toinen asento antaa
 paikkavirheen (videolla 2: 6-17 cm), ~1 % nopeusvirheen ja B-sovitukseen haamureunoja (rata harva ja kohiseva, hog-viivan kohdalla 3-8 cm:n askel, irroitus lukittuu siihen). Tarkista, tarvitaanko
 uutta kalibrointia: tools/tarkista_kalibrointi.py video.mp4 --kansio tulokset. Kivi-, kahva- ja kierremallit (kivimalli_*, kahvamalli_asetukset_*, kierto_muoto_*) kopioidaan --pohja-kansiosta
-(oletus tulokset): ne ovat kiven ja kahvan muotoja senttimetreina, eivat kameran asentoa. Moodikuva on videon vahintaan 2 ensimmaisesta minuutista; hackin ymparisto luetaan pidemmalta,
-kunnes siella ei ole kivea eika heittajaa (kalibrointi_netti.puhdista_hack). Ellei se onnistu (tuloste: VAROITUS: hackin tausta ...), korjaa tausta kasin:
+(oletus tulokset): ne ovat kiven ja kahvan muotoja senttimetreina, eivat kameran asentoa. Moodikuva on videon vahintaan 2 ensimmaisesta minuutista; hackin alue otetaan ruuduista,
+joissa hack on tyhja, ja niita luetaan tarvittaessa pidemmalta (kalibrointi_netti.puhdista_hack). Ellei se onnistu (tuloste: VAROITUS: hackin tausta ...), korjaa tausta kasin:
 `python netti_tausta.py VIDEO --tyhja-vasen ... --ulos <kansio>`.
 
     python tools/uusi_kalibrointi.py --live VIRRAN_OSOITE --ulos tulokset_live           # live-virta: luetaan eteenpain 2-10 min, ei tarkistusta (koko videon yli ei voi hakea)"""

@@ -603,7 +603,7 @@ def testaa_videon_luku():
 
 
 def testaa_hackin_tausta():
-    print("kalibrointi_netti: hackin tausta puhtaaksi (moodikuva vahintaan 2 min, lisaa kunnes hackissa ei ole kivea eika heittajaa), live-virran luku")
+    print("kalibrointi_netti: hackin alue moodikuvaan tyhjan hackin ruuduista (vahintaan 2 min, lisaa kunnes tyhjia on 60 s), live-virran luku")
     import contextlib
     import io
     import json
@@ -630,35 +630,41 @@ def testaa_hackin_tausta():
         tarkista(f"hack_laatikko ({p}): ala {ala:.0f} cm2 noin X- ja Y-valin tulo (vahintaan, korkeus ja marginaali lisaavat)",
                  1.0 <= ala / ((kn.HACK_TAUSTA_X_CM[1] - kn.HACK_TAUSTA_X_CM[0]) * (kn.HACK_TAUSTA_Y_CM[1] - kn.HACK_TAUSTA_Y_CM[0])) <= 3.0, f"skaala {s_px:.2f} px/cm")
 
-    # hack_tila synteettisilla leikkeilla (skaala 1 px/cm: ala px = cm2)
-    def leike(kivi=False, kahva=False, viiva=False, kumi=True):
+    # hack_tila synteettisilla leikkeilla (skaala 1 px/cm: ala px = cm2): hackin alue tyhjan hackin ruuduista
+    def leike(kivi=False, kahva=False, pilkku=False, musta=False):
         k = np.clip(JAA + rng.normal(0, 3, (140, 220, 3)), 0, 255)
-        if kumi:
-            k[20:40, 30:60] = (25, 25, 25)                                   # hackin kumi: ei koskaan jaata
+        k[20:40, 30:60] = (25, 25, 25)                                       # hackin kumi: ei koskaan jaata
         if kivi:
             cv2.circle(k, (120, 70), 38, (95, 95, 100), -1)                    # kiven runko ~4500 cm2
         if kahva:
             k[60:80, 105:135] = (0, 200, 235)                                  # keltainen kahva 600 cm2
-        if viiva:
-            k[100:103, :] = (60, 60, 60)                                       # 3 px:n viiva (harja, varjo)
+        if pilkku:
+            k[100:110, 150:170] = (60, 60, 60)                                 # pieni tumma pilkku 200 cm2 (alle HACK_TYHJA_VARA_CM2)
+        if musta:
+            k[:] = 0                                                           # musta ruutu (kuvan vaihto): ei jaata, ei kelpaa
         return k.astype(np.uint8)
     n = 24
-    t60 = kn.hack_tila([leike(kivi=i < 0.6 * n) for i in range(n)], 1.0)
-    t25 = kn.hack_tila([leike(kivi=i < 0.25 * n) for i in range(n)], 1.0)
-    tarkista("hack_tila: kivi hackissa 60 %:ssa ruuduista (jaa nakyy lopuissa) -> ei puhdas", not t60["ok"] and t60["ala_cm2"] > 3000 and abs(t60["peitto"] - 0.6) < 0.1, kn._hack_selitys(t60))
-    tarkista("hack_tila: kivi 25 %:ssa ruuduista -> puhdas, mediaanissa jaata kiven kohdalla", t25["ok"] and float(np.abs(t25["mediaani"][70, 120].astype(np.float32) - JAA).max()) < 15, kn._hack_selitys(t25))
-    tv = kn.hack_tila([leike(viiva=i % 3 != 0) for i in range(n)], 1.0)
-    tarkista("hack_tila: kapea viiva peitossa 2/3:ssa ruuduista -> avataan pois, puhdas", tv["ok"], kn._hack_selitys(tv))
+    t15 = kn.hack_tila([leike(kivi=i < 15) for i in range(n)], 1.0)
+    t10 = kn.hack_tila([leike(kivi=i < 10) for i in range(n)], 1.0)
+    tarkista("hack_tila: kivi 15 / 24 ruudussa -> tyhjia 9 < 12, ei puhdas", not t15["ok"] and t15["tyhjat"] == 9, kn._hack_selitys(t15))
+    tarkista("hack_tila: kivi 10 / 24 ruudussa (yli puolet tyhjia ei vaadita) -> tyhjia 14, puhdas, mediaanissa jaata kiven kohdalla",
+             t10["ok"] and t10["tyhjat"] == 14 and float(np.abs(t10["mediaani"][70, 120].astype(np.float32) - JAA).max()) < 15, kn._hack_selitys(t10))
+    t16 = kn.hack_tila([leike(kivi=i < 16) for i in range(n)], 1.0)
+    tarkista("hack_tila: kivi 16 / 24 ruudussa (kaikkien ruutujen mediaanissa kivi) -> tyhjien 8 ruudun mediaanissa ei kivea", t16["tyhjat"] == 8
+             and float(np.abs(t16["mediaani"][70, 120].astype(np.float32) - JAA).max()) < 15, kn._hack_selitys(t16))
     tk = kn.hack_tila([leike(kivi=True, kahva=True) for _ in range(n)], 1.0)
-    tarkista("hack_tila: kivi koko ajan paikallaan (jaata ei nay) -> mediaanin kahva loytyy, ei puhdas", not tk["ok"] and tk["kahvat"] and tk["kahvat"][0][0] == "keltainen", kn._hack_selitys(tk))
-    t0 = kn.hack_tila([leike() for _ in range(n)], 1.0)
-    tarkista("hack_tila: tyhja hack (kumi ei koskaan jaata) -> puhdas", t0["ok"] and t0["ala_cm2"] < 50, kn._hack_selitys(t0))
+    tarkista("hack_tila: kivi koko ajan paikallaan (jokainen ruutu 'tyhja') -> mediaanin kahva loytyy, ei puhdas", not tk["ok"] and tk["kahvat"] and tk["kahvat"][0][0] == "keltainen", kn._hack_selitys(tk))
+    tm = kn.hack_tila([leike(musta=i < 3) for i in range(n)], 1.0)
+    tarkista("hack_tila: mustat ruudut (ei-jaata 0) eivat kelpaa tyhjiksi -> 21 tyhjaa, mediaani jaata", tm["ok"] and tm["tyhjat"] == 21 and float(tm["mediaani"].mean()) > 150, kn._hack_selitys(tm))
+    tp = kn.hack_tila([leike(pilkku=i % 2 == 0) for i in range(n)], 1.0)
+    tarkista("hack_tila: pieni pilkku (200 cm2) puolessa ruuduista -> kaikki tyhjia", tp["ok"] and tp["tyhjat"] == n, kn._hack_selitys(tp))
 
-    # puhdista_hack: oikean paan hackissa kivi (ja kahva) videon 95 ensimmaista sekuntia (19 ruutua) -> luetaan lisaa, kunnes kivi on alle 1/3:ssa ruuduista (300 s: 19 / 60), hackin alue moodikuvaan ilman kivea
+    # puhdista_hack: oikean paan hackissa kivi (ja kahva) videon 95 ensimmaista sekuntia (19 / 24 ruutua; kaikkien mediaanissa kivi) -> luetaan lisaa, kunnes tyhjia ruutuja on 12 (180 s:
+    # 5 + 12 = 17), hackin alue moodikuvaan tyhjien ruutujen mediaanista ilman kivea
     laatikot = {p: kn.hack_laatikko(kal[p]) for p in ("vasen", "oikea")}
     pohja = np.clip(JAA + rng.normal(0, 3, (1080, 1920, 3)), 0, 255).astype(np.float32)
 
-    def ruutu_ajassa(t):
+    def ruutu_ajassa(t, kivi_s=95.0):
         r = np.clip(pohja + rng.normal(0, 2, pohja.shape), 0, 255).astype(np.uint8)
         x, y, w, h = kn.PUOLET["oikea"]
         kierretty = cv2.rotate(r[y:y + h, x:x + w], cv2.ROTATE_90_COUNTERCLOCKWISE)
@@ -666,7 +672,7 @@ def testaa_hackin_tausta():
         cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
         cv2.rectangle(kierretty, (x0 + 5, cy - 30), (x0 + 15, cy - 20), (20, 20, 20), -1)          # hackin kumit: paikallaan, ei jaata
         cv2.rectangle(kierretty, (x0 + 5, cy + 20), (x0 + 15, cy + 30), (20, 20, 20), -1)
-        if t < 95.0:
+        if t < kivi_s:
             cv2.circle(kierretty, (cx, cy), 14, (95, 95, 100), -1)
             cv2.rectangle(kierretty, (cx - 4, cy - 9), (cx + 4, cy + 9), (0, 200, 235), -1)
         r[y:y + h, x:x + w] = cv2.rotate(kierretty, cv2.ROTATE_90_CLOCKWISE)
@@ -681,20 +687,28 @@ def testaa_hackin_tausta():
         def lue(self, t0, t1, kasittele, vali_s=kn.TAUSTA_VALI_S):
             self.kutsut.append((t0, t1))
             return [kasittele(ruutu_ajassa(t)) for t in np.arange(t0, t1 - 1e-9, vali_s)]
+
+    def alkuruudut(kivi_s):
+        out = {p: [] for p in ("vasen", "oikea")}
+        for t in np.arange(0.0, kn.TAUSTA_MIN_S, kn.TAUSTA_VALI_S):
+            r = ruutu_ajassa(t, kivi_s)
+            for p in ("vasen", "oikea"):
+                x, y, w, h = kn.PUOLET[p]
+                out[p].append(cv2.rotate(r[y:y + h, x:x + w], cv2.ROTATE_90_COUNTERCLOCKWISE))
+        return out
+
+    def kirjoita_moodikuvat(kierretyt):
+        out = {}
+        for p in ("vasen", "oikea"):
+            out[p] = np.median(np.stack(kierretyt[p], axis=0), axis=0).astype(np.uint8)
+            cv2.imwrite(os.path.join(tmp, f"moodikuva_{p}.png"), out[p])
+        return out
     tmp = tempfile.mkdtemp()
     try:
         for p in ("vasen", "oikea"):
             shutil.copy2(os.path.join(projekti, "tulokset", f"kalibrointi_{p}.json"), tmp)
-        kierretyt = {p: [] for p in ("vasen", "oikea")}
-        for t in np.arange(0.0, kn.TAUSTA_MIN_S, kn.TAUSTA_VALI_S):
-            r = ruutu_ajassa(t)
-            for p in ("vasen", "oikea"):
-                x, y, w, h = kn.PUOLET[p]
-                kierretyt[p].append(cv2.rotate(r[y:y + h, x:x + w], cv2.ROTATE_90_COUNTERCLOCKWISE))
-        alku = {}
-        for p in ("vasen", "oikea"):
-            alku[p] = np.median(np.stack(kierretyt[p], axis=0), axis=0).astype(np.uint8)
-            cv2.imwrite(os.path.join(tmp, f"moodikuva_{p}.png"), alku[p])
+        kierretyt = alkuruudut(95.0)
+        alku = kirjoita_moodikuvat(kierretyt)
         x0, y0, x1, y1 = laatikot["oikea"]
         cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
         tarkista("(testin oletus) 2 minuutin moodikuvassa kivi oikean paan hackissa", float(np.abs(alku["oikea"][cy, cx].astype(np.float32) - JAA).max()) > 60)
@@ -703,20 +717,29 @@ def testaa_hackin_tausta():
         tila = kn.puhdista_hack(luk, ("vasen", "oikea"), tmp, kierretyt, kn.TAUSTA_MIN_S, tulosta=rivit.append)
         uusi_o = cv2.imread(os.path.join(tmp, "moodikuva_oikea.png"))
         uusi_v = cv2.imread(os.path.join(tmp, "moodikuva_vasen.png"))
-        tarkista("puhdista_hack: vasen puhdas heti, oikea luetaan minuutti kerrallaan lisaa 300 s:iin (kivi alle 1/3:ssa ruuduista)",
-                 tila["vasen"]["ok"] and tila["oikea"]["ok"] and luk.kutsut == [(120.0, 180.0), (180.0, 240.0), (240.0, 300.0)] and tila["oikea"]["n"] == 60, f"{luk.kutsut} n {tila['oikea']['n']}")
-        tarkista("puhdista_hack: oikean hackin alue kirjoitettu moodikuvaan ilman kivea, kumit sailyvat, muu kuva ennallaan",
+        tarkista("puhdista_hack: vasen puhdas heti (24 tyhjaa), oikea luetaan minuutti lisaa (180 s: 17 tyhjaa / 36)",
+                 tila["vasen"]["ok"] and tila["vasen"]["tyhjat"] == 24 and tila["oikea"]["ok"] and luk.kutsut == [(120.0, 180.0)] and tila["oikea"]["n"] == 36
+                 and tila["oikea"]["tyhjat"] == 17, f"{luk.kutsut} {kn._hack_selitys(tila['oikea'])}")
+        tarkista("puhdista_hack: oikean hackin alue kirjoitettu moodikuvaan ilman kivea, kumit sailyvat, muu kuva ennallaan; vasen (kaikki ruudut tyhjia) ennallaan",
                  float(np.abs(uusi_o[cy, cx].astype(np.float32) - JAA).max()) < 15 and int(uusi_o[cy - 25, x0 + 10].max()) < 60
-                 and bool(np.array_equal(uusi_o[:y0 - 15], alku["oikea"][:y0 - 15])) and bool(np.array_equal(uusi_v, alku["vasen"])))
-        tarkista("puhdista_hack: loki kertoo kahvan, lisaruudut ja kirjoituksen", any("kiven kahva" in r for r in rivit) and any("kirjoitettu moodikuvaan" in r for r in rivit)
-                 and not any("VAROITUS" in r for r in rivit), " | ".join(rivit[:2]))
-        # aikaraja: lisaruutuja ei lueta, moodikuva ennallaan, varoitus
-        cv2.imwrite(os.path.join(tmp, "moodikuva_oikea.png"), alku["oikea"])
+                 and bool(np.array_equal(uusi_o[:y0 - 15], alku["oikea"][:y0 - 15])) and int(np.abs(uusi_v.astype(np.int16) - alku["vasen"]).max()) <= 1)
+        tarkista("puhdista_hack: loki kertoo tyhjat ruudut, lisaruudut ja kirjoituksen", any("hack tyhja 5 / 24" in r for r in rivit) and any("kirjoitettu moodikuvaan 17 tyhjan" in r for r in rivit)
+                 and not any("VAROITUS" in r for r in rivit), " | ".join(rivit[:3]))
+        # aikaraja: lisaruutuja ei lueta; 5 tyhjaa ruutua riittaa silti hackin alueeseen (vahintaan HACK_TYHJA_MIN_N), varoitus
+        kirjoita_moodikuvat(kierretyt)
         luk = Lukija()
         rivit = []
         tila = kn.puhdista_hack(luk, ("vasen", "oikea"), tmp, kierretyt, kn.TAUSTA_MIN_S, tulosta=rivit.append, takaraja=time.monotonic() - 1.0)
-        tarkista("puhdista_hack: aikaraja ylittynyt -> ei lisaruutuja, moodikuva ennallaan, VAROITUS", luk.kutsut == [] and not tila["oikea"]["ok"]
-                 and bool(np.array_equal(cv2.imread(os.path.join(tmp, "moodikuva_oikea.png")), alku["oikea"])) and any("VAROITUS: hackin tausta (oikea)" in r for r in rivit))
+        uusi_o = cv2.imread(os.path.join(tmp, "moodikuva_oikea.png"))
+        tarkista("puhdista_hack: aikaraja ylittynyt -> ei lisaruutuja; 5 tyhjan ruudun mediaani kirjoitetaan (kivi pois), VAROITUS", luk.kutsut == [] and not tila["oikea"]["ok"]
+                 and float(np.abs(uusi_o[cy, cx].astype(np.float32) - JAA).max()) < 15 and any("VAROITUS: hackin tausta (oikea)" in r and "vahia tyhjia" in r for r in rivit), " | ".join(rivit[-2:]))
+        # kivi hackissa koko ajan (jokainen ruutu 'tyhja', mediaanissa kahva): hackin alueeseen ei kosketa, varoitus
+        kierretyt_k = alkuruudut(1e9)
+        alku_k = kirjoita_moodikuvat(kierretyt_k)
+        rivit = []
+        tila = kn.puhdista_hack(Lukija(), ("vasen", "oikea"), tmp, kierretyt_k, kn.TAUSTA_MIN_S, tulosta=rivit.append, takaraja=time.monotonic() - 1.0)
+        tarkista("puhdista_hack: kivi koko ajan hackissa -> kahva tyhjien mediaanissa, hackin alue ennallaan, VAROITUS", tila["oikea"]["kahvat"]
+                 and bool(np.array_equal(cv2.imread(os.path.join(tmp, "moodikuva_oikea.png")), alku_k["oikea"])) and any("jai ennalleen" in r for r in rivit), " | ".join(rivit[-2:]))
         # kalibroi_puoli poistaa vanhan netti_tausta.py:n korjauksen (_puhdas), koska se kuului edelliseen moodikuvaan
         cv2.imwrite(os.path.join(tmp, "moodikuva_vasen_puhdas.png"), alku["vasen"])
         try:
