@@ -3655,7 +3655,7 @@ def testaa_youtube_lataus():
                  and yt["otsikko"] == "Peli [31m2026" and not yt["luettava"] and len(EsiYDL.lataukset) == n0 + 1, f"{ladattu} {vars(a)} {yt}")
         tarkista("youtube_tiedostoksi_tarvittaessa: lokiin syy, muoto ja kansio", any("137 avc1.640028 1920x1080 http_dash_segments" in r and "ladataan ensin tiedostoksi" in r for r in rivit), str(rivit))
         tarkista("youtube_tiedostoksi_tarvittaessa: aani ladataan vain tallenteeseen (ei --ulos -> pelkka kuva)",
-                 nl.youtube_tiedostoksi_tarvittaessa(argumentit(ulos=None), tulosta=lambda t: None)[1] is not None and EsiYDL.opts[-1]["format"] == nl.YT_LATAUS_VIDEO)
+                 nl.youtube_tiedostoksi_tarvittaessa(argumentit(ulos=None, csv=os.path.join(kansio, "heitot.csv")), tulosta=lambda t: None)[1] is not None and EsiYDL.opts[-1]["format"] == nl.YT_LATAUS_VIDEO)
         n1 = len(EsiYDL.opts)
         tarkista("youtube_tiedostoksi_tarvittaessa: tiedosto tai --url -> ei yt_dlp-kutsua", nl.youtube_tiedostoksi_tarvittaessa(argumentit(lahde="x.mp4")) == (None, None)
                  and nl.youtube_tiedostoksi_tarvittaessa(argumentit(youtube=None, url="http://x/y.m3u8")) == (None, None) and len(EsiYDL.opts) == n1)
