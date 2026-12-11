@@ -354,11 +354,9 @@ def testaa_silmukka():
             ajot.append(cmd)
             return 1                                                              # nopea epaonnistuminen: lahetys ei ole alkanut
 
-        np_.palvele(a, ps, ajuri_ei_saatavilla, 32.0, lambda: nyt)
-        tarkista("nopeat epaonnistumiset pidentavat odotusta (60, 120, 240, 480 s)", ps.nukkumiset == [60.0, 120.0, 240.0, 480.0], str(ps.nukkumiset))
-        ps = EsiPysaytys(pysayta_nukkumisella=8)
-        np_.palvele(a, ps, ajuri_ei_saatavilla, 32.0, lambda: nyt)
-        tarkista("odotus ei kasva yli 15 min", max(ps.nukkumiset) <= np_.ODOTUS_MAX_S, str(ps.nukkumiset))
+        with contextlib.redirect_stdout(io.StringIO()):
+            np_.palvele(a, ps, ajuri_ei_saatavilla, 32.0, lambda: nyt)
+        tarkista("lahde ei saatavilla (nopeat epaonnistumiset): yritetaan NETTI_ODOTUS_S (60 s) valein, odotus ei pitene", ps.nukkumiset == [60.0] * 4 and len(ajot) == 4, str(ps.nukkumiset))
 
         # kansioiden oikeudet: selkea virhe heti
         tiedosto_kansion_tilalla = kirjoita(os.path.join(t, "tiedosto"), "x")
@@ -417,8 +415,15 @@ def testaa_linkkilista():
         for i in range(1, np_.LINKKI_YRITYKSIA_MAX + 1):
             r = k.kirjaa("youtube_lista", "hnTTLqHr5x8", False, nyt, 60.0)
             odotukset.append(r["seuraava"] - nyt)
-            tarkista(f"epaonnistuminen {i}: " + ("rivi jaa pois" if i >= np_.LINKKI_YRITYKSIA_MAX else "yritetaan uudelleen"), k.valmis("youtube_lista", "hnTTLqHr5x8") == (i >= np_.LINKKI_YRITYKSIA_MAX))
-        tarkista("odotus pitenee 60, 120, 240, 480, 900 s ja pysyy 900 s:ssa", odotukset[:7] == [60.0, 120.0, 240.0, 480.0, 900.0, 900.0, 900.0] and max(odotukset) == np_.ODOTUS_MAX_S, str(odotukset))
+            tarkista(f"alkanut analyysi epaonnistui {i}: " + ("rivi jaa pois" if i >= np_.LINKKI_YRITYKSIA_MAX else "yritetaan uudelleen"), k.valmis("youtube_lista", "hnTTLqHr5x8") == (i >= np_.LINKKI_YRITYKSIA_MAX))
+        tarkista("odotus on aina NETTI_ODOTUS_S (60 s)", odotukset == [60.0] * np_.LINKKI_YRITYKSIA_MAX, str(odotukset))
+        for _ in range(2000):
+            r = k.kirjaa("youtube_lista", "https://youtu.be/zzzzzzzzzzz", False, nyt, 60.0, nopea=True)
+        tarkista("linkki ei saatavilla (nopea epaonnistuminen) 2000 kertaa: ei koskaan jaa pois, yrityksia ei lasketa, ei_saatavilla-laskuri kasvaa",
+                 not k.valmis("youtube_lista", "zzzzzzzzzzz") and r["yrityksia"] == 0 and r["ei_saatavilla"] == 2000 and r["seuraava"] - nyt == 60.0, str(r))
+        r = k.kirjaa("youtube_lista", "zzzzzzzzzzz", False, nyt, 60.0)
+        tarkista("ei saatavilla -> alkanut analyysi epaonnistui: lasketaan (1 / 10)", r["yrityksia"] == 1 and "ei_saatavilla" not in r and not k.valmis("youtube_lista", "zzzzzzzzzzz"))
+        tarkista("tiedoston nopea epaonnistuminen lasketaan silti (3 yrityksen raja)", k.kirjaa("tiedostot", os.path.join(t, "y.mp4"), False, nopea=True)["yrityksia"] == 1)
         k.kirjaa("youtube_lista", "abcdefghijk", False, nyt, 60.0)
         tarkista("odottaa(): ennen seuraavaa yritysta tosi, sen jalkeen epatosi", k.odottaa("youtube_lista", "abcdefghijk", nyt + 59) and not k.odottaa("youtube_lista", "abcdefghijk", nyt + 60))
         r = k.kirjaa("youtube_lista", "abcdefghijk", True, nyt + 61, 60.0)
@@ -488,9 +493,12 @@ def testaa_linkkilista():
             ajat.append(ek.t - 1_800_000_000.0)
             return 1                                                              # esim. lahetys ei ole viela alkanut
 
-        np_.palvele(a, EsiPysaytys(pysayta_nukkumisella=120, kello=ek), ajuri_vika, 32.0, ek)
-        tarkista(f"epaonnistuva linkki: {np_.LINKKI_YRITYKSIA_MAX} yritysta pidentyvin valein (0, 60, 180, 420, 900, 1800 ... s), sitten rivi jaa pois", ajat == [0, 60, 180, 420, 900, 1800, 2700, 3600, 4500, 5400], str(ajat))
-        tarkista("epaonnistunut linkki ei kuormita: muisti sailyy ja rivi on 'valmis' (ohitettu)", np_.Kasitellyt(a.kasitellyt_polku).valmis("youtube_lista", "hnTTLqHr5x8"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            np_.palvele(a, EsiPysaytys(pysayta_nukkumisella=300, kello=ek), ajuri_vika, 32.0, ek)
+        tarkista("linkki, joka ei ole saatavilla (ajastettu lahetys): yritetaan minuutin valein eika koskaan luovuta (300 yritysta, 5 h)",
+                 ajat == [60.0 * i for i in range(300)] and not np_.Kasitellyt(a.kasitellyt_polku).valmis("youtube_lista", "hnTTLqHr5x8"), str(ajat[:5]) + " ... " + str(ajat[-2:]))
+        tarkista("muisti: ei_saatavilla-laskuri, yrityksia 0", np_.Kasitellyt(a.kasitellyt_polku).data["lista:yt_hnTTLqHr5x8"]["ei_saatavilla"] == 300
+                 and np_.Kasitellyt(a.kasitellyt_polku).data["lista:yt_hnTTLqHr5x8"]["yrityksia"] == 0)
 
     with tempfile.TemporaryDirectory() as t:
         ek = EsiKello()
@@ -523,10 +531,76 @@ def testaa_odotuksen_ylivuoto():
         try:
             with contextlib.redirect_stdout(io.StringIO()):
                 rc = np_.palvele(a, ps, ajuri_ei_lahetysta, 32.0, ek)
-            tarkista("odotus pysyy rajoissa 1300 perakkaisen nopean epaonnistumisen jalkeen: ei ylivuotoa, odotus enintaan 15 min", rc == 0 and len(ps.nukkumiset) == 1300 and max(ps.nukkumiset) == np_.ODOTUS_MAX_S,
-                     f"{rc} {len(ps.nukkumiset)} {max(ps.nukkumiset)}")
+            tarkista("kiintea lahde, 1300 perakkaista nopeaa epaonnistumista: ei ylivuotoa, odotus aina 60 s (minuutin valein)", rc == 0 and len(ps.nukkumiset) == 1300 and set(ps.nukkumiset) == {60.0},
+                     f"{rc} {len(ps.nukkumiset)} {set(ps.nukkumiset)}")
         except OverflowError as e:
             tarkista("odotus pysyy rajoissa 1300 perakkaisen nopean epaonnistumisen jalkeen: ei ylivuotoa", False, str(e))
+
+
+def testaa_hiljainen_odotus():
+    print("valvonta: lahde, joka ei ole saatavilla: sama virhe lokiin kerran (sitten kerran tunnissa), lapsen tuloste putken kautta")
+    with tempfile.TemporaryDirectory() as t:
+        ek = EsiKello()
+        kirjoita(os.path.join(t, "youtube.txt"), "hnTTLqHr5x8\n")
+        a = np_.Asetukset(dict(NETTI_DATA=t, NETTI_ODOTUS_S="60"))
+        lokiin = []
+        tuloste = np_.LapsenTuloste(kirjoita=lokiin.append)
+        ajot = []
+
+        def ajuri(cmd, env=None, cwd=None):
+            n = len(ajot)
+            ajot.append(ek.t)
+            if n >= 200:
+                tuloste.rivi("analyysi kaynnissa\n")
+                return 0                                                             # lahetys alkoi
+            tuloste.rivi("[youtube] hnTTLqHr5x8: Downloading webpage\n")
+            if n < 150:
+                tuloste.rivi(f"ERROR: [youtube] hnTTLqHr5x8: This live event will begin in {300 - n} minutes.\n")
+            else:
+                tuloste.rivi("ERROR: [youtube] hnTTLqHr5x8: Video unavailable\n")       # virhe muuttuu: tulostetaan
+            tuloste.rivi("YouTube-virran haku epaonnistui\n")
+            return 1
+
+        loki = io.StringIO()
+        with contextlib.redirect_stdout(loki):
+            np_.palvele(a, EsiPysaytys(pysayta_nukkumisella=203, kello=ek), ajuri, 32.0, ek, tuloste=tuloste)
+        rivit = loki.getvalue().splitlines() + "".join(lokiin).splitlines()
+        lapsen = "".join(lokiin)
+        yhteenvedot = [r for r in rivit if "ei vielakaan saatavilla (" in r and "yritysta" in r]
+        tarkista("odotus: 200 yritysta minuutin valein, sitten lahetys alkaa ja analysoidaan", len(ajot) == 201 and np_.Kasitellyt(a.kasitellyt_polku).valmis("youtube_lista", "hnTTLqHr5x8"),
+                 str(len(ajot)))
+        tarkista("lapsen virhe lokiin kokonaan vain ensimmaisella kerralla ja kun virhe muuttuu (ei 200 kertaa)", lapsen.count("This live event will begin") == 1 and lapsen.count("Video unavailable") == 1
+                 and lapsen.count("Downloading webpage") == 2, f"{lapsen.count('This live event will begin')} {lapsen.count('Video unavailable')}")
+        tarkista("yhteenvetorivi kerran tunnissa (150 min: 60 ja 120 min), viimeisin virhe mukana", len(yhteenvedot) == 2 and "This live event will begin" in yhteenvedot[0]
+                 and "61 yritysta" in yhteenvedot[0], " | ".join(yhteenvedot))
+        tarkista("palvelimen omat rivit eivat toistu joka minuutti (kaynnistetaan / uusi yritys / ei uusia videoita)", sum("kaynnistetaan:" in r for r in rivit) == 1
+                 and not any("uusi yritys" in r for r in rivit) and sum("ei uusia videoita" in r for r in rivit) <= 8, str(sum("ei uusia videoita" in r for r in rivit)))
+        tarkista("lahteen alkaessa: 'lahde saatavilla N. yrityksella', analyysin tuloste ja kirjaus", any("lahde saatavilla 201. yrityksella" in r for r in rivit)
+                 and "analyysi kaynnissa" in lapsen and any("linkki analysoitu" in r for r in rivit))
+        tarkista("koko loki 200 yrityksesta lyhyt (alle 40 rivia)", len(rivit) < 40, str(len(rivit)))
+
+    # aja_lapsi + LapsenTuloste oikealla lapsiprosessilla
+    lokiin = []
+    tul = np_.LapsenTuloste(kirjoita=lokiin.append)
+    koodi = "import sys\nprint('rivi 1 \u00e4')\nprint('virhe', file=sys.stderr)\nsys.exit(3)\n"
+    tul.aloita(hiljaa=True)
+    rc = np_.aja_lapsi([sys.executable, "-c", koodi], np_.Pysaytys(), tuloste=tul)
+    pidossa = tul.lopeta()
+    tarkista("aja_lapsi(tuloste): hiljaa -> stdout ja stderr pidossa (ei lokiin), paluukoodi, aakkoset sailyvat", rc == 3 and lokiin == [] and "rivi 1 \u00e4" in pidossa and "virhe" in pidossa
+             and list(tul.hanta) == ["rivi 1 \u00e4", "virhe"], repr(pidossa))
+    tul.aloita(hiljaa=False)
+    rc = np_.aja_lapsi([sys.executable, "-c", koodi], np_.Pysaytys(), tuloste=tul)
+    tarkista("aja_lapsi(tuloste): normaalisti rivit lokiin heti", rc == 3 and "".join(lokiin).count("rivi 1") == 1 and tul.lopeta() == "", repr(lokiin))
+    lokiin.clear()
+    koodi2 = "import time\nprint('alku')\ntime.sleep(1.5)\nprint('loppu')\n"
+    tul.aloita(hiljaa=True, puskuri_s=0.5)
+    ajat = {}
+    vanha = tul._kirjoita
+    tul._kirjoita = lambda s: (ajat.setdefault(s.strip(), time.monotonic()), vanha(s))
+    t0 = time.monotonic()
+    rc = np_.aja_lapsi([sys.executable, "-c", koodi2], np_.Pysaytys(), tuloste=tul)
+    tarkista("aja_lapsi(tuloste): ajo jatkuu yli puskuriajan -> pidossa olleet rivit lokiin jo ajon aikana (PYTHONUNBUFFERED: ei viivetta putkessa)",
+             rc == 0 and "alku" in ajat and ajat["alku"] - t0 < 1.4 and "".join(lokiin) == "alku\nloppu\n" and tul.lopeta() == "", f"{ {k: round(v - t0, 2) for k, v in ajat.items()} }")
 
 
 def testaa_lapsiprosessi():
@@ -2029,7 +2103,7 @@ def testaa_joutilas():
 
 
 def main():
-    for t in (testaa_ymparisto, testaa_asetukset, testaa_komento, testaa_tiedostot_ja_muisti, testaa_silmukka, testaa_linkkilista, testaa_odotuksen_ylivuoto, testaa_lapsiprosessi, testaa_web, testaa_netti_live_palvelinosat,
+    for t in (testaa_ymparisto, testaa_asetukset, testaa_komento, testaa_tiedostot_ja_muisti, testaa_silmukka, testaa_linkkilista, testaa_odotuksen_ylivuoto, testaa_hiljainen_odotus, testaa_lapsiprosessi, testaa_web, testaa_netti_live_palvelinosat,
               testaa_videon_nimi_palvelin, testaa_web_resoluutio, testaa_web_videon_nimi, testaa_web_syote, testaa_web_syote_kuittaus, testaa_web_syote_ei_hukkaa, testaa_web_lisaviive, testaa_web_tilasto, testaa_joutilas):
         t()
     print()

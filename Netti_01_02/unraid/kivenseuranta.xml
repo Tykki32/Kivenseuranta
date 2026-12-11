@@ -17,7 +17,7 @@
   <WebUI>http://[IP]:[PORT:63884]/</WebUI>
   <TemplateURL/>
   <Icon/>
-  <ExtraParams>--stop-timeout 90</ExtraParams>
+  <ExtraParams>--stop-timeout 90 --log-opt max-size=20m --log-opt max-file=5</ExtraParams>
   <PostArgs/>
   <CPUset/>
   <DateInstalled/>

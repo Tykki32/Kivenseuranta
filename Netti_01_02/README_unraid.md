@@ -48,6 +48,7 @@ Nimet ovat vapaita; tässä oppaassa kaikki on nimetty `kivenseuranta`: jakokans
 
 ```bash
 docker run -d --name kivenseuranta --restart unless-stopped --stop-timeout 90 \
+  --log-opt max-size=20m --log-opt max-file=5 \
   -p 63884:63884 -v /mnt/user/kivenseuranta:/data \
   -e PUID=99 -e PGID=100 -e TZ=Europe/Helsinki \
   kivenseuranta:latest
@@ -84,7 +85,7 @@ Kaikki ovat valinnaisia. Tyhjä arvo tarkoittaa samaa kuin asettamatta jättämi
 | `NETTI_WEB_PORTTI` | 63884 | Selainnäkymän portti **kontin sisällä**; 0 = ei selainnäkymää. Jos portti on palvelimella varattu, vaihda portin yhdistyksessä vain palvelimen puoli (Unraid: *Host Port*, compose: `ports`-rivin vasen luku) ja jätä tämä ennalleen. Tämän muuttaminen on tarpeen vain, jos kontti ajetaan `host`-verkossa (silloin kontin portti on palvelimen portti) |
 | `NETTI_WEB_LEVEYS`, `NETTI_WEB_FPS`, `NETTI_WEB_LAATU` | 1920, 8, 75 | Selaimeen menevän kuvan leveys (px), enimmäistaajuus katsojaa kohden ja JPEG-laatu. Oletus 1920 = analysoitu kuva sellaisenaan (sama resoluutio kuin lähdevideosta luettu, ei pienennystä); pienempi leveys (esim. 1280) keventää verkkoa ja prosessoria. Kuva pakataan vain, kun joku katsoo. Taajuus on kuvien enimmäismäärä sekunnissa myös viiveensäädön puskuriin ([Selainnäkymä](#6-tulokset-ja-selainnäkymä)): suurempi arvo (esim. 15) tekee liikkeestä tasaisemman mutta kuormittaa verkkoa ja prosessoria enemmän |
 | `NETTI_WEB_KAYTTAJA`, `NETTI_WEB_SALASANA` | – | Salasana selainnäkymään (HTTP Basic; kumpikin pakollinen) |
-| `NETTI_ODOTUS_S` | 60 | Valvonta: odotus ajojen välillä. Toistuvissa nopeissa epäonnistumisissa odotus kaksinkertaistuu (enintään 15 min) |
+| `NETTI_ODOTUS_S` | 60 | Valvonta: odotus ajojen välillä. Lähdettä, joka ei ole vielä saatavilla (lähetys ei ole alkanut), yritetään tällä välillä niin kauan, että se onnistuu (ei luovuteta) |
 | `NETTI_VAKAUS_S` | 30 | Valvonta: tiedoston on oltava muuttumatta näin kauan ennen analyysia (kopiointi voi olla kesken) |
 | `NETTI_SULKU_S` | 60 | `docker stop`: näin kauan ajo saa viimeistellä tallenteen, ennen kuin se tapetaan |
 | `NETTI_LISAVALITSIMET` | – | Mikä tahansa `netti_live.py`:n valitsin, esim. `--kiri 0 --lataus 15` |
@@ -132,8 +133,11 @@ https://youtu.be/abcdefghijk   # toinen peli (kommentti rivin lopussa)
   vuoroaan ja huomataan ajon päätyttyä.
 * Jokainen linkki ajetaan **kerran**; sama video eri osoitemuodoissa (tunnus, `watch?v=`, `youtu.be`) lasketaan samaksi. Valmiit kirjataan tiedostoon `ulos/kasitellyt.json` (rivi `lista:yt_<tunnus>`), joten
   uudelleenkäynnistys ei aja niitä uudestaan. Vanhat rivit voi jättää tiedostoon muistilistaksi. Ajaaksesi videon uudelleen poista sen rivi tiedostosta `kasitellyt.json` (tekstieditorilla; muut rivit jäävät).
-* Linkki voi olla valmis video, käynnissä oleva live-lähetys (analysoidaan reaaliajassa ja ajo päättyy lähetyksen mukana) tai tuleva lähetys. Jos lähetys ei ole vielä alkanut tai haku epäonnistuu, kontti yrittää
-  uudelleen 1, 2, 4 ja 8 minuutin ja sen jälkeen 15 minuutin välein; kymmenen epäonnistumisen (noin 1,5 tuntia) jälkeen rivi jää pois, ja lokiin tulee siitä merkintä.
+* Linkki voi olla valmis video, käynnissä oleva live-lähetys (analysoidaan reaaliajassa ja ajo päättyy lähetyksen mukana) tai tuleva lähetys. Jos lähetys ei ole vielä alkanut tai haku epäonnistuu
+  (ajo päättyy alle 2 minuutissa), kontti yrittää uudelleen **minuutin välein niin kauan, että se onnistuu**: ajastetun lähetyksen voi lisätä listaan vaikka päiviä etukäteen. Rikkinäinen tai poistettu
+  linkki yrittää siis ikuisesti: poista se tiedostosta `youtube.txt`. Odotus ei täytä lokia: ensimmäinen epäonnistuminen tulostuu kokonaan, sen jälkeen lokiin tulee tunnin välein yksi rivi
+  (`<tunnus>: ei vielakaan saatavilla (N yritysta … alkaen, 60 s valein): <virhe>`) ja heti, jos virhe muuttuu. Jos analyysi sen sijaan alkaa mutta kaatuu, sama linkki jää pois kymmenen
+  kaatumisen jälkeen (lokiin merkintä), jottei rikkinäinen video silmukoi ikuisesti.
 * Rivi on joko verkko-osoite (muu teksti sen perässä ohitetaan; esim. `rtsp://…` ja `https://….m3u8` kelpaavat myös) tai YouTube-tunnus **yksin rivillä**. Muut rivit ohitetaan, ja lokiin tulee niistä yksi huomautus.
 * Kanavan live-osoitteen (`…/@KANAVA/live`) voi lisätä, mutta sekin ajetaan vain kerran. Jos haluat, että kontti odottaa kanavan jokaista uutta lähetystä, käytä kiinteää lähdettä (kohta d).
 * Polun voi vaihtaa muuttujalla `NETTI_LINKIT` (`ei` = linkkilista pois). Linkkilista toimii vain kansion valvonnassa, ei silloin kun `NETTI_LAHDE` on yksittäinen YouTube-osoite tai tiedosto tai ajo on kertaajo.
@@ -146,8 +150,8 @@ docker run --rm -v /mnt/user/kivenseuranta:/data -p 63884:63884 \
   kivenseuranta:latest
 ```
 
-Live-lähetyksen odotus: `NETTI_LAHDE=https://www.youtube.com/@KANAVA/live`, `NETTI_JATKUVA=1`, Restart = `unless-stopped`. Kontti yrittää uudelleen minuutin välein (toistuvasta epäonnistumisesta
-alkaen harvemmin), analysoi lähetyksen ja jatkaa odottamaan seuraavaa. Tavallinen YouTube-**video** (ei live) analysoidaan valvonnassa vain kerran.
+Live-lähetyksen odotus: `NETTI_LAHDE=https://www.youtube.com/@KANAVA/live`, `NETTI_JATKUVA=1`, Restart = `unless-stopped`. Kontti yrittää uudelleen minuutin välein (lokiin tunnin välein
+yksi rivi, kuten linkkilistalla), analysoi lähetyksen ja jatkaa odottamaan seuraavaa. Tavallinen YouTube-**video** (ei live) analysoidaan valvonnassa vain kerran.
 
 **e) Katso tallenne kuin lähetystä.** Tiedostolle `NETTI_NOPEA=0`: video etenee reaaliajassa ja selainnäkymä näyttää kuvan viiveellä (`NETTI_VIIVE`; selaimessa viivettä voi lisätä napeilla, ks. [Selainnäkymä](#6-tulokset-ja-selainnäkymä)).
 
@@ -336,6 +340,7 @@ lukuoikeuden, ja vain tulostiedostoihin (`mp4`, `csv`, `json`, `txt`, `log` suor
 | Loki: `ei analysoitavia videoita` (kertaajo) | Kansiossa ei ole videota; valvonnassa (`NETTI_JATKUVA=1`) kontti odottaa |
 | Video ei käynnisty valvonnassa | Tiedosto on vielä muuttunut viimeisen `NETTI_VAKAUS_S` sekunnin aikana, tai se on jo `kasitellyt.json`:ssa |
 | Linkkilistan rivi ei käynnisty | (1) Tiedoston nimen on oltava täsmälleen `youtube.txt` jakokansion juuressa; Windows voi piilottaa päätteen ja tallentaa nimellä `youtube.txt.txt`. (2) Kontin lähde-asetus (`NETTI_LAHDE`) on oltava tyhjä (tai kansio). (3) Rivi on osoite tai yksin rivillä oleva 11 merkin tunnus; muut rivit mainitaan lokissa. (4) Edellinen ajo on kesken: uusi rivi huomataan sen jälkeen. (5) Rivi on jo ajettu (`kasitellyt.json`) tai odottaa uutta yritystä (loki kertoo ajan) |
+| Loki: `linkin analyysi epaonnistui 10 kertaa: ei yriteta enaa` (vanha versio, ajastettu lähetys) | Vanha versio luopui linkistä noin 1,5 tunnin odotuksen jälkeen. Nykyversio yrittää minuutin välein niin kauan, että lähetys alkaa, mutta jo pudotettu rivi on kirjattu tiedostoon `ulos/kasitellyt.json`: pysäytä kontti, avaa tiedosto ja poista linkin rivi (`lista:yt_<tunnus>`) tai muuta sen `"yrityksia": 10` → `0`, ja käynnistä kontti |
 | `Permission denied` / tiedostot root-omisteisia | `PUID`/`PGID` eivät vastaa jakokansion omistajaa; Unraid: 99/100. Kontti vaihtaa vain kansioiden `ulos`, `video`, `kalibroinnit` omistajan, ei tiedostoja |
 | Kontti ei käynnisty, Docker kertoo `port is already allocated` | Palvelimen portti on jo toisella kontilla tai palvelulla: vaihda portin yhdistyksessä palvelimen puoli (Unraid: *Host Port*) |
 | Yhdellä katsojalla kuva nykii ja on paljon (jopa yli 30 s) muita jäljessä | Katsojan yhteys ei ehdi siirtää kuvaa (tyypillisesti internetin yli, Cloudflare tms. välissä). Päivitä uuteen versioon: hitaalle yhteydelle kuvia ohitetaan, joten viive pysyy noin 1–2 s:ssa (viivetekstissä `hidas yhteys: osa kuvista ohitetaan`). Tasaisempi kuva: kevennä kuvaa (`NETTI_WEB_LEVEYS=1280`, `NETTI_WEB_LAATU=60`). Tarkista myös katsojan lisäviive (viivetekstin sulkeissa, esim. `(10 + 30)`): se muistetaan selaimessa, ja −5 s -napit poistavat sen |
@@ -364,6 +369,11 @@ lukuoikeuden, ja vain tulostiedostoihin (`mp4`, `csv`, `json`, `txt`, `log` suor
 | Lokin käynnistysrivi | `N ydinta kaytossa (koneessa M…)`, `muistia X Gt`, lähde, valvonta, kansiot ja portti: tarkista, että rajat ovat odotetut |
 
 Lokit: Unraidin Docker-välilehti → kontin *Logs*, tai `docker logs -f kivenseuranta`; selainnäkymän Loki-osa näyttää saman.
+
+**Lokin koko.** Docker säilyttää kontin lokin levyllä, ja oletuksena se kasvaa rajatta. Mallipohja ja `docker-compose.yml` rajaavat sen: `--log-opt max-size=20m --log-opt max-file=5` (enintään
+5 × 20 Mt; vanhin osa poistuu, joten `docker logs` näyttää viimeiset noin 100 Mt, mikä riittää useisiin peleihin). Vanhaan konttiin rajat lisätään *Edit* → oikean yläkulman *Basic View* →
+*Advanced View* → **Extra Parameters**: `--stop-timeout 90 --log-opt max-size=20m --log-opt max-file=5` → *Apply* (kontti luodaan uudelleen, ja vanha loki häviää). Lokin nykyisen koon näkee:
+`du -h $(docker inspect -f '{{.LogPath}}' kivenseuranta)`. Lähdettä odottava valvonta kirjoittaa vain muutamia kymmeniä rivejä vuorokaudessa (aiemmin noin 5 Mt).
 
 ---
 
@@ -436,7 +446,7 @@ docker run --rm kivenseuranta:latest python /app/tools/testaa_palvelin.py   # pa
 ```
 
 Palvelinversion testit kattavat: asetusten luku ja virheilmoitukset, lähteen tunnistus, komentorivin rakennus, kansion valvonta ja muisti, ajosilmukka (kertaajo, valvonta, uudelleenyritykset,
-odotuksen pidentyminen, pysäytys), signaalit (lapsiprosessin viimeistely ja tappaminen), selainnäkymä (sivu, kuva, MJPEG, tila, loki, tiedostot, Range, polkuhyökkäysten esto, salasana, varattu portti), aikaleimattu kuvasyöte viiveensäätöä varten (kehysten muoto ja aikaleimat, harvennus, historia, rengaspuskurin rajat, koodaus vain katsojan ollessa paikalla, sydänkohta, aikaperustan vaihto; sivun JavaScriptin syntaksi), selaimen lisäviiveen ilmoitus palvelimelle (`/lisa`, sivun tunnus, vanheneminen, yhteyskatko) ja kirin pysäytys (`KuvanAikataulu`, `aja_reaaliaika`), sekä syötteen häviöttömyys (kuvat valitaan julkaisijan säikeessä ja koodataan jonosta: tauko + takaa-ajo, pitkä kiri, hidas koodaaja, aikaperustan vaihto), pelaajatilasto selaimessa (tiedostolista, laskenta, CSV-lataus,
+odottavan lähteen yritys minuutin välein ilman luovuttamista ja hiljainen loki, pysäytys), signaalit (lapsiprosessin viimeistely ja tappaminen), selainnäkymä (sivu, kuva, MJPEG, tila, loki, tiedostot, Range, polkuhyökkäysten esto, salasana, varattu portti), aikaleimattu kuvasyöte viiveensäätöä varten (kehysten muoto ja aikaleimat, harvennus, historia, rengaspuskurin rajat, koodaus vain katsojan ollessa paikalla, sydänkohta, aikaperustan vaihto; sivun JavaScriptin syntaksi), selaimen lisäviiveen ilmoitus palvelimelle (`/lisa`, sivun tunnus, vanheneminen, yhteyskatko) ja kirin pysäytys (`KuvanAikataulu`, `aja_reaaliaika`), sekä syötteen häviöttömyys (kuvat valitaan julkaisijan säikeessä ja koodataan jonosta: tauko + takaa-ajo, pitkä kiri, hidas koodaaja, aikaperustan vaihto), pelaajatilasto selaimessa (tiedostolista, laskenta, CSV-lataus,
 virheelliset syötteet ja polkuhyökkäykset, aakkos- ja heittomerkkinimet, salasana) sekä ajojen välinen sivu (avaus ja sulku, saman portin luovutus analyysille myös pysyvien selainyhteyksien kanssa, ajosilmukan järjestys), kontin ydin- ja muistirajat sekä kalibrointikansioiden haku.
 
 Rakennuksen ja ajon varmistus tässä kansiossa (Docker 29, Ubuntu 24.04): 130 s:n videoleike (kaksi kokonaista heittoa) analysoitiin kontissa; tuloksena syntynyt CSV on **tavu tavulta sama** kuin
