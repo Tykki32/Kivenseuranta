@@ -133,6 +133,11 @@ SIN_ULKO_RMS_MAX_CM = 1.5
 # T-viivan ja keskiviivan ehdokassegmenttien suoran suurin etaisyys napin (punaisen sisaellipsin) keskipisteesta. Oikeat viivat: 0-6 px; vaarat valinnat
 # Seniorien SM 12/2026 moodikuvissa: 25-49 px napin ohi.
 VIIVA_NAPPI_TOL_PX = 12.0
+# Viivahaku napin kautta (viiva_napin_kautta): kulmat perussuunnasta (vaaka = keskiviiva, pysty = T-viiva) +- VIIVA_KULMA_MAX_DEG
+# VIIVA_KULMA_ASKEL_DEG:n valein; viivalla pitaa olla vahintaan VIIVA_MIN_NAYTTEET jaapikselia talon ulkopuolella.
+VIIVA_KULMA_MAX_DEG = 30.0
+VIIVA_KULMA_ASKEL_DEG = 0.1
+VIIVA_MIN_NAYTTEET = 80
 
 
 def _aikasarja(t0, t1, vali_s):
@@ -628,11 +633,77 @@ def _harju(gray, ksize=31):
     return (cv2.medianBlur(gray, ksize).astype(np.float32) - gray.astype(np.float32))
 
 
-def valitse_t_ja_keskiviiva(segments, ellipses):
-    """T-viiva ja keskiviiva kulkevat napin keskipisteen kautta. Pelkka kp.select_t_and_centerline (ehto: 80 px sinisen
-    ulkoellipsin keskipisteesta) valitsi kuluneesta tai haaleasta moodikuvasta usein vaaran pystyviivan 30-50 px napin
-    ohi, ja kalibrointi epaonnistui tai meni vinoon. Siksi ehdokkaiksi kelpaavat vain segmentit, joiden suora kulkee
-    VIIVA_NAPPI_TOL_PX:n paassa napista. Jos niista ei loydy molempia viivoja, kaytetaan vanhaa valintaa."""
+def viiva_napin_kautta(frame, ellipses, suunta):
+    """Keskiviiva (suunta "vaaka": kierretyssa kuvassa vaakasuora) tai T-viiva ("pysty") suorana napin keskipisteen kautta.
+    Houghin segmentit katkeavat mainosten ja logojen kohdalla (Nilhamn-Kuosmanen - Isoniemi 12/2026: keskiviivaa vain
+    85 px "Hyvinkaan Liikenne" -mainoksen ja hakualueen reunan valissa, keskiviivaa ei loytynyt), joten kulma valitaan sen
+    mukaan, kuinka tumma suora on koko pituudeltaan jaalla talon ulkopuolella. Ei-jaa (varikas tai tumma: mainokset,
+    logot, renkaat) jatetaan naytteista pois, joten mainos ei katkaise viivaa. Lopuksi suora sovitetaan harjan huippuihin.
+    Palauttaa suoran (a, b, c) tai None."""
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    harju = _harju(gray, kp.FAINT_LINE_MEDIAN)
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    pois = ((hsv[..., 1] >= kp.LINE_ICE_S_MAX) | (hsv[..., 2] <= kp.LINE_ICE_V_MIN)).astype(np.uint8)
+    pois = cv2.dilate(pois, np.ones((7, 7), np.uint8))
+    (cx, cy), (ew, eh), kulma = ellipses["sin_ulko"]
+    cv2.ellipse(pois, ((cx, cy), (ew * 1.08, eh * 1.08), kulma), 1, -1)
+    pois = pois > 0
+    h, w = gray.shape
+    nappi = np.asarray(ellipses["pun_sisa"][0], dtype=np.float64)
+    t = np.arange(-max(h, w), max(h, w), 1.0)
+
+    def naytteet(th, reuna):
+        d = np.array([math.cos(math.radians(th)), math.sin(math.radians(th))])
+        p = nappi[None, :] + t[:, None] * d[None, :]
+        p = p[(p[:, 0] >= reuna) & (p[:, 0] < w - reuna) & (p[:, 1] >= reuna) & (p[:, 1] < h - reuna)]
+        pi = np.round(p).astype(int)
+        return p[~pois[pi[:, 1], pi[:, 0]]], np.array([-d[1], d[0]])
+
+    def arvot(p, n, siirrot):
+        q = p[:, None, :] + np.asarray(siirrot, np.float64)[None, :, None] * n[None, None, :]
+        return cv2.remap(harju, q[..., 0].astype(np.float32), q[..., 1].astype(np.float32), cv2.INTER_LINEAR), q
+
+    perus = 0.0 if suunta == "vaaka" else 90.0
+    paras = None
+    for th in np.arange(perus - VIIVA_KULMA_MAX_DEG, perus + VIIVA_KULMA_MAX_DEG + 1e-9, VIIVA_KULMA_ASKEL_DEG):
+        p, n = naytteet(th, 2)
+        if len(p) < VIIVA_MIN_NAYTTEET:
+            continue
+        v, _q = arvot(p, n, (-1.0, 0.0, 1.0))            # +-1 px: kulma-askel ja napin paikan epatarkkuus
+        s = float(np.mean(np.clip(v.max(axis=1), 0.0, 25.0)))
+        if paras is None or s > paras[0]:
+            paras = (s, th)
+    if paras is None:
+        return None
+    p, n = naytteet(paras[1], 6)
+    siirrot = np.arange(-4.0, 5.0, 1.0)
+    v, _q = arvot(p, n, siirrot)
+    i = v.argmax(axis=1)
+    vmax = v.max(axis=1)
+    hyva = (vmax >= kp.FAINT_LINE_MIN_DARKER) & (i > 0) & (i < len(siirrot) - 1)
+    paino = np.clip(v - 0.5 * vmax[:, None], 0.0, None)            # harjan painopiste (leveassa viivassa argmax osuisi reunaan)
+    siirto = (paino * siirrot[None, :]).sum(axis=1) / np.maximum(paino.sum(axis=1), 1e-9)
+    pts = (p + siirto[:, None] * n[None, :])[hyva]
+    if len(pts) < VIIVA_MIN_NAYTTEET // 2:
+        return None
+    vx, vy, x0, y0 = cv2.fitLine(pts.astype(np.float32), cv2.DIST_HUBER, 0, 0.01, 0.01).ravel()
+    return np.asarray(kp.line_from_points((float(x0), float(y0)), (float(x0 + 100.0 * vx), float(y0 + 100.0 * vy))), dtype=np.float64)
+
+
+def valitse_t_ja_keskiviiva(segments, ellipses, frame=None):
+    """T-viiva ja keskiviiva kulkevat napin keskipisteen kautta. Ensin viiva_napin_kautta (jos frame annettu), joka loytaa
+    viivan myos mainosten yli. Jos se ei loyda viivaa, kaytetaan segmentteja: pelkka kp.select_t_and_centerline (ehto: 80 px
+    sinisen ulkoellipsin keskipisteesta) valitsi kuluneesta tai haaleasta moodikuvasta usein vaaran pystyviivan 30-50 px
+    napin ohi, ja kalibrointi epaonnistui tai meni vinoon (myos peilikuvaksi). Siksi ehdokkaiksi kelpaavat vain segmentit,
+    joiden suora kulkee VIIVA_NAPPI_TOL_PX:n paassa napista. Jos niista ei loydy molempia viivoja, kaytetaan vanhaa valintaa."""
+    if frame is not None:
+        t_line, centerline = viiva_napin_kautta(frame, ellipses, "pysty"), viiva_napin_kautta(frame, ellipses, "vaaka")
+        if t_line is not None and centerline is not None:
+            return t_line, centerline
+        t_seg, c_seg = valitse_t_ja_keskiviiva(segments, ellipses)
+        puuttuu = " ja ".join(n for n, l in (("T-viivaa", t_line), ("keskiviivaa", centerline)) if l is None)
+        print(f"  varoitus: {puuttuu} ei loytynyt napin kautta, kaytetaan segmentteja", flush=True)
+        return (t_seg if t_line is None else t_line), (c_seg if centerline is None else centerline)
     nappi = np.asarray(ellipses["pun_sisa"][0], dtype=np.float64)
     lahella = [s for s in segments if kp.point_line_distance(nappi, kp.line_from_points(s["p1"], s["p2"])) <= VIIVA_NAPPI_TOL_PX]
     try:
@@ -649,7 +720,7 @@ def valitse_t_ja_keskiviiva(segments, ellipses):
 def alkuhomografia(frame, ellipses):
     """4 pisteen homografia: keskiviivan ja T-viivan leikkaukset ulkorenkaan kanssa. Kuva: +Y oikealle, +X alas."""
     segments = kp.detect_line_segments(frame, ellipses["sin_ulko"], faint=True)
-    t_line, centerline = valitse_t_ja_keskiviiva(segments, ellipses)
+    t_line, centerline = valitse_t_ja_keskiviiva(segments, ellipses, frame)
     r = rata.BLUE_OUTER_RADIUS_CM
     cl_pts = kp.line_ellipse_intersections(centerline, ellipses["sin_ulko"])     # keskiviiva: Y = -r (vasen), +r (oikea)
     t_pts = kp.line_ellipse_intersections(t_line, ellipses["sin_ulko"])          # T-viiva: X = -r (ylos), +r (alas)

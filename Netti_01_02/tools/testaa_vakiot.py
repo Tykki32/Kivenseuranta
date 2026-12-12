@@ -688,6 +688,35 @@ def testaa_viivat_napin_kautta():
     t2, _c2 = kn.valitse_t_ja_keskiviiva(keskiviiva + vaara, el)
     tarkista("ei napin kautta kulkevaa T-viivaa: vanha valinta (ei poikkeusta)", abs(kp.point_line_distance(np.array([296.0, 483.0]), t2) - 24.0) < 1.0)
 
+    # Mainokset katkaisevat keskiviivan (Nilhamn-Kuosmanen - Isoniemi 12/2026: Houghin hakualueelle jai mainoksen ja alueen
+    # reunan valiin vain 85 px keskiviivaa, keskiviivaa ei loytynyt). viiva_napin_kautta kayttaa viivaa koko pituudelta.
+    import math
+    import cv2
+    rng = np.random.default_rng(5)
+    kuva = np.clip(np.array([224.0, 221.0, 219.0]) + rng.normal(0.0, 2.0, (960, 890, 1)), 0, 255).astype(np.uint8)
+    cv2.line(kuva, (0, 483), (889, 483), (199, 196, 194), 3)                  # keskiviiva napin kautta
+    cv2.line(kuva, (296, 0), (296, 959), (199, 196, 194), 3)                  # T-viiva napin kautta
+    cv2.line(kuva, (336, 0), (336, 959), (184, 181, 179), 5)                  # tummempi pystyviiva 40 px napin ohi
+    cv2.line(kuva, (0, 440), (889, 440), (204, 201, 199), 3)                  # haalea vaakaviiva (saumat) napin ohi
+    cv2.ellipse(kuva, el["sin_ulko"], (190, 110, 40), -1)                     # renkaat viivojen paalle: viivat vain talon ulkopuolella
+    cv2.ellipse(kuva, ((306.0, 484.0), (128.0, 430.0), 0.0), (224, 221, 219), -1)
+    cv2.ellipse(kuva, ((298.0, 483.0), (60.0, 210.0), 0.0), (60, 60, 200), -1)
+    cv2.ellipse(kuva, el["pun_sisa"], (224, 221, 219), -1)
+    for x0, x1 in ((120, 160), (450, 480), (600, 640)):                       # mainokset keskiviivan paalla
+        cv2.rectangle(kuva, (x0, 380), (x1, 590), (200, 80, 20), -1)
+    nappi = np.array([296.0, 483.0])
+    for suunta, oikea_kulma in (("vaaka", 0.0), ("pysty", 90.0)):
+        l = kn.viiva_napin_kautta(kuva, el, suunta)
+        ok = l is not None
+        d = kp.point_line_distance(nappi, l) if ok else float("nan")
+        k = math.degrees(math.atan2(-l[0], l[1])) % 180.0 if ok else float("nan")
+        kerr = min(abs(k - oikea_kulma), 180.0 - abs(k - oikea_kulma)) if ok else float("nan")
+        tarkista(f"viiva_napin_kautta ({suunta}): viiva napin kautta mainosten yli, ei napin ohi kulkevaa", ok and d < 0.5 and kerr < 0.2, f"{d:.2f} px, {kerr:.2f} astetta")
+    t3, c3 = kn.valitse_t_ja_keskiviiva(kp.detect_line_segments(kuva, el["sin_ulko"], faint=True), el, kuva)
+    tarkista("valitse_t_ja_keskiviiva(frame): molemmat viivat napin kautta", kp.point_line_distance(nappi, t3) < 0.5 and kp.point_line_distance(nappi, c3) < 0.5)
+    tyhja = np.full_like(kuva, 223)
+    tarkista("viiva_napin_kautta: ilman viivaa ei viivaa (None)", kn.viiva_napin_kautta(tyhja, el, "vaaka") is None)
+
 
 def testaa_hackin_tausta():
     print("kalibrointi_netti: moodikuva ruuduista, joissa kaikki hackit tyhjia (tarkistus 1 s valein, ruudut jaksojen keskelta 5 s valein), live-virran luku")
