@@ -830,7 +830,10 @@ class Kirjaaja:
                # maalimerkki (merkki.py): kaukopaan harjanpaan ALIN KOHTA (heittajaa lahin paa) heiton ympariston konsensuksena, heittajan koordinaatistossa (X + = heittajan oikealle, Y = T-viivasta heittajaa kohti, + = ennen T-viivaa), kilpailevien harjojen maara (1 = yksiselitteinen, 2 = kaksi yhta hyvaa harjaa; 0 = ei loytynyt), osuus tavoiteikkunan (-2...+5 s heiton lahdosta) ruuduista, joissa harja nakyy, maalimerkin paikka kaukopaan T-viivalla (cm keskiviivasta, + = heittajan oikealle) kun suora viiva piirretaan heiton lahtohackista maalimerkin kautta, ja 1, kun kuvan reuna katkaisee harjanpaan (paikka likimaarainen)
                "merkki_X_cm", "merkki_Y_cm", "merkki_ehdokkaita", "merkki_esiintyma", "merkki_T_cm", "merkki_reunalla",
                # paneelin liuku ja heitto merkista: (suoran osuma T-viivalla - merkki_T_cm) * kierron merkki, + = kierteesta ulospain (myotapaivaan pyorivalla kivella merkista vasemmalle); tyhja, ellei merkkia tai kierron suuntaa tunneta
-               "liuku_merkista_cm", "heitto_merkista_cm"]
+               "liuku_merkista_cm", "heitto_merkista_cm",
+               # kaukopaan hog-viiva: kiven paikka viivalla heittajan koordinaatistossa (cm keskiviivasta, + = heittajan oikealle; hog2_lahde kertoo, mitattiinko se radasta vai ekstrapoloitiinko)
+               # ja nopeus viivalla m/s (sama mittaus kuin nopeus_hog2_cm_s, mutta vain radasta mitattuna, hog2_lahde = B-rata; tyhja ekstrapoloinnissa), vertailtavissa nopeus_hog1_m_s:aan
+               "hog2_X_cm", "nopeus_hog2_m_s"]
     OTSIKKO_KIVET = ["vari", "kivi_nro", "heittoja", "A_mediaani", "A_hajonta", "kappa_heittoja", "kappa_mediaani", "kappa_hajonta", "heitot"]
 
     def __init__(self, csv_polku=None, hiljaa=False, fps=30.0, tapahtumat=False, radat_polku=None):
@@ -1145,6 +1148,9 @@ class Kirjaaja:
         else:
             rivi += ["", "", 0, "", "", ""]
         rivi += [N(None if s is None else s["liuku_merkista_cm"], 1), N(None if s is None else s["heitto_merkista_cm"], 1)]
+        X_h = None if k is None else k.get("X_hog2")
+        v_h = k["v_hog_cm_s"] if k is not None and k.get("hog2_lahde") == "B-rata" and k.get("v_hog_cm_s") else None
+        rivi += [N(None if X_h is None else -X_h, 1), N(None if v_h is None else v_h / 100.0, 3)]
         return rivi
 
     def _kirjoita_csv(self, an):

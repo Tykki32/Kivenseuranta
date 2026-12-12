@@ -2040,13 +2040,14 @@ class KaukoSeuranta(_Seuranta):
             if v_b > 30.0 and Yb < 0.0 and (Yb - PELI_TAKA_Y_CM) / v_b <= 6.0:
                 f_ulos = float(F[jb[-1]]) + max(Yb - PELI_TAKA_Y_CM, 0.0) / v_b * fps
         # hog-ylitys B-radasta (tarkentaa A-arvion) ja nopeus hogilla
-        f_hog = v_hog = None
+        f_hog = v_hog = X_hog = None                       # X_hog: kiven sivupaikka X' hog-viivalla (suora X'(Y') -sovitus samoista paikoista kuin ylityshetki)
         hog_lahde = None
         m = vahva & (np.abs(P[:, 1] - HOG_KESKI_CM) <= 130.0)
         if m.sum() >= 5 and P[m, 1].min() < HOG_KESKI_CM < P[m, 1].max():
             c = np.polyfit(P[m, 1], F[m], 1)
             f_hog, hog_lahde = float(np.polyval(c, HOG_KESKI_CM)), "B-rata"
             v_hog = float(-fps / c[0]) if c[0] != 0 else None
+            X_hog = float(np.polyval(np.polyfit(P[m, 1], P[m, 0], 1), HOG_KESKI_CM))
         else:                                              # kivi tunnistettiin vasta hog-viivan jalkeen: ylitys ekstrapoloidaan radan alusta (<= KAUKO_EKSTRAP_CM)
             ia = np.nonzero(vahva)[0][:30]
             if len(ia) >= 8 and 0.0 < HOG_KESKI_CM - float(P[ia, 1].max()) <= KAUKO_EKSTRAP_CM:
@@ -2055,6 +2056,7 @@ class KaukoSeuranta(_Seuranta):
                 if c[0] < 0 and F[ia][0] - 1.5 * fps <= f_e <= F[ia][0]:
                     f_hog, hog_lahde = f_e, "ekstrapolointi"
                     v_hog = float(-fps / c[0])
+                    X_hog = float(np.polyval(np.polyfit(P[ia, 1], P[ia, 0], 1), HOG_KESKI_CM))
         if f_hog is not None:
             h.hog2_f = f_hog
             self.an._paivita_kierre(h)
@@ -2074,7 +2076,7 @@ class KaukoSeuranta(_Seuranta):
         except Exception:
             t_korj = [float(x) / fps for x in F]
         f_viim_b = float(F[vahva][-1]) if vahva.any() else None
-        h.kauko = dict(tila=self.syy, peitossa=peitossa, f_alku=float(F[0]), f_loppu=float(F[-1]), f_pys=f_pys, X_pys=X_pys, Y_pys=Y_pys, f_hog2=f_hog, hog2_lahde=hog_lahde, v_hog_cm_s=v_hog, tormays=torm, f_viim_b=f_viim_b, kohde_vaihtui_f=poimittu, f_ulos=f_ulos,
+        h.kauko = dict(tila=self.syy, peitossa=peitossa, f_alku=float(F[0]), f_loppu=float(F[-1]), f_pys=f_pys, X_pys=X_pys, Y_pys=Y_pys, f_hog2=f_hog, hog2_lahde=hog_lahde, v_hog_cm_s=v_hog, X_hog2=X_hog, tormays=torm, f_viim_b=f_viim_b, kohde_vaihtui_f=poimittu, f_ulos=f_ulos,
                        pisteet=[(float(a), float(q[0]), float(q[1])) for a, q in zip(F, P)], t=t_korj, vahva=[bool(x) for x in vahva], n_b=int(vahva.sum()), n=len(F))
         self.an._paivita_kierre(h)                         # kierrokset irroituksesta pysahtymiseen (N_koko) tarvitsevat kaukopaan tuloksen: sama tulos riippumatta siita, kumpi (heittopaan kierto / kaukopaa) valmistui ensin
         self.an._kauko_kierto_aloita(h, kh, F, P[:, 1])
