@@ -631,8 +631,26 @@ def testaa_kalibroinnin_uskottavuus():
         finally:
             kn.RENGAS_SULKEMISET_PX = alk
     tarkista("ehja rengas loytyy", loytyy(0, kn.RENGAS_SULKEMISET_PX))
-    tarkista("35 px:n rako sinisessa renkaassa: loytyy (vanhat sulkemiset 9-25 px eivat riittaneet)", loytyy(35, kn.RENGAS_SULKEMISET_PX) and not loytyy(35, (9, 15, 25)))
-    tarkista("60 px:n rako: ei loydy (varakalibrointiin)", not loytyy(60, kn.RENGAS_SULKEMISET_PX))
+    import kalibrointi_perus as kp
+
+    def sisa_sulkemisella(rako, k):
+        m = cv2.morphologyEx(kp.create_blue_mask(kuva(rako)), cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
+        return kp.find_house_pair(m, kp.NEAR_BLUE_MIN_AREA, kp.NEAR_BLUE_MIN_RATIO, kp.NEAR_BLUE_MIN_SIZE_RATIO)[1] is not None
+    tarkista("35 px:n rako sinisessa renkaassa: sulkeutuu nykyisilla sulkemisilla (vanhat 9-25 px eivat riittaneet), loytyy",
+             loytyy(35, kn.RENGAS_SULKEMISET_PX) and sisa_sulkemisella(35, kn.RENGAS_SULKEMISET_PX[-1]) and not sisa_sulkemisella(35, 25))
+    # yli 51 px rako (kulunut kohta, jossa sininen nakyy harmaana: Sauna Open 2026, Kalpamaa-Kauste vasen): sulkeminen ei riita, rengas haetaan saateittain
+    m60 = kp.create_blue_mask(kuva(60))
+    _o, sisa_suljettu = kp.find_house_pair(cv2.morphologyEx(m60, cv2.MORPH_CLOSE, np.ones((51, 51), np.uint8)), kp.NEAR_BLUE_MIN_AREA, kp.NEAR_BLUE_MIN_RATIO, kp.NEAR_BLUE_MIN_SIZE_RATIO)
+    tarkista("lahtotilanne: 60 px:n rako ei sulkeudu 51 px:n sulkemisella", sisa_suljettu is None)
+    tarkista("60 px:n rako: loytyy saateittain", loytyy(60, kn.RENGAS_SULKEMISET_PX))
+    ulko, sisa, syy = kn.sininen_sateittain(m60)
+    tarkista("sininen_sateittain: ulko- ja sisaellipsi oikein (180 x 630, 126 x 420 px, keskipiste 300, 480)",
+             ulko is not None and sisa is not None and abs(ulko[1][0] - 180) < 3 and abs(ulko[1][1] - 630) < 4 and abs(sisa[1][0] - 126) < 3
+             and abs(sisa[1][1] - 420) < 4 and np.hypot(ulko[0][0] - 300, ulko[0][1] - 480) < 1.5 and np.hypot(sisa[0][0] - 300, sisa[0][1] - 480) < 1.5,
+             f"{ulko} / {sisa} ({syy})")
+    puoli = kuva(0)
+    cv2.rectangle(puoli, (0, 0), (300, 959), (230, 230, 230), -1)
+    tarkista("sininen_sateittain: puolet renkaasta puuttuu -> ei loydy (varakalibrointiin)", kn.sininen_sateittain(kp.create_blue_mask(puoli))[0] is None)
     hyva = {"sin_ulko": (0.51, 0.04, 180), "pun_ulko": (0.30, 0.02, 180)}
     tarkista("hyva kalibrointi (Kiiskinen-Vahala: k1 +0,003, sinisen ulkoreuna 0,51 cm) kelpaa", kn.epauskottava_kalibrointi(0.0031, hyva) is None)
     tarkista("vanhat kalibroinnit (k1 -0,015) kelpaavat", kn.epauskottava_kalibrointi(-0.0147, {"sin_ulko": (0.37, 0.0, 180)}) is None)

@@ -123,6 +123,11 @@ HACK_JPEG_LAATU = 95                # tyhjien hackien ruudut sailytetaan JPEG-pa
 # Rako suljetaan kasvavin morfologisin sulkemisin. Seniorien SM 12/2026: 3 / 7 pelin alun moodikuvassa rako vaati 35 px (25 px ei riittanyt); varakalibrointi koko videon yli antoi
 # silloin jarjettoman mallin (k1 -1,1), ja peli jai ilman heittoja.
 RENGAS_SULKEMISET_PX = (9, 15, 25, 35, 51)
+# Jos sulkeminenkaan ei riita (kulunut / huurtunut kohta, jossa sininen nakyy harmaana: Sauna Open 2026 ja Kalpamaa-Kauste
+# vasen puolisko, rako yli 51 px), sininen rengas haetaan saateittain (sininen_sateittain): RENGAS_SADE_N sadetta, joista
+# sinista pitaa olla vahintaan RENGAS_SADE_MIN_KATTAVUUS:lla.
+RENGAS_SADE_N = 720
+RENGAS_SADE_MIN_KATTAVUUS = 0.6
 
 # Kalibroinnin uskottavuus: tata huonompi malli hylataan (poikkeus -> varakalibrointi tai videoon sopiva vanha kalibrointi), koska se pilaa koko pelin seurannan. Hyvat kalibroinnit
 # (12 kansiota + Seniorien SM:n onnistuneet): k1 -0,015...+0,04, sinisen ulkoreunan reunasovituksen RMS 0,37-0,52 cm. Hylatyt (Seniorien SM 12/2026, varakalibrointi koko videon
@@ -606,9 +611,77 @@ def _ellipse_points(ellipse, n=90):
     return np.column_stack([cx + x * math.cos(a) - y * math.sin(a), cy + x * math.sin(a) + y * math.cos(a)])
 
 
+def _ellipsin_sade(pts, e):
+    """Pisteiden normalisoitu sade ellipsin koordinaatistossa (1 = ellipsilla)."""
+    (cx, cy), (w, h), a = e
+    t = math.radians(a)
+    d = np.asarray(pts, np.float64) - np.array([cx, cy])
+    u = d[:, 0] * math.cos(t) + d[:, 1] * math.sin(t)
+    v = -d[:, 0] * math.sin(t) + d[:, 1] * math.cos(t)
+    return np.hypot(u / (w / 2.0), v / (h / 2.0))
+
+
+def _ellipsi_robusti(pts, kierrokset=4, raja=0.02):
+    """fitEllipse, josta pudotetaan kierroksittain poikkeavat pisteet (normalisoitu sade yli raja ja 2,5 x mediaani)."""
+    pts = np.asarray(pts, np.float32)
+    if len(pts) < 20:
+        return None
+    e = cv2.fitEllipse(pts)
+    for _ in range(kierrokset):
+        r = np.abs(_ellipsin_sade(pts, e) - 1.0)
+        hyva = r < max(raja, 2.5 * float(np.median(r)))
+        if hyva.sum() < 20:
+            return None
+        e = cv2.fitEllipse(pts[hyva])
+    return e
+
+
+def sininen_sateittain(blue_mask):
+    """Sinisen renkaan ulko- ja sisaellipsi, kun rengas on maskissa katki (kulunut kohta, jossa sininen nakyy harmaana).
+    Suurimman sinisen komponentin pikseleihin sovitettu ellipsi antaa keskipisteen ja muodon; siita lahtee RENGAS_SADE_N
+    sadetta ellipsin parametrikulmin, ja jokaiselta sateelta otetaan ensimmainen (sisareuna) ja viimeinen (ulkoreuna)
+    sininen pikseli. Katkon kohdalla sateella ei ole sinista, joten se jaa pois. Palauttaa (ulko, sisa, syy)."""
+    n, lab, stats, _ = cv2.connectedComponentsWithStats((blue_mask > 0).astype(np.uint8), 8)
+    if n < 2:
+        return None, None, "ei sinista"
+    komp = lab == 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    ys, xs = np.nonzero(komp)
+    if len(xs) < 5:
+        return None, None, "ei sinista"
+    (cx, cy), (w, h), a = cv2.fitEllipse(np.column_stack([xs, ys]).astype(np.float32))
+    if min(w, h) / max(w, h) < kp.NEAR_BLUE_MIN_RATIO:
+        return None, None, "suurin sininen alue ei ole rengas"
+    t = math.radians(a)
+    R = np.array([[math.cos(t), -math.sin(t)], [math.sin(t), math.cos(t)]])
+    H, W = komp.shape
+    s = np.linspace(0.3, 1.6, 400)
+    sisa, ulko = [], []
+    for phi in np.linspace(0.0, 2.0 * math.pi, RENGAS_SADE_N, endpoint=False):
+        p = np.array([cx, cy])[None, :] + s[:, None] * (R @ np.array([math.cos(phi) * w / 2.0, math.sin(phi) * h / 2.0]))[None, :]
+        if (p[:, 0] < 0).any() or (p[:, 0] >= W - 1).any() or (p[:, 1] < 0).any() or (p[:, 1] >= H - 1).any():
+            continue
+        pi = np.round(p).astype(int)
+        b = komp[pi[:, 1], pi[:, 0]]
+        if not b.any():
+            continue
+        i0, i1 = int(np.argmax(b)), len(b) - 1 - int(np.argmax(b[::-1]))
+        if b[i0:i1 + 1].mean() < 0.7:                   # sininen ajo ei yhtenainen (esim. toinen sininen kohde samalla sateella)
+            continue
+        sisa.append(p[i0])
+        ulko.append(p[i1])
+    kattavuus = len(ulko) / RENGAS_SADE_N
+    if kattavuus < RENGAS_SADE_MIN_KATTAVUUS:
+        return None, None, f"sinista vain {kattavuus * 100:.0f} %:lla sateista"
+    b_out, b_in = _ellipsi_robusti(ulko), _ellipsi_robusti(sisa)
+    if b_out is None or b_in is None:
+        return None, None, "ellipsin sovitus epaonnistui"
+    return b_out, b_in, f"sinista {kattavuus * 100:.0f} %:lla sateista"
+
+
 def etsi_renkaat(frame):
     """Sinisen ja punaisen renkaan ulko- ja sisaellipsit. Punainen haetaan vain sinisen ulkorenkaan sisalta."""
     blue_mask = kp.create_blue_mask(frame)
+    alkup_mask = blue_mask
     b_out, b_in = kp.find_house_pair(blue_mask, kp.NEAR_BLUE_MIN_AREA, kp.NEAR_BLUE_MIN_RATIO, kp.NEAR_BLUE_MIN_SIZE_RATIO)
     for k in RENGAS_SULKEMISET_PX:                # rako maskissa (viiva tai renkaan paalla seisova pelaaja / kivi) estaa sisaellipsin: sulje rako ja hae uudelleen
         if b_out is not None and b_in is not None:
@@ -618,7 +691,11 @@ def etsi_renkaat(frame):
         if b_out is not None and b_in is not None:
             blue_mask = suljettu
     if b_out is None or b_in is None:
-        raise RuntimeError("Sinista rengasta ei loytynyt.")
+        b_out, b_in, syy = sininen_sateittain(alkup_mask)
+        if b_out is None:
+            print(f"  sininen rengas: ei loytynyt saateittainkaan ({syy})", flush=True)
+            raise RuntimeError("Sinista rengasta ei loytynyt.")
+        print(f"  sininen rengas katki maskissa (yli {RENGAS_SULKEMISET_PX[-1]} px rako): haettiin saateittain, {syy}", flush=True)
     inside = np.zeros(blue_mask.shape[:2], np.uint8)
     cv2.ellipse(inside, b_out, 255, -1)
     red_mask = cv2.bitwise_and(kp.create_red_mask(frame), inside)
