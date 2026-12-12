@@ -855,6 +855,17 @@ def testaa_hackin_tausta():
                  and not any("VAROITUS" in r for r in rivit), " | ".join(rivit[:3]))
         tarkista("puhdista_tausta: JPEG-ruutuja sailytetaan vain, kun kaikki hackit tyhjia", set(tulos["keruu"].kuvat) == {t for t in tulos["keruu"].ala
                  if all(tulos["keruu"].tyhja(p, t) for p in ("vasen", "oikea"))} and 0 < len(tulos["keruu"].kuvat) < 60, str(len(tulos["keruu"].kuvat)))
+        # painotettu moodikuva (kalibroi on jo kirjoittanut painotetun): valituista ruuduista vain hackin alue, muu moodikuva ennallaan
+        alku, mood = alkuun()
+        rivit = []
+        tulos = kn.puhdista_tausta(Lukija(), ("vasen", "oikea"), tmp, alku, kn.TAUSTA_MIN_S, tulosta=rivit.append, painotetut={"vasen", "oikea"})
+        uusi_o = cv2.imread(os.path.join(tmp, "moodikuva_oikea.png"))
+        uusi_v = cv2.imread(os.path.join(tmp, "moodikuva_vasen.png"))
+        tarkista("puhdista_tausta (painotettu): vain hackin alue valituista ruuduista (oikean hackin kivi pois), muu moodikuva ennallaan, ei varoitusta",
+                 tulos["kirjoitettu"] == {"vasen": "painotettu", "oikea": "painotettu"} and ero(uusi_o, ko) < 15
+                 and bool(np.array_equal(uusi_v[:, xv1 + 15:], mood["vasen"][:, xv1 + 15:])) and bool(np.array_equal(uusi_o[:, xo1 + 15:], mood["oikea"][:, xo1 + 15:]))
+                 and any("painotettuun moodikuvaan kirjoitettu hackin alue 8 ruudun mediaanista" in r for r in rivit) and not any("VAROITUS" in r for r in rivit),
+                 f"{tulos['kirjoitettu']} {ero(uusi_o, ko):.0f}")
         # aikaraja: lisaruutuja ei lueta; 4 ruutua riittaa moodikuvaan (vahintaan HACK_TYHJA_MIN_N), varoitus
         alku, mood = alkuun()
         luk = Lukija()
@@ -907,6 +918,32 @@ def testaa_hackin_tausta():
         tarkista("kalibroi: kalibroinnin moodikuva 24 ruudusta (5 s valein), hackien tyhjyys 120 ruudusta (1 s valein), moodikuva valituista ruuduista",
                  kutsut == [("vasen", 24), ("oikea", 24)] and len(tulos["keruu"].ala) == 120 and tulos["tila"]["ajat"] == [97.0, 108.0, 113.0, 118.0]
                  and tulos["kirjoitettu"]["oikea"] == "moodikuva", f"{kutsut} {len(tulos['keruu'].ala)} {tulos['tila']['ajat']}")
+        tarkista("kalibroi: ilman kalibrointia (malli puuttuu) painotettu ohitetaan, tavallinen moodikuva jaa", any("painotettu moodikuva (vasen): ei kalibrointia" in r for r in rivit),
+                 " | ".join(r for r in rivit if "painotettu" in r))
+
+        # kalibroi: painotettu onnistuu -> kalibrointi uudelleen painotetusta 120 ruudun kuvasta; painotetun kalibrointi kaatuu -> tavallinen kirjoitetaan uudelleen
+        kutsut = []
+        kaada = {"oikea"}
+
+        def kalibroi_puoli2(video, p, ulos, k1_vapaa=True, koko_video=0, moodi=None):
+            kutsut.append((p, moodi[1]))
+            if moodi[1] == 120 and p in kaada:
+                raise RuntimeError("testi: kalibrointi kaatui")
+            cv2.imwrite(os.path.join(ulos, f"moodikuva_{p}.png"), moodi[0])
+            return "malli", moodi[0], None
+        alkup_pm = kn.moodi_painotettu.painotettu_moodikuva
+        kn.kalibroi_puoli = kalibroi_puoli2
+        kn.moodi_painotettu.painotettu_moodikuva = lambda kuvat, p, malli, xywh, tulosta=print: (
+            (cv2.rotate(np.median(kuvat[::6], axis=0).astype(np.uint8), cv2.ROTATE_90_COUNTERCLOCKWISE), {"ruutuja": len(kuvat)}) if malli == "malli" and kuvat.shape == (120, 890, 960, 3) else None)
+        try:
+            rivit = []
+            tulos = kn.kalibroi(Lukija(), tmp, tulosta=rivit.append, takaraja=time.monotonic() - 1.0)
+        finally:
+            kn.kalibroi_puoli = alkup
+            kn.moodi_painotettu.painotettu_moodikuva = alkup_pm
+        tarkista("kalibroi (painotettu): vasen kalibroidaan uudelleen painotetusta (120 ruutua), oikean kaatuessa tavallinen uudelleen; puhdista_tausta tietaa painotetun puolen",
+                 kutsut == [("vasen", 24), ("vasen", 120), ("oikea", 24), ("oikea", 120), ("oikea", 24)] and tulos["kirjoitettu"]["vasen"] == "painotettu"
+                 and tulos["kirjoitettu"]["oikea"] == "moodikuva" and any("kalibrointi siita epaonnistui" in r for r in rivit), f"{kutsut} {tulos['kirjoitettu']}")
 
         # kalibroi_puoli poistaa vanhan netti_tausta.py:n korjauksen (_puhdas), koska se kuului edelliseen moodikuvaan
         cv2.imwrite(os.path.join(tmp, "moodikuva_vasen_puhdas.png"), mood["vasen"])
@@ -939,6 +976,72 @@ def testaa_hackin_tausta():
                  c == [jarjestys[i] for i in (18, 24, 30, 36)] and virta.loppu, str(c))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def testaa_painotettu_moodikuva():
+    print("moodi_painotettu: painotettu mediaani, yleisen vertailukuvan karkea kohdistus kalibroinnista, kohteet pois moodikuvasta")
+    import cv2
+    import kalibrointi_netti as kn
+    import moodi_painotettu as mp
+    a = np.array([[10], [20], [30], [40]], np.uint8).reshape(4, 1, 1, 1).repeat(3, axis=3)
+    tarkista("painotettu_mediaani: tasapainot = alempi mediaani, painot siirtavat (0, 0, 1, 1 -> 30), yksi ruutu painolla", int(mp.painotettu_mediaani(a, np.ones((4, 1, 1)))[0, 0, 0]) == 20
+             and int(mp.painotettu_mediaani(a, np.array([0, 0, 1, 1.0]).reshape(4, 1, 1))[0, 0, 0]) == 30
+             and int(mp.painotettu_mediaani(a, np.array([0, 0, 0, 0.2]).reshape(4, 1, 1))[0, 0, 0]) == 40)
+    vert = mp.lue_vertailu()
+    tarkista("lue_vertailu: yleinen vertailukuva ja molempien puoliskojen kalibrointi ohjelman mukana", vert is not None and vert[0].shape == (1080, 1920, 3)
+             and set(vert[1]) == {"vasen", "oikea"})
+    if vert is None:
+        return
+    kuva, mallit = vert
+    p = "vasen"
+    x, y, w, h = kn.PUOLET[p]
+    ref = kuva[y:y + h, x:x + w]
+    # toinen kamera-asento: kierretty kuva siirtyy d:n verran -> Malli(H T(-d), k1, keskipiste + d)
+    d = np.array([24.0, -14.0])
+    m = mallit[p]
+    T = np.array([[1, 0, -d[0]], [0, 1, -d[1]], [0, 0, 1.0]])
+    m_siirto = kn.Malli(m.H @ T, m.k1, m.centre + d)
+    kierretty = cv2.rotate(ref, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    siirretty = cv2.rotate(cv2.warpAffine(kierretty, np.float32([[1, 0, d[0]], [0, 1, d[1]]]), (kierretty.shape[1], kierretty.shape[0]), borderMode=cv2.BORDER_REPLICATE),
+                           cv2.ROTATE_90_CLOCKWISE)
+    karkea = mp.karkea_kohdistus(ref, m, m_siirto)
+    sisa = (slice(150, h - 40), slice(60, w - 60))
+    e = np.abs(karkea[sisa].astype(np.int16) - siirretty[sisa].astype(np.int16)).max(axis=2)
+    tarkista("karkea_kohdistus: vertailukuva toisen kamera-asennon geometriaan kalibroinnin kautta (siirto 24, -14 px)", float(np.median(e)) < 3 and float((e > 25).mean()) < 0.01,
+             f"mediaani {np.median(e):.1f}, >25: {(e > 25).mean() * 100:.2f} %")
+    # video: siirretty kuva + valotus, kohina ja kohteet; ihminen seisoo pesassa 80 % ruuduista (tavallinen mediaani ei poista), kivet ja harjaajat liikkuvat
+    rng = np.random.default_rng(3)
+    K = 30
+    pohja = np.clip(siirretty.astype(np.float32) * 0.95 + 6, 0, 255)
+    pesa = (430, 600)                                                       # kiertamaton puolisko: (x, y) pesan lahella
+    ruudut = []
+    for k in range(K):
+        r = np.clip(pohja + rng.normal(0, 2, pohja.shape), 0, 255).astype(np.uint8)
+        if k < 0.8 * K:
+            cv2.ellipse(r, pesa, (22, 40), 0, 0, 360, (40, 40, 120), -1)
+        for _ in range(3):
+            cv2.circle(r, (int(rng.uniform(80, w - 80)), int(rng.uniform(200, h - 60))), 22, (60, 60, 200), -1)
+        ruudut.append(r)
+    ruudut = np.stack(ruudut)
+    rivit = []
+    tulos = mp.painotettu_moodikuva(ruudut, p, m_siirto, kn.PUOLET[p], tulosta=rivit.append, vertailu=vert)
+    tarkista("painotettu_moodikuva: vertailukuva sovittuu (ECC > 0.95, loki)", tulos is not None and tulos[1]["ecc"] > 0.95 and any("painotettu moodikuva (vasen)" in r for r in rivit),
+             " | ".join(rivit))
+    if tulos is not None:
+        pm = cv2.rotate(tulos[0], cv2.ROTATE_90_CLOCKWISE)
+        tav = np.median(ruudut, axis=0)
+        y0, y1, x0, x1 = pesa[1] - 40, pesa[1] + 41, pesa[0] - 22, pesa[0] + 23
+        e_p = float(np.abs(pm[y0:y1, x0:x1].astype(np.float32) - pohja[y0:y1, x0:x1]).max(axis=2).mean())
+        e_t = float(np.abs(tav[y0:y1, x0:x1] - pohja[y0:y1, x0:x1]).max(axis=2).mean())
+        e_k = np.abs(pm[sisa].astype(np.float32) - pohja[sisa]).max(axis=2)
+        tarkista("painotettu_moodikuva: 80 % ajasta pesassa seissyt ihminen pois (tavallisessa mediaanissa jaa), muu kuva = video", e_p < 8 and e_t > 40
+                 and float(np.median(e_k)) < 4 and float((e_k > 25).mean()) < 0.005, f"ihminen {e_p:.1f} (tavallinen {e_t:.1f}), muu: mediaani {np.median(e_k):.1f}, "
+                 f">25 {(e_k > 25).mean() * 100:.2f} %")
+    # vertailukuva ei sovi (toinen halli: kohinaa) -> None ja syy
+    rivit = []
+    vaara = (np.full_like(kuva, 128) + rng.integers(0, 60, kuva.shape, dtype=np.uint8), mallit)
+    tarkista("painotettu_moodikuva: vertailukuva ei sovi videoon -> None (tavallinen mediaani), syy lokiin",
+             mp.painotettu_moodikuva(ruudut, p, m_siirto, kn.PUOLET[p], tulosta=rivit.append, vertailu=vaara) is None and any("ei sovi videoon" in r for r in rivit), " | ".join(rivit))
 
 
 def _heitto_hog_kohoumalla(rng, kohouma_cm=3.5, tyonto_loppu=None, v0=2.1, ruutuja_pois=0.17):
@@ -4133,7 +4236,7 @@ def testaa_kuvan_reuna():
 
 
 def main():
-    for t in (testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_kalibroinnin_tarkistus, testaa_kalibroinnin_uskottavuus, testaa_viivat_napin_kautta, testaa_videon_luku, testaa_hackin_tausta, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
+    for t in (testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_kalibroinnin_tarkistus, testaa_kalibroinnin_uskottavuus, testaa_viivat_napin_kautta, testaa_videon_luku, testaa_hackin_tausta, testaa_painotettu_moodikuva, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
         t()
     print()
     if VIRHEITA:

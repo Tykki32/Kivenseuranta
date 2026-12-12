@@ -72,6 +72,7 @@ Kaikki ovat valinnaisia. Tyhjä arvo tarkoittaa samaa kuin asettamatta jättämi
 | `NETTI_VIIVE` | 10 | Kuva tulee tämän verran (s) analyysin perässä (vaikuttaa näkymään ja tallenteen piirtoon) |
 | `NETTI_KANSIO` | – | Kalibrointikansio (nimi tai polku), jota käytetään sellaisenaan; ohittaa `NETTI_KALIBROINTI`:n ([Kalibrointi](#4-kalibrointi)) |
 | `NETTI_KALIBROINTI` | uusi | Ilman `NETTI_KANSIO`:ta: `uusi` = jokainen video kalibroidaan aina uudelleen omista ruuduistaan (tiedosto noin 1 min, YouTube noin 0,5–2 min, YouTube-live 2–10 min ennen analyysia). `valitse` = käytetään ensimmäistä videoon sopivaa vanhaa kalibrointia ja uusi tehdään vain, jos mikään ei sovi |
+| `NETTI_PAINOTETTU` | 1 | Kalibroinnin taustakuva (moodikuva) painotettuna mediaanina: ohjelman mukana oleva yleinen tyhjän jään kuva (`vertailukuva_yleinen.png`) sovitetaan videoon, ja alun 2 minuutin ruuduista jätetään pois ihmiset, kivet ja niiden ympäristö pikseleittäin. Lisää kalibrointiin noin 30 s. 0 = tavallinen mediaani kuten ennen |
 | `NETTI_NOPEA` | 1 | Tiedostolle: ajetaan niin nopeasti kuin ehtii (tulos ei riipu ajoituksesta). 0 = reaaliaikaa (esim. kun halutaan katsoa selaimessa kuin lähetystä) |
 | `NETTI_ALKU`, `NETTI_LOPPU` | – | Tiedostolle: aloitus ja lopetus videossa (s) |
 | `NETTI_AANI` | auto | Ääni tallenteeseen: `auto` (YouTube: oma ääniraita, tiedosto: tiedoston ääni), `ei`, tai polku / osoite. Live-lähetyksen ääntä ei liitetä |
