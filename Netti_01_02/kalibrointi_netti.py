@@ -15,7 +15,7 @@ Menetelma:
     seuranta vertaa hackissa lepaavaa kivea taustaan: taustaan jaanyt kivi estaa heiton tunnistuksen)
     Painotettu moodikuva (moodi_painotettu.py, NETTI_PAINOTETTU=0 poistaa kaytosta): tavallisen mediaanin kalibroinnin jalkeen yleinen vertailukuva (tyhja jaa) sovitetaan videoon,
     ja moodikuva tehdaan alun 1 s:n ruuduista painotettuna mediaanina (ihmiset, kivet ja niiden ymparisto pois pikseleittain); kalibrointi uudelleen siita. Silloin
-    puhdista_tausta kirjoittaa valituista ruuduista vain hackin alueen.
+    hackien ei tarvitse olla yhta aikaa tyhjia: puhdista_tausta tarkistaa vain, etta hackin alue nahtiin tyhjana (muuten hackin alue oman hackin tyhjista ruuduista).
  2) sinisen/punaisen renkaan ellipsit (kalibrointi_perus), T-viiva ja keskiviiva -> alkuhomografia 4 pisteesta
     (keskiviivan ja T-viivan leikkaukset ulkorenkaan kanssa)
  3) epalineaarinen sovitus (homografia + objektiivin k1): renkaiden reunat ovat ympyroita, T-viiva Y = 0, keskiviiva X = 0,
@@ -459,16 +459,27 @@ def kirjoita_hack(polku, laatikko, mediaani):
     cv2.imwrite(polku, (pohja.astype(np.float32) * (1.0 - m[..., None]) + uusi.astype(np.float32) * m[..., None]).round().astype(np.uint8))
 
 
-def puhdista_tausta(lukija, puolet, ulos, alku, t_luettu, tulosta=print, takaraja=None, painotetut=()):
+HACK_PEITTO_PUUTE_MAX = 0.005      # painotettu moodikuva: hackin alueesta enintaan nain suuri osa saa jaada nakematta tyhjana (kivi: ~4 %)
+
+
+def hack_nahty_tyhjana(peitto, laatikko):
+    """Osuus hackin laatikosta, jota ei nahty tyhjana (painotetun moodikuvan 1. kierroksen peitto < PEITTO_MIN)."""
+    x0, y0, x1, y1 = laatikko
+    return float((peitto[y0:y1, x0:x1] < moodi_painotettu.PEITTO_MIN).mean())
+
+
+def puhdista_tausta(lukija, puolet, ulos, alku, t_luettu, tulosta=print, takaraja=None, painotetut=None):
     """Moodikuvat ruuduista, joissa kaikki hackit ovat tyhjia (ks. TAUSTA). kalibrointi_<puoli>.json ja moodikuva_<puoli>.png on jo kirjoitettu (hackien paikka, jaan vari).
     alku = [(t, [JPEG-pakattu kiertamaton puolisko per puoli])]: kalibroinnin aikana HACK_TARKISTUS_S valein luetut ruudut t_luettu sekuntiin asti. Ellei ruutuja ole HACK_TYHJA_N
     (HACK_MYOH_S:n jalkeen HACK_MYOH_N) tai mediaanin hackissa on kiven kahva, luetaan TAUSTA_JATKO_S kerrallaan lisaa enintaan TAUSTA_MAX_S:iin. Moodikuva kirjoitetaan valittujen ruutujen mediaanista (vahintaan
     HACK_TYHJA_MIN_N eika puolen hackissa kahvaa); muuten puolen hackin alue (kirjoita_hack) sen omista tyhjan hackin ruuduista, tai moodikuva jaa ennalleen (varoitus).
     takaraja: time.monotonic()-hetki, jonka jalkeen lisaruutuja ei enaa lueta (virran luku voi olla hidasta: kalibroinnin aikaraja ei saa ylittya), None = ei rajaa.
-    painotetut: puolet, joiden moodikuva on jo painotettu mediaani (moodi_painotettu: ihmiset ja kivet pois pikseleittain): niihin kirjoitetaan valituista ruuduista vain hackin alue
-    ("painotettu"), koska hackissa koko alun ajan lepaava kivi voi jaada painotettuunkin (se ei nay koskaan tyhjana: aukko taytetaan tavallisella mediaanilla).
-    Palauttaa dict(tila, kirjoitettu = {puoli: "moodikuva" | "painotettu" | "hack" | None}, keruu)."""
+    painotetut = {puoli: 1. kierroksen peitto | None}: puolet, joiden moodikuva on jo painotettu mediaani (moodi_painotettu: ihmiset ja kivet pois pikseleittain, eika hackien tarvitse
+    olla yhta aikaa tyhjia). Jos hackin alue nahtiin painotetussa tyhjana (hack_nahty_tyhjana), moodikuva jaa sellaisenaan ("painotettu"); muuten (hackissa lepasi kivi koko alun
+    ajan, tai peitto puuttuu) vain hackin alue kirjoitetaan ruuduista, joissa taman puolen hack on tyhja ("painotettu_hack"), ja niita luetaan tarvittaessa lisaa.
+    Palauttaa dict(tila, kirjoitettu = {puoli: "moodikuva" | "painotettu" | "painotettu_hack" | "hack" | None}, keruu); tila ja keruu ovat None, ellei ruutuja tarvittu."""
     puolet = tuple(puolet)
+    painotetut = dict(painotetut or {}) if not isinstance(painotetut, (set, frozenset, tuple, list)) else {p: None for p in painotetut}
     alueet, jaa = {}, {}
     for p in puolet:
         with open(os.path.join(ulos, f"kalibrointi_{p}.json")) as f:
@@ -476,17 +487,47 @@ def puhdista_tausta(lukija, puolet, ulos, alku, t_luettu, tulosta=print, takaraj
         alueet[p] = (hack_laatikko(kal), hack_skaala(kal))
         x0, y0, x1, y1 = alueet[p][0]
         jaa[p] = hack_jaan_vari(cv2.imread(os.path.join(ulos, f"moodikuva_{p}.png"))[y0:y1, x0:x1])
+    kirjoitettu = {}
+    for p in puolet:
+        if p in painotetut and painotetut[p] is not None:
+            puute = hack_nahty_tyhjana(painotetut[p], alueet[p][0])
+            if puute <= HACK_PEITTO_PUUTE_MAX:
+                kirjoitettu[p] = "painotettu"
+                tulosta(f"tausta ({p}): hackin alue nahty tyhjana painotetussa moodikuvassa (nakematta {puute * 100:.1f} %): moodikuva valmis, lisaruutuja ei tarvita")
+            else:
+                tulosta(f"tausta ({p}): hackin alueesta {puute * 100:.1f} % ei nahty tyhjana painotetussa moodikuvassa (kivi hackissa koko alun ajan?): hackin alue ruuduista, "
+                        "joissa taman puolen hack on tyhja")
+    tarvitaan = [p for p in puolet if p not in kirjoitettu]
+    if not tarvitaan:
+        return dict(tila=None, kirjoitettu=kirjoitettu, keruu=None)
+    omat_puolet = [p for p in tarvitaan if p in painotetut]          # painotettu: vain oman puolen hackin tyhjat ruudut
+
+    def omat(p, t):
+        o, _, _ = keruu.valinta((p,))
+        riittaa = len(o) >= HACK_TYHJA_N or (t >= HACK_MYOH_S - 1e-6 and len(o) >= HACK_MYOH_N)
+        return o, riittaa, keruu.kahvat(p, o)
+
+    def valmis(tila, t):
+        return all((lambda o: o[1] and not o[2])(omat(p, t)) if p in omat_puolet else tila["ok"] for p in tarvitaan)
+
+    def selitys(tila, t):
+        osat = [keruu.selitys(tila)] if len(omat_puolet) < len(tarvitaan) else []
+        for p in omat_puolet:
+            o, riittaa, kahvat = omat(p, t)
+            osat.append(f"{p}: oma hack tyhja {len(o)} ruudussa" + ("" if riittaa else f" (tarvitaan {HACK_TYHJA_N}, {HACK_MYOH_S:.0f} s:n jalkeen {HACK_MYOH_N})")
+                        + ("" if not kahvat else ", mediaanissa kiven kahva"))
+        return "; ".join(osat)
     keruu = TaustanKeruu(puolet, alueet, jaa)
     if alku:
         rajat = keruu.rajat()
         keruu.lisaa([(t, keruu.mittaa(rajat, [_jpegista(j) for j in jpeg], jpeg)) for t, jpeg in alku])
     tila = keruu.tila(t_luettu)
     if alku:
-        tulosta(f"tausta: hackien tyhjyys tarkistettu {HACK_TARKISTUS_S:g} s valein 0-{t_luettu:.0f} s: {keruu.selitys(tila)}" + ("" if tila["ok"] else ": luetaan lisaa"))
+        tulosta(f"tausta: hackien tyhjyys tarkistettu {HACK_TARKISTUS_S:g} s valein 0-{t_luettu:.0f} s: {selitys(tila, t_luettu)}" + ("" if valmis(tila, t_luettu) else ": luetaan lisaa"))
     else:
         tulosta(f"tausta: hackien tyhjyys tarkistetaan {HACK_TARKISTUS_S:g} s valein videon alusta")
     t = t_luettu
-    while not tila["ok"] and t < TAUSTA_MAX_S - 1e-9:
+    while not valmis(tila, t) and t < TAUSTA_MAX_S - 1e-9:
         if takaraja is not None and time.monotonic() > takaraja:
             tulosta(f"tausta: aikaraja tuli vastaan ({t:.0f} s luettu): lisaruutuja ei lueta")
             break
@@ -499,39 +540,47 @@ def puhdista_tausta(lukija, puolet, ulos, alku, t_luettu, tulosta=print, takaraj
             break
         keruu.lisaa(uudet)
         tila = keruu.tila(t)
-        tulosta(f"tausta: 0-{t:.0f} s: {keruu.selitys(tila)}")
+        tulosta(f"tausta: 0-{t:.0f} s: {selitys(tila, t)}")
     ajat = tila["ajat"]
-    if ajat:
+    if ajat and len(omat_puolet) < len(tarvitaan):
         tulosta(f"tausta: tyhjat jaksot {', '.join(f'{a:g}' if a == b else f'{a:g}-{b:g}' for a, b in tila['jaksot'])} s; mediaanin ruudut {_ajat_tekstina(ajat)}")
-    kirjoitettu = {}
     for i, p in enumerate(puolet):
+        if p not in tarvitaan:
+            continue
         polku = os.path.join(ulos, f"moodikuva_{p}.png")
         kirjoitettu[p] = None
-        if len(ajat) >= HACK_TYHJA_MIN_N and not tila["kahvat"][p]:
-            if p in painotetut:
-                kirjoita_hack(polku, alueet[p][0], keruu.hack_mediaani(p, ajat))
-                kirjoitettu[p] = "painotettu"
-                tulosta(f"tausta ({p}): painotettuun moodikuvaan kirjoitettu hackin alue {len(ajat)} ruudun mediaanista (kaikki hackit tyhjia)")
+        if p in omat_puolet:
+            o, riittaa, kahvat_p = omat(p, t)
+            if len(o) >= HACK_TYHJA_MIN_N and not kahvat_p:
+                kirjoita_hack(polku, alueet[p][0], keruu.hack_mediaani(p, o))
+                kirjoitettu[p] = "painotettu_hack"
+                tulosta(f"tausta ({p}): painotettuun moodikuvaan kirjoitettu hackin alue {len(o)} ruudun mediaanista, joissa taman puolen hack tyhja ({_ajat_tekstina(o)})")
+                if riittaa:
+                    continue
+                syy = f"vain {len(o)} ruutua, joissa taman puolen hack tyhja (tarvitaan {HACK_TYHJA_N}, {HACK_MYOH_S:.0f} s:n jalkeen {HACK_MYOH_N})"
             else:
-                cv2.imwrite(polku, keruu.moodikuva(i, ajat))
-                kirjoitettu[p] = "moodikuva"
-                tulosta(f"tausta ({p}): moodikuva kirjoitettu {len(ajat)} ruudun mediaanista (kaikki hackit tyhjia)")
+                syy = (f"hackin aluetta ei nahty tyhjana; taman puolen tyhjia ruutuja {len(o)}" + ("" if not kahvat_p else ", niidenkin mediaanissa kiven kahva")
+                       + "; hackin alue jai painotetuksi")
+        elif len(ajat) >= HACK_TYHJA_MIN_N and not tila["kahvat"][p]:
+            cv2.imwrite(polku, keruu.moodikuva(i, ajat))
+            kirjoitettu[p] = "moodikuva"
+            tulosta(f"tausta ({p}): moodikuva kirjoitettu {len(ajat)} ruudun mediaanista (kaikki hackit tyhjia)")
             if tila["riittaa"]:
                 continue
             syy = (f"vain {len(ajat)} ruutua, joissa kaikki hackit tyhjia (tarvitaan {HACK_TYHJA_N}, {HACK_MYOH_S:.0f} s:n jalkeen {HACK_MYOH_N}); moodikuvassa voi olla ihmisia "
                    "tai kivia")
         else:
-            omat, jaksot_p, _ = keruu.valinta((p,))
-            kahvat_p = keruu.kahvat(p, omat)
+            o, jaksot_p, _ = keruu.valinta((p,))
+            kahvat_p = keruu.kahvat(p, o)
             syy = (f"{len(ajat)} ruutua, joissa kaikki hackit tyhjia" if not tila["kahvat"][p] else
                    "mediaanin hackissa kiven kahva (" + ", ".join(f"{v} {a:.0f} cm2" for v, a in tila["kahvat"][p]) + ")")
-            if len(omat) >= HACK_TYHJA_MIN_N and not kahvat_p:
-                kirjoita_hack(polku, alueet[p][0], keruu.hack_mediaani(p, omat))
+            if len(o) >= HACK_TYHJA_MIN_N and not kahvat_p:
+                kirjoita_hack(polku, alueet[p][0], keruu.hack_mediaani(p, o))
                 kirjoitettu[p] = "hack"
-                tulosta(f"tausta ({p}): vain hackin alue kirjoitettu moodikuvaan {len(omat)} ruudun mediaanista, joissa taman puolen hack tyhja ({_ajat_tekstina(omat)})")
-                syy += ("; vain hackin alue taman puolen tyhjista ruuduista, muu moodikuva 2 ensimmaisen minuutin " + ("painotetusta " if p in painotetut else "") + "mediaanista")
+                tulosta(f"tausta ({p}): vain hackin alue kirjoitettu moodikuvaan {len(o)} ruudun mediaanista, joissa taman puolen hack tyhja ({_ajat_tekstina(o)})")
+                syy += "; vain hackin alue taman puolen tyhjista ruuduista, muu moodikuva 2 ensimmaisen minuutin mediaanista"
             else:
-                syy += (f"; taman puolen tyhjia ruutuja {len(omat)}" + ("" if not kahvat_p else ", niidenkin mediaanissa kiven kahva") + "; moodikuva jai ennalleen")
+                syy += (f"; taman puolen tyhjia ruutuja {len(o)}" + ("" if not kahvat_p else ", niidenkin mediaanissa kiven kahva") + "; moodikuva jai ennalleen")
         tulosta(f"VAROITUS: tausta ({p}) ei ole varmasti puhdas ({syy}): hackissa lepaavia kivia voi jaada tunnistamatta. Kalibroi kohta, jossa hackit ovat valilla tyhjia "
                 "(alku tai harjoitus, ei kesken pelin), tai korjaa tausta: python netti_tausta.py VIDEO --tyhja-" + p + " T0-T1 --ulos KANSIO")
     return dict(tila=tila, kirjoitettu=kirjoitettu, keruu=keruu)
@@ -564,14 +613,16 @@ def kalibroi(lukija, ulos, puolet=("vasen", "oikea"), k1_vapaa=True, koko_video=
         raise RuntimeError("videosta ei saatu luettua yhtaan ruutua")
     tulosta(f"luettu {len(ruudut)} ruutua {time.time() - t0:.1f} s (kummankin puoliskon moodikuva samoista ruuduista)"
             + (f"; hackien tyhjyyden tarkistukseen {len(alku)} ruutua" if alku else ""))
-    painotetut = set()
+    painotetut = {}
     for i, p in enumerate(puolet):
         kierretyt = np.stack([cv2.rotate(r[i], cv2.ROTATE_90_COUNTERCLOCKWISE) for r in ruudut], axis=0)
         tavallinen = (np.median(kierretyt, axis=0).astype(np.uint8), len(ruudut))
         del kierretyt
         tulos = kalibroi_puoli(None, p, ulos, k1_vapaa=k1_vapaa, moodi=tavallinen)
-        if PAINOTETTU_MOODIKUVA and painotettu_puoli(i, p, ruudut, alku, tulos[0] if tulos else None, ulos, k1_vapaa, tavallinen, tulosta):
-            painotetut.add(p)
+        if PAINOTETTU_MOODIKUVA:
+            tiedot = painotettu_puoli(i, p, ruudut, alku, tulos[0] if tulos else None, ulos, k1_vapaa, tavallinen, tulosta)
+            if tiedot is not None:
+                painotetut[p] = tiedot.get("peitto1")
     del ruudut
     return puhdista_tausta(lukija, puolet, ulos, alku, t_luettu, tulosta=tulosta, takaraja=takaraja, painotetut=painotetut)
 
@@ -579,7 +630,7 @@ def kalibroi(lukija, ulos, puolet=("vasen", "oikea"), k1_vapaa=True, koko_video=
 def painotettu_puoli(i, p, ruudut, alku, malli, ulos, k1_vapaa, tavallinen, tulosta=print):
     """Puolen p (puolet[i]) painotettu moodikuva (moodi_painotettu) alun ruuduista (alku: HACK_TARKISTUS_S valein, JPEG; koko videon luvussa ruudut) ja kalibrointi uudelleen siita
     (puhtaampi kuva). malli = tavallisen mediaanin kalibrointi (karkea kohdistus). Jos painotettu ei onnistu tai sen kalibrointi kaatuu, tavallisen mediaanin kalibrointi jaa
-    voimaan (kirjoitetaan uudelleen). -> True, jos moodikuva on painotettu."""
+    voimaan (kirjoitetaan uudelleen). -> painotetun tiedot (moodi_painotettu.painotettu_moodikuva) tai None."""
     try:
         kuvat = np.stack([_jpegista(j[i]) for _, j in alku] if alku else [r[i] for r in ruudut], axis=0)
         tulos = moodi_painotettu.painotettu_moodikuva(kuvat, p, malli, PUOLET[p], tulosta=tulosta)
@@ -588,15 +639,15 @@ def painotettu_puoli(i, p, ruudut, alku, malli, ulos, k1_vapaa, tavallinen, tulo
         tulosta(f"painotettu moodikuva ({p}): virhe ({type(e).__name__}: {e}): kaytetaan tavallista mediaania")
         tulos = None
     if tulos is None:
-        return False
+        return None
     try:
         kalibroi_puoli(None, p, ulos, k1_vapaa=k1_vapaa, moodi=(tulos[0], tulos[1]["ruutuja"]))
     except Exception as e:
         tulosta(f"painotettu moodikuva ({p}): kalibrointi siita epaonnistui ({e}): kaytetaan tavallisen mediaanin kalibrointia ja moodikuvaa")
         kalibroi_puoli(None, p, ulos, k1_vapaa=k1_vapaa, moodi=tavallinen)
-        return False
+        return None
     tulosta(f"painotettu moodikuva ({p}): kalibroitu uudelleen painotetusta moodikuvasta")
-    return True
+    return tulos[1]
 
 
 # =====================================================================================================================

@@ -855,17 +855,37 @@ def testaa_hackin_tausta():
                  and not any("VAROITUS" in r for r in rivit), " | ".join(rivit[:3]))
         tarkista("puhdista_tausta: JPEG-ruutuja sailytetaan vain, kun kaikki hackit tyhjia", set(tulos["keruu"].kuvat) == {t for t in tulos["keruu"].ala
                  if all(tulos["keruu"].tyhja(p, t) for p in ("vasen", "oikea"))} and 0 < len(tulos["keruu"].kuvat) < 60, str(len(tulos["keruu"].kuvat)))
-        # painotettu moodikuva (kalibroi on jo kirjoittanut painotetun): valituista ruuduista vain hackin alue, muu moodikuva ennallaan
+        # painotettu moodikuva: hackien ei tarvitse olla yhta aikaa tyhjia. Hackin alue nahty tyhjana (peitto) -> ei lueta mitaan, moodikuva sellaisenaan
+        alku, mood = alkuun()
+        luk = Lukija()
+        rivit = []
+        taysi = np.full((960, 890), 50.0, np.float32)
+        tulos = kn.puhdista_tausta(luk, ("vasen", "oikea"), tmp, alku, kn.TAUSTA_MIN_S, tulosta=rivit.append, painotetut={"vasen": taysi, "oikea": taysi})
+        tarkista("puhdista_tausta (painotettu, hackit nahty tyhjina): moodikuvat sellaisenaan, ei ruutujen lukua eika varoitusta",
+                 tulos["kirjoitettu"] == {"vasen": "painotettu", "oikea": "painotettu"} and luk.kutsut == [] and tulos["keruu"] is None
+                 and all(bool(np.array_equal(cv2.imread(os.path.join(tmp, f"moodikuva_{p}.png")), mood[p])) for p in ("vasen", "oikea"))
+                 and sum("lisaruutuja ei tarvita" in r for r in rivit) == 2 and not any("VAROITUS" in r for r in rivit), " | ".join(rivit))
+        # oikean hackin aluetta ei nahty tyhjana (kivi koko ajan): vain oikean hackin alue ruuduista, joissa oikea hack tyhja (vasemman tyhjyydella ei valia)
+        kivi = taysi.copy()
+        kivi[yo0:yo1, xo0:xo1] = 0.0
+        luk = Lukija()
+        rivit = []
+        tulos = kn.puhdista_tausta(luk, ("vasen", "oikea"), tmp, alku, kn.TAUSTA_MIN_S, tulosta=rivit.append, painotetut={"vasen": taysi, "oikea": kivi})
+        uusi_o = cv2.imread(os.path.join(tmp, "moodikuva_oikea.png"))
+        tarkista("puhdista_tausta (painotettu, oikean hackia ei nahty tyhjana): oikean hackin alue sen omista tyhjista ruuduista (kivi pois), muu ennallaan, vasen sellaisenaan",
+                 tulos["kirjoitettu"] == {"vasen": "painotettu", "oikea": "painotettu_hack"} and ero(uusi_o, ko) < 15
+                 and bool(np.array_equal(uusi_o[:, xo1 + 15:], mood["oikea"][:, xo1 + 15:])) and bool(np.array_equal(cv2.imread(os.path.join(tmp, "moodikuva_vasen.png")), mood["vasen"]))
+                 and any("ei nahty tyhjana painotetussa" in r for r in rivit) and any("joissa taman puolen hack tyhja" in r for r in rivit) and not any("VAROITUS" in r for r in rivit),
+                 f"{tulos['kirjoitettu']} {ero(uusi_o, ko):.0f} {luk.kutsut} | " + " | ".join(rivit[-3:]))
+        # peitto puuttuu (painotetut joukkona): kuten edella molemmille, yhteisia tyhjia hetkia ei tarvita
         alku, mood = alkuun()
         rivit = []
         tulos = kn.puhdista_tausta(Lukija(), ("vasen", "oikea"), tmp, alku, kn.TAUSTA_MIN_S, tulosta=rivit.append, painotetut={"vasen", "oikea"})
         uusi_o = cv2.imread(os.path.join(tmp, "moodikuva_oikea.png"))
         uusi_v = cv2.imread(os.path.join(tmp, "moodikuva_vasen.png"))
-        tarkista("puhdista_tausta (painotettu): vain hackin alue valituista ruuduista (oikean hackin kivi pois), muu moodikuva ennallaan, ei varoitusta",
-                 tulos["kirjoitettu"] == {"vasen": "painotettu", "oikea": "painotettu"} and ero(uusi_o, ko) < 15
-                 and bool(np.array_equal(uusi_v[:, xv1 + 15:], mood["vasen"][:, xv1 + 15:])) and bool(np.array_equal(uusi_o[:, xo1 + 15:], mood["oikea"][:, xo1 + 15:]))
-                 and any("painotettuun moodikuvaan kirjoitettu hackin alue 8 ruudun mediaanista" in r for r in rivit) and not any("VAROITUS" in r for r in rivit),
-                 f"{tulos['kirjoitettu']} {ero(uusi_o, ko):.0f}")
+        tarkista("puhdista_tausta (painotettu, ei peittoa): hackien alueet omista tyhjista ruuduista, muu moodikuva ennallaan",
+                 tulos["kirjoitettu"] == {"vasen": "painotettu_hack", "oikea": "painotettu_hack"} and ero(uusi_o, ko) < 15 and ero(uusi_v, kv_) < 15
+                 and bool(np.array_equal(uusi_v[:, xv1 + 15:], mood["vasen"][:, xv1 + 15:])) and not any("VAROITUS" in r for r in rivit), f"{tulos['kirjoitettu']} | " + " | ".join(rivit[-3:]))
         # aikaraja: lisaruutuja ei lueta; 4 ruutua riittaa moodikuvaan (vahintaan HACK_TYHJA_MIN_N), varoitus
         alku, mood = alkuun()
         luk = Lukija()
@@ -934,7 +954,7 @@ def testaa_hackin_tausta():
         alkup_pm = kn.moodi_painotettu.painotettu_moodikuva
         kn.kalibroi_puoli = kalibroi_puoli2
         kn.moodi_painotettu.painotettu_moodikuva = lambda kuvat, p, malli, xywh, tulosta=print: (
-            (cv2.rotate(np.median(kuvat[::6], axis=0).astype(np.uint8), cv2.ROTATE_90_COUNTERCLOCKWISE), {"ruutuja": len(kuvat)}) if malli == "malli" and kuvat.shape == (120, 890, 960, 3) else None)
+            (cv2.rotate(np.median(kuvat[::6], axis=0).astype(np.uint8), cv2.ROTATE_90_COUNTERCLOCKWISE), {"ruutuja": len(kuvat), "peitto1": np.full((960, 890), 50.0, np.float32)}) if malli == "malli" and kuvat.shape == (120, 890, 960, 3) else None)
         try:
             rivit = []
             tulos = kn.kalibroi(Lukija(), tmp, tulosta=rivit.append, takaraja=time.monotonic() - 1.0)

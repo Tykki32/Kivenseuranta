@@ -26,6 +26,7 @@ YLEINEN_KUVA = os.path.join(TAMA_KANSIO, "vertailukuva_yleinen.png")
 YLEINEN_KALIBROINTI = os.path.join(TAMA_KANSIO, "vertailukuva_yleinen.json")
 
 SOVITUS_Y0 = 90           # kiertamattoman puoliskon rivit tasta alas (koko kuvan rivi 280): jaa; ylempana nurkkien pesakuvat, laidat ja tulostaulu (painot 1 = tavallinen mediaani)
+PAINO_Y0 = 0              # painot lasketaan tasta rivista alas (kaukaisimmalla kameralla hackin alue ulottuu riville ~40; jaan ulkopuoli saa aukon -> tavallinen mediaani)
 REUNA_PX = 8              # puoliskon vasen ja oikea reuna: painot 1
 T_SAMA, T_ERI = 18.0, 40.0                  # ero (harmaatasoa, suurin kanavista): alle T_SAMA = tyhja, yli T_ERI = kohde, valilla liukuen
 SIGMA_POS = (6.0, 2.0)                      # (x, y) px pesan kohdalla: jaa on perspektiivissa ~3x litteampi pystysuunnassa
@@ -154,7 +155,7 @@ def hienosovitus(ref_k, tav, maski, kierrokset=3):
 # painot ja painotettu mediaani
 # ---------------------------------------------------------------------------------------------------------------------
 def painot(ruudut, ref_s, tav, maski, y0):
-    """(K, h, w) float16: ruutujen painot jaan alueella (maski, ilman REUNA_PX-reunoja), muualla 1. ref_s = videoon sovitettu vertailukuva; varisavy sovitetaan kerran tavalliseen
+    """(K, h, w) float16: ruutujen painot riveilta PAINO_Y0 alas (ilman REUNA_PX-reunoja), muualla 1. ref_s = videoon sovitettu vertailukuva; varisavy sovitetaan kerran tavalliseen
     mediaaniin (valaistus ei muutu muutamassa minuutissa), ruudulle vain kanavittainen vakiokorjaus. Painot lasketaan puolikkaassa koossa (painokartta on muutenkin pehmea).
     y0 = puoliskon ylarivi koko kuvassa (perspektiivin skaala)."""
     K, h, w = ruudut.shape[:3]
@@ -165,7 +166,7 @@ def painot(ruudut, ref_s, tav, maski, y0):
     otos[::3, ::3] = True
     otos &= m_p
     ulos = np.ones((K, h, w), np.float16)
-    y1, x0, x1 = SOVITUS_Y0, REUNA_PX, w - REUNA_PX
+    y1, x0, x1 = PAINO_Y0, REUNA_PX, w - REUNA_PX
     sig_pos = (SIGMA_POS[0] / 2, SIGMA_POS[1] / 2)
     sig_neg = (SIGMA_NEG[0] / 2, SIGMA_NEG[1] / 2)
 
@@ -254,7 +255,8 @@ def painotettu_moodikuva(ruudut, puoli, malli, puolisko_xywh, tulosta=print, ver
     t2, p2 = kierros(ruudut, ref2, tav, maski, y)
     puute = p2 < PEITTO_MIN
     t2[puute] = tav[puute]
-    tiedot = dict(ruutuja=K, ecc=cc, siirto_px=siirto, puute1=puute1, puute=float(puute[jaa].mean()), peitto=float(p2[jaa].mean()), aika_s=time.time() - t0)
+    tiedot = dict(ruutuja=K, ecc=cc, siirto_px=siirto, puute1=puute1, puute=float(puute[jaa].mean()), peitto=float(p2[jaa].mean()), aika_s=time.time() - t0,
+                  peitto1=cv2.rotate(p1, cv2.ROTATE_90_COUNTERCLOCKWISE))   # 1. kierroksen peitto (yleiseen kuvaan verrattuna) moodikuvan koordinaateissa: hackin tarkistus
     tulosta(f"painotettu moodikuva ({puoli}): {K} ruutua, vertailukuva sovitettu (ECC {cc:.3f}, siirto {siirto:.1f} px), tyhjana nahty keskimaarin {tiedot['peitto']:.0f} / {K} "
             f"ruudussa, aukkoja 1. kierroksella {puute1 * 100:.1f} %, lopuksi {tiedot['puute'] * 100:.2f} % (tavallinen mediaani), {tiedot['aika_s']:.0f} s")
     return cv2.rotate(t2, cv2.ROTATE_90_COUNTERCLOCKWISE), tiedot
