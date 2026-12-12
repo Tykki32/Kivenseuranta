@@ -119,6 +119,17 @@ HACK_KAHVA_MIN_CM2 = 45.0           # mediaanin kahvan varinen alue vahintaan ta
 HACK_SAUMA_SIGMA_PX = 4.0           # hackin alueen ja muun moodikuvan sauma pehmennetaan (kuten netti_tausta.py)
 HACK_JPEG_LAATU = 95                # tyhjien hackien ruudut sailytetaan JPEG-pakattuina, kunnes valinta on valmis (2 min sekunnin valein: ~240 puoliskoa)
 
+# Sinisen renkaan maskissa voi olla rako (rengasta halkova viiva, tai moodikuvassa renkaan paalla seisova pelaaja / kivi: yli puolet 2 minuutin ruuduista), jolloin sisaellipsia ei synny.
+# Rako suljetaan kasvavin morfologisin sulkemisin. Seniorien SM 12/2026: 3 / 7 pelin alun moodikuvassa rako vaati 35 px (25 px ei riittanyt); varakalibrointi koko videon yli antoi
+# silloin jarjettoman mallin (k1 -1,1), ja peli jai ilman heittoja.
+RENGAS_SULKEMISET_PX = (9, 15, 25, 35, 51)
+
+# Kalibroinnin uskottavuus: tata huonompi malli hylataan (poikkeus -> varakalibrointi tai videoon sopiva vanha kalibrointi), koska se pilaa koko pelin seurannan. Hyvat kalibroinnit
+# (12 kansiota + Seniorien SM:n onnistuneet): k1 -0,015...+0,04, sinisen ulkoreunan reunasovituksen RMS 0,37-0,52 cm. Hylatyt (Seniorien SM 12/2026, varakalibrointi koko videon
+# yli, renkaan paalla kivia): k1 -0,94...-1,18, sinisen ulkoreunan RMS 3,8-4,0 cm, hoglinea ei loytynyt.
+K1_MAX = 0.3
+SIN_ULKO_RMS_MAX_CM = 1.5
+
 
 def _aikasarja(t0, t1, vali_s):
     """Ajat t0, t0 + vali_s, ... < t1 (pyoristettyina: samat ajat ovat samoja avaimia)."""
@@ -590,7 +601,7 @@ def etsi_renkaat(frame):
     """Sinisen ja punaisen renkaan ulko- ja sisaellipsit. Punainen haetaan vain sinisen ulkorenkaan sisalta."""
     blue_mask = kp.create_blue_mask(frame)
     b_out, b_in = kp.find_house_pair(blue_mask, kp.NEAR_BLUE_MIN_AREA, kp.NEAR_BLUE_MIN_RATIO, kp.NEAR_BLUE_MIN_SIZE_RATIO)
-    for k in (9, 15, 25):                         # rengasta halkova valkoinen viiva (T-/keskiviiva) katkaisee maskin, jolloin sisaellipsia ei synny: sulje rako ja hae uudelleen
+    for k in RENGAS_SULKEMISET_PX:                # rako maskissa (viiva tai renkaan paalla seisova pelaaja / kivi) estaa sisaellipsin: sulje rako ja hae uudelleen
         if b_out is not None and b_in is not None:
             break
         suljettu = cv2.morphologyEx(blue_mask, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
@@ -978,6 +989,17 @@ def piirra_overlay(td):
 
 
 # =====================================================================================================================
+def epauskottava_kalibrointi(k1, resr):
+    """Syy (teksti), jos kalibrointi on epauskottava (K1_MAX, SIN_ULKO_RMS_MAX_CM), muuten None. resr: residuaalit_reunat (avain -> (rms_cm, mediaani_cm, n))."""
+    syyt = []
+    if abs(k1) > K1_MAX:
+        syyt.append(f"objektiivin vaaristyma k1 {k1:+.2f} (sallittu +-{K1_MAX:.1f}; hyvissa kalibroinneissa noin 0)")
+    sin = resr.get("sin_ulko")
+    if sin is not None and sin[0] > SIN_ULKO_RMS_MAX_CM:
+        syyt.append(f"sinisen ulkoreunan sovitusvirhe {sin[0]:.1f} cm (sallittu {SIN_ULKO_RMS_MAX_CM:.1f} cm; hyvissa alle 0,6 cm)")
+    return "; ".join(syyt) or None
+
+
 def kalibroi_puoli(video, puoli, ulos, k1_vapaa=True, koko_video=0, moodi=None):
     """moodi: valmiiksi laskettu (moodikuva, ruutuja) (moodikuvat: kaikki puoliskot yhdella videon luvulla); ilman sita moodikuva luetaan videosta tassa."""
     print(f"=== {puoli} ===")
@@ -999,6 +1021,10 @@ def kalibroi_puoli(video, puoli, ulos, k1_vapaa=True, koko_video=0, moodi=None):
     print("  reunasovitus, residuaalit (cm RMS / mediaani / n): "
           + ", ".join(f"{k} {v[0]:.2f}/{v[1]:+.2f}/{v[2]}" for k, v in resr.items()))
     res = {k: {"rms_cm": v[0], "mediaani_cm": v[1], "n": v[2]} for k, v in resr.items()}
+    syy = epauskottava_kalibrointi(malli.k1, resr)
+    if syy:
+        print(f"  HYLATTY: kalibrointi ({puoli}) ei ole uskottava: {syy}", flush=True)
+        raise RuntimeError(f"kalibrointi ({puoli}) ei ole uskottava: {syy}")
     td = topdown(frame, malli)
     cv2.imwrite(os.path.join(ulos, f"topdown_{puoli}.png"), td)
     cv2.imwrite(os.path.join(ulos, f"topdown_{puoli}_tarkistus.jpg"), piirra_overlay(td), [cv2.IMWRITE_JPEG_QUALITY, 90])

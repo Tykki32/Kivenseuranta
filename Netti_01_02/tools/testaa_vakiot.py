@@ -602,6 +602,67 @@ def testaa_videon_luku():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def testaa_kalibroinnin_uskottavuus():
+    """Renkaan rako (moodikuvassa renkaan paalla seisova pelaaja / kivi) suljetaan isommallakin sulkemisella, ja epauskottava kalibrointi hylataan (Seniorien SM 12/2026:
+    alun moodikuvasta ei loytynyt rengasta, ja varakalibrointi koko videon yli antoi k1 -1,1: peli jai ilman heittoja)."""
+    print("\n== kalibroinnin uskottavuus ja renkaan rako ==")
+    import contextlib
+    import io
+    import tempfile
+    import cv2
+    import kalibrointi_netti as kn
+
+    def kuva(rako):
+        im = np.full((960, 890, 3), 230, np.uint8)
+        for (w, h), vari in (((180, 630), (200, 120, 30)), ((126, 420), (230, 230, 230)), ((58, 208), (40, 40, 200)), ((18, 54), (230, 230, 230))):
+            cv2.ellipse(im, ((300, 480), (w, h), 0), vari, -1)
+        if rako:
+            cv2.rectangle(im, (195, 480 - rako // 2), (250, 480 + rako // 2), (230, 230, 230), -1)
+        return im
+
+    def loytyy(rako, sulkemiset):
+        alk = kn.RENGAS_SULKEMISET_PX
+        kn.RENGAS_SULKEMISET_PX = sulkemiset
+        try:
+            e = kn.etsi_renkaat(kuva(rako))
+            return abs(e["sin_ulko"][1][0] - 180) < 5 and abs(e["sin_ulko"][1][1] - 630) < 8
+        except RuntimeError:
+            return False
+        finally:
+            kn.RENGAS_SULKEMISET_PX = alk
+    tarkista("ehja rengas loytyy", loytyy(0, kn.RENGAS_SULKEMISET_PX))
+    tarkista("35 px:n rako sinisessa renkaassa: loytyy (vanhat sulkemiset 9-25 px eivat riittaneet)", loytyy(35, kn.RENGAS_SULKEMISET_PX) and not loytyy(35, (9, 15, 25)))
+    tarkista("60 px:n rako: ei loydy (varakalibrointiin)", not loytyy(60, kn.RENGAS_SULKEMISET_PX))
+    hyva = {"sin_ulko": (0.51, 0.04, 180), "pun_ulko": (0.30, 0.02, 180)}
+    tarkista("hyva kalibrointi (Kiiskinen-Vahala: k1 +0,003, sinisen ulkoreuna 0,51 cm) kelpaa", kn.epauskottava_kalibrointi(0.0031, hyva) is None)
+    tarkista("vanhat kalibroinnit (k1 -0,015) kelpaavat", kn.epauskottava_kalibrointi(-0.0147, {"sin_ulko": (0.37, 0.0, 180)}) is None)
+    syy = kn.epauskottava_kalibrointi(-1.0909, {"sin_ulko": (3.76, -0.33, 67)})
+    tarkista("Kalpamaa-Kauste (k1 -1,09, sinisen ulkoreuna 3,76 cm) hylataan, syyna molemmat", syy is not None and "k1" in syy and "sovitusvirhe" in syy, syy)
+    tarkista("pelkka iso reunavirhe hylataan", kn.epauskottava_kalibrointi(0.0, {"sin_ulko": (3.0, 0.0, 100)}) is not None)
+    with tempfile.TemporaryDirectory() as tmp:
+        alk = (kn.sovita_reunoilla, kn.residuaalit_reunat)
+        try:
+            malli = kn.Malli(np.eye(3), -1.1, (480.0, 445.0))
+            kn.sovita_reunoilla = lambda frame, m, k1_vapaa=True: (malli, None)
+            kn.residuaalit_reunat = lambda m, d: {"sin_ulko": (3.8, -0.5, 66)}
+            alkuh, sov, res = kn.alkuhomografia, kn.sovita, kn.residuaalit
+            kn.alkuhomografia = lambda frame, e: np.eye(3)
+            kn.sovita = lambda frame, e, H0, pp, k1_vapaa=True: (malli, [], [])
+            kn.residuaalit = lambda m, r, v: {}
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    kn.kalibroi_puoli(None, "vasen", tmp, moodi=(kuva(0), 5))
+                virhe = None
+            except RuntimeError as e:
+                virhe = str(e)
+            finally:
+                kn.alkuhomografia, kn.sovita, kn.residuaalit = alkuh, sov, res
+        finally:
+            kn.sovita_reunoilla, kn.residuaalit_reunat = alk
+        tarkista("kalibroi_puoli: epauskottava malli -> poikkeus, kalibrointi_vasen.json jaa kirjoittamatta",
+                 virhe is not None and "ei ole uskottava" in virhe and not os.path.exists(os.path.join(tmp, "kalibrointi_vasen.json")), virhe)
+
+
 def testaa_hackin_tausta():
     print("kalibrointi_netti: moodikuva ruuduista, joissa kaikki hackit tyhjia (tarkistus 1 s valein, ruudut jaksojen keskelta 5 s valein), live-virran luku")
     import contextlib
@@ -3999,7 +4060,7 @@ def testaa_kuvan_reuna():
 
 
 def main():
-    for t in (testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_kalibroinnin_tarkistus, testaa_videon_luku, testaa_hackin_tausta, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
+    for t in (testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_kalibroinnin_tarkistus, testaa_kalibroinnin_uskottavuus, testaa_videon_luku, testaa_hackin_tausta, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
         t()
     print()
     if VIRHEITA:
