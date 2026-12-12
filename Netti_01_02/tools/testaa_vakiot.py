@@ -663,6 +663,32 @@ def testaa_kalibroinnin_uskottavuus():
                  virhe is not None and "ei ole uskottava" in virhe and not os.path.exists(os.path.join(tmp, "kalibrointi_vasen.json")), virhe)
 
 
+def testaa_viivat_napin_kautta():
+    """T-viiva ja keskiviiva valitaan vain napin kautta kulkevista segmenteista (Seniorien SM 12/2026: vanha valinta otti haaleasta moodikuvasta
+    pystyviivan 30-50 px napin ohi, ja kalibrointi epaonnistui tai hylattiin)."""
+    print("\n== T-viiva ja keskiviiva napin kautta ==")
+    import kalibrointi_netti as kn
+    import kalibrointi_perus as kp
+
+    def seg(x1, y1, x2, y2):
+        p1, p2 = np.array([x1, y1], float), np.array([x2, y2], float)
+        return {"p1": p1, "p2": p2, "length": float(np.hypot(*(p2 - p1))), "angle": kp.line_angle_deg(p1, p2), "mid": (p1 + p2) / 2.0}
+
+    el = {"sin_ulko": ((306.0, 484.0), (180.0, 630.0), 0.0), "pun_sisa": ((296.0, 483.0), (18.0, 54.0), 0.0)}
+    keskiviiva = [seg(10, 483, 200, 483), seg(400, 483, 880, 483)]
+    oikea_t = [seg(296, 20, 296, 200), seg(300, 760, 300, 940)]       # T-viivan puoliskot 4 px eri kohdissa (haalea viiva)
+    vaara = [seg(320, 30, 320, 210), seg(320, 750, 320, 930)]         # suora pystyviiva 24 px napin ohi
+    segs = keskiviiva + oikea_t + vaara
+    _tp, _cp, t_vanha, _c, _k = kp.select_t_and_centerline(segs, el["sin_ulko"])
+    tarkista("lahtotilanne: vanha valinta ottaa vaaran viivan", kp.point_line_distance(np.array([296.0, 483.0]), t_vanha) > 20)
+    t, c = kn.valitse_t_ja_keskiviiva(segs, el)
+    dt = kp.point_line_distance(np.array([296.0, 483.0]), t)
+    dc = kp.point_line_distance(np.array([296.0, 483.0]), c)
+    tarkista("valitse_t_ja_keskiviiva: T-viiva ja keskiviiva napin kautta", dt < 1.0 and dc < 1.0, f"{dt:.1f} / {dc:.1f} px")
+    t2, _c2 = kn.valitse_t_ja_keskiviiva(keskiviiva + vaara, el)
+    tarkista("ei napin kautta kulkevaa T-viivaa: vanha valinta (ei poikkeusta)", abs(kp.point_line_distance(np.array([296.0, 483.0]), t2) - 24.0) < 1.0)
+
+
 def testaa_hackin_tausta():
     print("kalibrointi_netti: moodikuva ruuduista, joissa kaikki hackit tyhjia (tarkistus 1 s valein, ruudut jaksojen keskelta 5 s valein), live-virran luku")
     import contextlib
@@ -4060,7 +4086,7 @@ def testaa_kuvan_reuna():
 
 
 def main():
-    for t in (testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_kalibroinnin_tarkistus, testaa_kalibroinnin_uskottavuus, testaa_videon_luku, testaa_hackin_tausta, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
+    for t in (testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_kalibroinnin_tarkistus, testaa_kalibroinnin_uskottavuus, testaa_viivat_napin_kautta, testaa_videon_luku, testaa_hackin_tausta, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
         t()
     print()
     if VIRHEITA:

@@ -130,6 +130,10 @@ RENGAS_SULKEMISET_PX = (9, 15, 25, 35, 51)
 K1_MAX = 0.3
 SIN_ULKO_RMS_MAX_CM = 1.5
 
+# T-viivan ja keskiviivan ehdokassegmenttien suoran suurin etaisyys napin (punaisen sisaellipsin) keskipisteesta. Oikeat viivat: 0-6 px; vaarat valinnat
+# Seniorien SM 12/2026 moodikuvissa: 25-49 px napin ohi.
+VIIVA_NAPPI_TOL_PX = 12.0
+
 
 def _aikasarja(t0, t1, vali_s):
     """Ajat t0, t0 + vali_s, ... < t1 (pyoristettyina: samat ajat ovat samoja avaimia)."""
@@ -624,10 +628,28 @@ def _harju(gray, ksize=31):
     return (cv2.medianBlur(gray, ksize).astype(np.float32) - gray.astype(np.float32))
 
 
+def valitse_t_ja_keskiviiva(segments, ellipses):
+    """T-viiva ja keskiviiva kulkevat napin keskipisteen kautta. Pelkka kp.select_t_and_centerline (ehto: 80 px sinisen
+    ulkoellipsin keskipisteesta) valitsi kuluneesta tai haaleasta moodikuvasta usein vaaran pystyviivan 30-50 px napin
+    ohi, ja kalibrointi epaonnistui tai meni vinoon. Siksi ehdokkaiksi kelpaavat vain segmentit, joiden suora kulkee
+    VIIVA_NAPPI_TOL_PX:n paassa napista. Jos niista ei loydy molempia viivoja, kaytetaan vanhaa valintaa."""
+    nappi = np.asarray(ellipses["pun_sisa"][0], dtype=np.float64)
+    lahella = [s for s in segments if kp.point_line_distance(nappi, kp.line_from_points(s["p1"], s["p2"])) <= VIIVA_NAPPI_TOL_PX]
+    try:
+        _tp, _cp, t_line, centerline, _c = kp.select_t_and_centerline(lahella, ellipses["sin_ulko"])
+        return t_line, centerline
+    except RuntimeError:
+        pass
+    _tp, _cp, t_line, centerline, _c = kp.select_t_and_centerline(segments, ellipses["sin_ulko"])
+    print(f"  varoitus: T-viiva {kp.point_line_distance(nappi, t_line):.0f} px ja keskiviiva {kp.point_line_distance(nappi, centerline):.0f} px "
+          f"napin keskipisteesta (napin kautta kulkevia viivoja ei loytynyt)", flush=True)
+    return t_line, centerline
+
+
 def alkuhomografia(frame, ellipses):
     """4 pisteen homografia: keskiviivan ja T-viivan leikkaukset ulkorenkaan kanssa. Kuva: +Y oikealle, +X alas."""
     segments = kp.detect_line_segments(frame, ellipses["sin_ulko"], faint=True)
-    _t_pair, _cl_pair, t_line, centerline, centre = kp.select_t_and_centerline(segments, ellipses["sin_ulko"])
+    t_line, centerline = valitse_t_ja_keskiviiva(segments, ellipses)
     r = rata.BLUE_OUTER_RADIUS_CM
     cl_pts = kp.line_ellipse_intersections(centerline, ellipses["sin_ulko"])     # keskiviiva: Y = -r (vasen), +r (oikea)
     t_pts = kp.line_ellipse_intersections(t_line, ellipses["sin_ulko"])          # T-viiva: X = -r (ylos), +r (alas)
