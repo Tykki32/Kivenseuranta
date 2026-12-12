@@ -177,6 +177,8 @@ HOG_IKKUNA_CM = 120.0            # hog-viivan kohdan paikallinen nopeus / suunta
 KIVIA_PAASSA = 8                 # numerointi alkaa alusta taman jalkeen (yhden joukkueen kivet / paa)
 KAARTO_VARMA_1_CM = 4.0e-5       # vapaan lennon kaarevuus (1/cm), jonka yli kaarto ratkaisee kiertosuunnan jos kuvamittaus on epavarma
 KAARTO_VIHJE_1_CM = 2.5e-5       # ... ja jonka yli kaarto kertoo suunnan kun kuvamittausta ei ole
+KAARTO_KAUKO_CM = 60.0           # kaukopaan kaarto (lepopaikan sivuero irroitussuorasta, cm), jonka yli kaarto ratkaisee kiertosuunnan kuvamittauksesta riippumatta (hidas kierre: kahvan kulmamittaus voi
+                                 # antaa vaaran suunnan varmana, QF3 Rantamaki-Kauste heitot 28, 45, 60; Wickstrom-Nilhamn-Kuosmanen 38 / 38 heittoa samaan suuntaan kuin mittaus)
 KAUKO_PYS_HIDASTUVUUS = 0.10          # m/s2: pysahtymisajan arvio hog-ylityksesta, kun kaukopaan seuranta ei onnistunut (tyypillinen hidastuvuus hogilta pysahtymiseen)
 KIERRE_SIGMA_VARMA = 0.25         # kierrosmaara on 'varma', kun sen epavarmuus (netti_kierre.yhdista) on enintaan taman verran kierrosta eika mittaukset ole ristiriidassa
 # kaukopaan hog-viivan ylityksen haku (toisen puoliskon kuvasta)
@@ -2114,10 +2116,28 @@ def hog_hog_aika_malli(v, a=HIDASTUVUUS_TYYPILLINEN):
     return float((np.sqrt(v1sq) - np.sqrt(d)) / a)
 
 
-def kierron_merkki(h):
-    """Kiertosuunta: +1 vastapaivaan, -1 myotapaivaan, 0 tuntematon. Kuvamittaus (omega; heittopaa ja kaukopaa), ellei se ole epavarma ja vapaan lennon kaarto (kaarevuus < 0: kaartaa
-    vasemmalle = vastapaivaan) ole selva; ilman kuvamittausta selva kaarto riittaa vihjeeksi. Kaksi varmaa mittausta samaan suuntaan ratkaisevat suunnan; kaksi varmaa mittausta eri suuntiin (heittopaa ja
-    kaukopaa ristiriidassa, esim. Video2 heitto 49: heittopaa myotapaivaan, kaukopaa vastapaivaan) jattavat suunnan tuntemattomaksi (0), ellei kaarto ole selva."""
+def kaukokaarto(h):
+    """Kaarto kaukopaassa: (kiertosuunta, sivuero_cm). sivuero = lepopaikan X - irroitussuoran X lepopaikan kohdalla (heittajan koordinaatisto, + = heittajan oikealle); myotapaivaan pyoriva
+    kivi kaartaa oikealle. Suunta (+1 vastapaivaan, -1 myotapaivaan) vain, kun kivi pysahtyi tormaamatta ja |sivuero| >= KAARTO_KAUKO_CM, muuten 0 (sivuero silti, jos se voitiin laskea)."""
+    v, k = getattr(h, "viivat", None), getattr(h, "kauko", None)
+    if v is None or k is None or "virhe" in k or k.get("tila") != "pysahtyi" or k.get("X_pys") is None or k.get("Y_pys") is None:
+        return 0, None
+    d = ETAISYYS_CM - float(k["Y_pys"])                    # lepopaikan etaisyys heittopaan T-viivasta (kaukopaan Y' on T-viivasta heittajaa kohti)
+    sivu = -float(k["X_pys"]) - (float(v["irr_X"]) + np.tan(np.radians(float(v["irr_suunta_deg"]))) * (d - float(v["irr_Y"])))
+    if k.get("tormays") or abs(sivu) < KAARTO_KAUKO_CM:
+        return 0, float(sivu)
+    return (-1 if sivu > 0 else 1), float(sivu)
+
+
+def kierron_merkki(h, kauko_kaarto=True):
+    """Kiertosuunta: +1 vastapaivaan, -1 myotapaivaan, 0 tuntematon. Selva kaukopaan kaarto (kaukokaarto: kivi pysahtyi tormaamatta, sivuero irroitussuorasta >= KAARTO_KAUKO_CM) ratkaisee
+    suunnan aina (kauko_kaarto=False: vain kuvamittaus ja vapaan lennon kaarto, eli suunta ilman tata). Muuten kuvamittaus (omega; heittopaa ja kaukopaa), ellei se ole epavarma ja vapaan lennon kaarto
+    (kaarevuus < 0: kaartaa vasemmalle = vastapaivaan) ole selva; ilman kuvamittausta selva kaarto riittaa vihjeeksi. Kaksi varmaa mittausta samaan suuntaan ratkaisevat suunnan; kaksi varmaa mittausta eri
+    suuntiin (heittopaa ja kaukopaa ristiriidassa, esim. Video2 heitto 49: heittopaa myotapaivaan, kaukopaa vastapaivaan) jattavat suunnan tuntemattomaksi (0), ellei kaarto ole selva."""
+    if kauko_kaarto:
+        sk = kaukokaarto(h)[0]
+        if sk:
+            return sk
     v = h.viivat
     c = v.get("kaarevuus_1_cm") if v else None
     mitat = [(bool(k.get("varma")), 1 if k["omega_deg_s"] > 0 else -1) for k in (h.kierto, h.kauko_kierto) if k is not None and "virhe" not in k]
@@ -2147,6 +2167,7 @@ def heiton_suureet(h):
     XT_l = v["liuku_a"] + v["liuku_b"] * L
     XT_i = v["irr_X"] + np.tan(np.radians(v["irr_suunta_deg"])) * (L - v["irr_Y"])
     s = kierron_merkki(h)
+    kaarrosta = bool(s != 0 and kaukokaarto(h)[0] == s and kierron_merkki(h, kauko_kaarto=False) != s)   # kaukopaan kaarto kaansi (tai ratkaisi) kuvamittauksen suunnan
     kierre = kierre_koko = None
     if h.kierre is not None and s != 0:
         kierre = -s * abs(h.kierre["N"])
@@ -2157,7 +2178,7 @@ def heiton_suureet(h):
                 merkki_T_cm=(float(T_m) if T_m is not None else None), merkki_reunalla=bool(isinstance(h.merkki, dict) and h.merkki.get("reunalla")),
                 merkki_ehdokkaita=(h.merkki.get("ehdokkaita") if isinstance(h.merkki, dict) else None),                          # None: merkkia ei haeta; 0: ei loytynyt
                 liuku_merkista_cm=(float(XT_l - T_m) * s if T_m is not None and s else None), heitto_merkista_cm=(float(XT_i - T_m) * s if T_m is not None and s else None),
-                kierre_mitattu=bool(h.kierre is not None and h.kierre["lahde"] == "mitattu"), T_hh=(h.kierre["T"] if h.kierre else None),
+                suunta_kaarrosta=kaarrosta, kierre_mitattu=bool(h.kierre is not None and h.kierre["lahde"] == "mitattu"), T_hh=(h.kierre["T"] if h.kierre else None),
                 irr_hog_m=float((HOG_SISA_CM - (v["irr_Y"] + KIVI_R_CM)) / 100.0), v_ennen=float(v["nopeus_ennen"]), v_jalkeen=float(v["nopeus_jalkeen"]),
                 hidastuvuus=float(v["vapaa_hidastuvuus"]), vapaa_matka_cm=float(v["vapaa_matka_cm"]), virhe_cm=float((L - v["irr_Y"]) * np.tan(np.radians(v["irr_virhe_deg"]))), vakaa=bool(v.get("vakaa")),
                 omega_deg_s=(h.kierto["omega_deg_s"] if h.kierto is not None and "virhe" not in h.kierto else None),

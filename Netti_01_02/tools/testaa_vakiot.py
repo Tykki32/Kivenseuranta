@@ -3267,6 +3267,23 @@ def testaa_kierron_merkki_ja_palkkimalli():
     tarkista("kierron_merkki: ristiriita, mutta selva kaarto (vasemmalle = vastapaivaan) ratkaisee", km_(heitto(mit(-62.0, True), mit(72.0, True), c=-6e-5)) == 1 and km_(heitto(mit(-62.0, True), mit(72.0, True), c=6e-5)) == -1)
     tarkista("kierron_merkki: yksi varma ratkaisee, vaikka toinen (epavarma) olisi eri mielta", km_(heitto(mit(-50.0, False), mit(70.0, True))) == 1 and km_(heitto(mit(90.0, True), mit(-30.0, False))) == 1)
     tarkista("kierron_merkki: ei varmoja -> ensimmainen mittaus (heittopaa); ei mittauksia -> 0", km_(heitto(mit(-50.0, False), mit(70.0, False))) == -1 and km_(heitto(None, None)) == 0)
+    # kaukopaan kaarto ratkaisee suunnan (hidas kierre: kahvan kulmamittaus voi olla varmana vaarin; QF3 Rantamaki-Kauste heitto 60: omega +26 deg/s varma, kivi kaartoi 2,5 m oikealle)
+    L = ns.ETAISYYS_CM
+
+    def kaukoheitto(lahi, X_lepo, Y_lepo=12.0, suunta=-3.92, tormays=None, tila="pysahtyi"):
+        viivat = dict(irr_X=0.0, irr_Y=286.0, irr_suunta_deg=suunta, kaarevuus_1_cm=None)
+        kauko = dict(tila=tila, X_pys=-X_lepo, Y_pys=Y_lepo, tormays=tormays)            # kaukopaan X' on peilikuva heittajan X:sta
+        return types.SimpleNamespace(viivat=viivat, kierto=lahi, kauko_kierto=None, kauko=kauko)
+    X_suora = float(np.tan(np.radians(-3.92)) * (L - 12.0 - 286.0))                       # irroitussuora lepopaikan kohdalla (noin -216 cm)
+    h60 = kaukoheitto(mit(26.0, True), X_suora + 200.0)
+    kk = ns.kaukokaarto(h60)
+    tarkista("kaukokaarto: lepopaikka 200 cm irroitussuorasta oikealle -> myotapaivaan (-1), sivuero +200 cm", kk[0] == -1 and abs(kk[1] - 200.0) < 0.5, str(kk))
+    tarkista("kierron_merkki: selva kaukopaan kaarto voittaa varman vastakkaisen kuvamittauksen; kauko_kaarto=False antaa mittauksen suunnan", km_(h60) == -1 and km_(h60, kauko_kaarto=False) == 1)
+    tarkista("kierron_merkki: kaarto vasemmalle -> vastapaivaan, vaikka varma mittaus myotapaivaan", km_(kaukoheitto(mit(-36.0, True), X_suora - 160.0)) == 1)
+    tarkista("kierron_merkki: pieni kaarto (< KAARTO_KAUKO_CM), tormays tai kivi ei pysahtynyt -> kuvamittaus ratkaisee",
+             km_(kaukoheitto(mit(26.0, True), X_suora + 0.8 * ns.KAARTO_KAUKO_CM)) == 1 and km_(kaukoheitto(mit(26.0, True), X_suora + 200.0, tormays=dict(f=1.0))) == 1
+             and km_(kaukoheitto(mit(26.0, True), X_suora + 200.0, tila="hukassa")) == 1 and ns.kaukokaarto(kaukoheitto(mit(26.0, True), X_suora + 30.0))[0] == 0)
+    tarkista("kierron_merkki: kaarto ja mittaus samaan suuntaan -> sama suunta", km_(kaukoheitto(mit(-26.0, True), X_suora + 200.0)) == -1)
     kutsut = []
 
     def valekayrat(cam, ast, vari, havainnot, t_irr, muoto, t0=0.0, y_max=nk.Y_MAX_UUSI, sigma=None):

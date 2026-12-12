@@ -1102,7 +1102,7 @@ class Kirjaaja:
         k = h.kauko if (h.kauko is not None and "virhe" not in h.kauko) else None
         rivi += [paa["paa"], paa["heitto_paassa"], N(None if h.hog1_f is None else h.hog1_f / fps), N(None if h.hog2_f is None else h.hog2_f / fps),
                  "" if k is None or k["hog2_lahde"] is None else k["hog2_lahde"],
-                 N(None if r is None else r["N_sigma"]), "" if r is None else int(bool(r["varma"])), "" if r is None else r["omega_lahde"], N(None if r is None else r["k"], 4),
+                 N(None if r is None else r["N_sigma"]), "" if r is None else int(bool(r["varma"])), "" if r is None else ("kaarto" if s is not None and s.get("suunta_kaarrosta") else r["omega_lahde"]), N(None if r is None else r["k"], 4),
                  N(None if s is None else s["omega_kauko_deg_s"], 1), N(None if s is None else s["kierre_koko"]), N(None if s is None or s["kierre_koko"] is None else s["kierre_koko_sigma"])]
         if k is not None:
             lepo = k["tila"] == "pysahtyi"                  # lepopaikka heittajan koordinaatistossa: X + = heittajan oikealle (kaukopaan X' on peilikuva), Y = T-viivasta heittajaa kohti (+ = ennen T-viivaa)
