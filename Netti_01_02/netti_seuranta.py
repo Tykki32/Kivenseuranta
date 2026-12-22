@@ -158,6 +158,8 @@ ESTIMAATTI_VALI = 10             # viivaestimaatti paivitetaan kun vahintaan n u
 ESTIMAATTI_MIN_Y_CM = 330.0      # vasta kun rata yltaa tahan (muuten ei irroitusta)
 ESTIMAATTI = dict(min_jalkeen=70.0, Y_r_min=200.0, kohinakatto=(0.8, 0.15), esitieto=True)   # osittaisen aineiston asetukset (liuku_irroitus.analysoi); esitieto: vapaan lennon fysiikka (hidastuvuus, kaarevuus) pehmeana esitietona
 KOPIO_KYNNYS = 15.0              # kopioruutu: harmaasavyero (suurin 0,1 % pikseleista) alle taman (aja_kivi.KOPIO_KYNNYS)
+KOPIO_PYSAHDYS_S = 1.0          # vahvistamaton liike (LIIKKUU, heitto "liikkuu") ja yhtajaksoisia kopioruutuja vahintaan tama: koko kuva on paikallaan, joten kivi ei liiku -> hylkays
+                                 # ja takaisin viritykseen (heittoasennon pieni liike ei jaa lahdoksi: lahto ajoitettiin MD-pelissa 6 s ennen liukua, kun kopioruutuja ei kasitelty)
 KOPIO_KAISTOJA = 4               # kopioruututesti kay kuvan vaakakaistoissa ja lopettaa heti, kun ruutu todetaan erilliseksi (paatos on sama kuin koko kuvan vertailulla)
 
 # kierre, hog-viivat, numerointi
@@ -1504,6 +1506,29 @@ class Heittopaa(_Seuranta):
         self.edellinen_loppu_f = f
         self._idle_alkuun()
         self.an.loppu(h)
+
+    def kopio_liikkeessa(self, f):
+        """Kopioruutu vahvistamattoman liikkeen aikana (Analyysi.syota): kopioruutujen jono (ruutu f ja viimeisin kasitelty ruutu KOPIO_PYSAHDYS_S:n paassa) tarkoittaa, etta
+        koko kuva on paikallaan, joten lahdoksi tulkittu liike oli heittoasennon pieni siirto: yritys hylataan ja kivi jatkaa viritettyna (oikea lahto ajoitetaan liu'un alkuun).
+        Muuten kopioruutu ohitetaan kuten ennenkin (kaksoisruutu ei saa tuottaa nopeusarviota)."""
+        h = self.heitto
+        if self.tila != "LIIKKUU" or h is None or h.tila != "liikkuu":
+            return
+        viim = max([m.f for m in h.naytteet[-60:]] or [self.f_liike])
+        if (f - viim) / self.an.fps >= KOPIO_PYSAHDYS_S:
+            h.tila = "hylatty"
+            self.an.hylatyt.append(h)
+            self.an.tapahtumat.append(("hylatty", h.tunnus, f, f"kopioruutuja {(f - viim) / self.an.fps:.1f} s (kuva paikallaan)"))
+            ns = [n for n in h.naytteet if n.A is not None]
+            if ns and self._hack_sisalla(*ns[-1].A):          # kivi viritetaan nykyiseen paikkaansa (lepopaikka = siirron jalkeinen paikka; vanha lepopaikka laukaisisi lahdon heti uudelleen)
+                n = ns[-1]
+                u, v = self.m.maa_oikaistuun(*n.A)
+                edelliset = [m for m in h.naytteet if f - m.f <= 90]
+                self._virita(f, self.vari, [(f, n.A[0], n.A[1], float(u[0]), float(v[0]), n.ala)], n.A)
+                self.heitto.naytteet = edelliset
+                self.heitto.validoitu = h.validoitu
+            else:
+                self._idle_alkuun()
 
     # ---- paasilmukka -----------------------------------------------------------------------------------------------
     def kasittele(self, f, ruutu):
@@ -3013,6 +3038,14 @@ class Analyysi:
         if kopio:
             self.kopioita += 1
             self.syotetty_f = f
+            # Lepaavan kiven viritys ja lahdon odotus (IDLE / ARMED) saavat kopioruudunkin: liikkumaton heittoasento on matalan bittinopeuden videossa (YouTube, MD-peli,
+            # 4 pelaajaa) kopioruutujen jono, jolloin vakauden ikkunaan (LEPO_IKKUNA_S) ei kertynyt havaintoja, kivi jai virittamatta ja heitto havisi (MD 2026-12-20, 1592 s)
+            for hp in self.paat.values():
+                if hp.tila in ("IDLE", "ARMED"):
+                    hp.kasittele(f, ruutu)
+                else:
+                    hp.kopio_liikkeessa(f)
+            self.aika["heittopaat"] += pc() - t1
             return
         self.yksilollisia += 1
         self.viim_f = self.syotetty_f = f
