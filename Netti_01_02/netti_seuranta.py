@@ -1074,6 +1074,7 @@ class Heittopaa(_Seuranta):
         self.edellinen_loppu_f = -10 ** 9
         self.ei_ennen_f = -10 ** 9               # IDLE-haku tauolla tahan ruutuun asti (kivettomat kandidaatit)
         self._ennuste_luotettava = False         # viimeisin ennuste oli B-pohjainen (_ennuste_b)
+        self._kopio_f = set()                    # viimeaikaiset kopioruudut (IDLE / ARMED): lahdon tunnistus kayttaa vain yksilollisia ruutuja
         self._ala_ulkona = []                    # perakkaiset hyvaksytyt blobit, joiden ala oli ALA_VAIHTELU:n ulkopuolella (normitettu)
         P = np.array([(x, y, z) for x in HACK_X for y in HACK_Y for z in (0.0, 20.0)])
         u, v = kivimalli.project_3d(self.m.cam.K, self.m.cam.R, self.m.cam.t, P)
@@ -1348,7 +1349,7 @@ class Heittopaa(_Seuranta):
         h.lepo = self._lepopaikka()
         X0, Y0 = h.lepo
         self.ala_norm = [q[5] / (s * s) for q in self.lepo[-8:]]
-        viim = self.lepo[-3:]
+        viim = [q for q in self.lepo if q[0] not in self._kopio_f][-3:] or self.lepo[-3:]     # lahto vain yksilollisista ruuduista: kopioruutu toistaa edellisen havainnon (yksi kahvan harhapaikka ei saa painoa)
         if np.hypot(np.median([q[1] for q in viim]) - X0, np.median([q[2] for q in viim]) - Y0) >= LIIKE_CM:
             if h.validoitu:                                     # kivi todettu viritetyn jakson aikana (ei vain viimeisen 3 s: kahva voi olla kaden alla, jolloin B ei onnistu hetkeen)
                 self._lahto(f)
@@ -1531,8 +1532,13 @@ class Heittopaa(_Seuranta):
                 self._idle_alkuun()
 
     # ---- paasilmukka -----------------------------------------------------------------------------------------------
-    def kasittele(self, f, ruutu):
+    def kasittele(self, f, ruutu, kopio=False):
+        """Yksi ruutu. kopio: kopioruutu (Analyysi.syota syottaa niita vain IDLE- ja ARMED-tilaan): havainto on edellisen ruudun toisto."""
         self.n_ruutu += 1
+        if kopio:
+            self._kopio_f.add(f)
+            if len(self._kopio_f) > 400:
+                self._kopio_f = {g for g in self._kopio_f if g > f - 200}
         if self.tila == "IDLE":
             if f - self.edellinen_loppu_f > 2 * self.an.fps and f >= self.ei_ennen_f:
                 self._idle(f, ruutu)
@@ -3042,7 +3048,7 @@ class Analyysi:
             # 4 pelaajaa) kopioruutujen jono, jolloin vakauden ikkunaan (LEPO_IKKUNA_S) ei kertynyt havaintoja, kivi jai virittamatta ja heitto havisi (MD 2026-12-20, 1592 s)
             for hp in self.paat.values():
                 if hp.tila in ("IDLE", "ARMED"):
-                    hp.kasittele(f, ruutu)
+                    hp.kasittele(f, ruutu, kopio=True)
                 else:
                     hp.kopio_liikkeessa(f)
             self.aika["heittopaat"] += pc() - t1
