@@ -24,6 +24,7 @@ Menetelma:
 """
 import json
 import math
+import types
 import os
 import time
 
@@ -89,10 +90,21 @@ def asettelu_jsonista(d):
     aseta_asettelu(d.get("asettelu", "oletus"), {p: d["rajaus_xywh"]}, {p: d.get("periapiste_puoliskossa", PERIAPISTE_PUOLISKOSSA)}, {p: d.get("peitteet", [])})
 
 
+# Asettelun (= hallin lahetyksen) kiven variasetukset seurannalle (kivi_netti.kivi_asetus): Turun (alakartat) kivien graniitti nakyy matalalta kameralta lahes mustana
+# (graniitti / jaa ~0,3 eika ~0,54 kuten Hyvinkaalla), joten graniitiksi kelpaavat tummemmat pikselit; kahvan sentroidi on ~13 cm korkeudella (B-sovitukseen verrattuna), ei 15 cm.
+ASETTELU_KIVI = {
+    "alakartat": {"graniitti_suhde": [0.30, 0.30, 0.30], "g_vmin": 25, "alfa_vmin": 20, "l_tumma": 10.0, "kahva_z": 13.0,
+                  "punainen_kirkas_smin": 140},
+}
+
+
 def asettelu_jsoniin(puoli):
-    """kalibrointi_<puoli>.json:iin tallennettavat asettelun kentat."""
-    return {"rajaus_xywh": list(PUOLET[puoli]), "asettelu": ASETTELU["nimi"], "periapiste_puoliskossa": list(PERIAPISTEET[puoli]),
-            "peitteet": [list(q) for q in PEITTEET[puoli]]}
+    """kalibrointi_<puoli>.json:iin tallennettavat asettelun kentat (ja asettelun kiviasetukset, jos niita on)."""
+    d = {"rajaus_xywh": list(PUOLET[puoli]), "asettelu": ASETTELU["nimi"], "periapiste_puoliskossa": list(PERIAPISTEET[puoli]),
+         "peitteet": [list(q) for q in PEITTEET[puoli]]}
+    if ASETTELU["nimi"] in ASETTELU_KIVI:
+        d["kivi"] = dict(ASETTELU_KIVI[ASETTELU["nimi"]])
+    return d
 
 
 normalisoi = vl.normalisoi          # ruutu 1920 x 1080:ksi (720p-lahetys)
@@ -240,6 +252,9 @@ RENGAS_SULKEMISET_PX = (9, 15, 25, 35, 51)
 # sinista pitaa olla vahintaan RENGAS_SADE_MIN_KATTAVUUS:lla.
 RENGAS_SADE_N = 720
 RENGAS_SADE_MIN_KATTAVUUS = 0.6
+RENGAS_PUOLIKAS_MIN = 0.4
+PUN_SIN_MIN_SUHDE = 0.2             # punaisen renkaan ulkoellipsin iso akseli vahintaan tama osuus sinisen ulkoellipsin isosta akselista (renkaissa 61 / 183 = 0,33)
+RENGAS_MUU_SININEN_N = 2            # sininen "rengas", jonka sisalla ei ole punaista, poistetaan maskista ja haetaan uudelleen enintaan nain monta kertaa
 
 # Kalibroinnin uskottavuus: tata huonompi malli hylataan (poikkeus -> varakalibrointi tai videoon sopiva vanha kalibrointi), koska se pilaa koko pelin seurannan. Hyvat kalibroinnit
 # (12 kansiota + Seniorien SM:n onnistuneet): k1 -0,015...+0,04, sinisen ulkoreunan reunasovituksen RMS 0,37-0,52 cm. Hylatyt (Seniorien SM 12/2026, varakalibrointi koko videon
@@ -398,7 +413,7 @@ def _kahvat(kuva, min_px):
     import kivi_netti as kv                                # kivi_netti tuo taman moduulin: tuonti vasta tarvittaessa
     out = []
     for vari in ("keltainen", "punainen"):
-        m = cv2.morphologyEx(kv.kahva_maski(kuva, vari), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+        m = cv2.morphologyEx(kv.kahva_maski(kuva, vari, types.SimpleNamespace(kivi=ASETTELU_KIVI.get(ASETTELU["nimi"], {}))), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
         n, _, st, _ = cv2.connectedComponentsWithStats(m)
         out += [(vari, int(st[k, cv2.CC_STAT_AREA])) for k in range(1, n) if st[k, cv2.CC_STAT_AREA] >= min_px]
     return out
@@ -840,19 +855,31 @@ def _ellipsi_robusti(pts, kierrokset=4, raja=0.02):
 
 def sininen_sateittain(blue_mask):
     """Sinisen renkaan ulko- ja sisaellipsi, kun rengas on maskissa katki (kulunut kohta, jossa sininen nakyy harmaana).
-    Suurimman sinisen komponentin pikseleihin sovitettu ellipsi antaa keskipisteen ja muodon; siita lahtee RENGAS_SADE_N
+    Suurimman sinisen komponentin (tai kahden suurimman: rengas kahtena puolikkaana) pikseleihin sovitettu ellipsi antaa keskipisteen ja muodon; siita lahtee RENGAS_SADE_N
     sadetta ellipsin parametrikulmin, ja jokaiselta sateelta otetaan ensimmainen (sisareuna) ja viimeinen (ulkoreuna)
     sininen pikseli. Katkon kohdalla sateella ei ole sinista, joten se jaa pois. Palauttaa (ulko, sisa, syy)."""
     n, lab, stats, _ = cv2.connectedComponentsWithStats((blue_mask > 0).astype(np.uint8), 8)
     if n < 2:
         return None, None, "ei sinista"
-    komp = lab == 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    jarj = 1 + np.argsort(-stats[1:, cv2.CC_STAT_AREA])
+    paras = _sateittain(lab == jarj[0])
+    # Rengas voi katketa kahdesta kohdasta kahdeksi puolikkaaksi (Turku 720p: kivia renkaan reunalla ja varjo toisella puolella): suurin komponentti on silloin vain
+    # puolikas, ja sen ellipsi on vaara. Kokeillaan myos kahden suurimman yhdistelmaa (jos toinen on vahintaan RENGAS_PUOLIKAS_MIN suurimmasta) ja valitaan kattavampi.
+    if n > 2 and stats[jarj[1], cv2.CC_STAT_AREA] >= RENGAS_PUOLIKAS_MIN * stats[jarj[0], cv2.CC_STAT_AREA]:
+        kaksi = _sateittain((lab == jarj[0]) | (lab == jarj[1]))
+        if kaksi[3] > paras[3]:
+            paras = kaksi
+    return paras[:3]
+
+
+def _sateittain(komp):
+    """sininen_sateittain yhdelle komponenttijoukolle: (ulko, sisa, syy, kattavuus)."""
     ys, xs = np.nonzero(komp)
     if len(xs) < 5:
-        return None, None, "ei sinista"
+        return None, None, "ei sinista", 0.0
     (cx, cy), (w, h), a = cv2.fitEllipse(np.column_stack([xs, ys]).astype(np.float32))
     if min(w, h) / max(w, h) < kp.NEAR_BLUE_MIN_RATIO:
-        return None, None, "suurin sininen alue ei ole rengas"
+        return None, None, "suurin sininen alue ei ole rengas", 0.0
     t = math.radians(a)
     R = np.array([[math.cos(t), -math.sin(t)], [math.sin(t), math.cos(t)]])
     H, W = komp.shape
@@ -873,11 +900,11 @@ def sininen_sateittain(blue_mask):
         ulko.append(p[i1])
     kattavuus = len(ulko) / RENGAS_SADE_N
     if kattavuus < RENGAS_SADE_MIN_KATTAVUUS:
-        return None, None, f"sinista vain {kattavuus * 100:.0f} %:lla sateista"
+        return None, None, f"sinista vain {kattavuus * 100:.0f} %:lla sateista", kattavuus
     b_out, b_in = _ellipsi_robusti(ulko), _ellipsi_robusti(sisa)
     if b_out is None or b_in is None:
-        return None, None, "ellipsin sovitus epaonnistui"
-    return b_out, b_in, f"sinista {kattavuus * 100:.0f} %:lla sateista"
+        return None, None, "ellipsin sovitus epaonnistui", 0.0
+    return b_out, b_in, f"sinista {kattavuus * 100:.0f} %:lla sateista", kattavuus
 
 
 # Turku Curling Arena: renkaan sininen on haalea (laventeli, HSV S ~45, V ~165): tavallinen sininen maski (S >= 60) loysi vain renkaan paat. Jos rengasta ei loydy tavallisella
@@ -915,7 +942,10 @@ def _punainen_rengas(frame, b_out):
     inside = np.zeros(frame.shape[:2], np.uint8)
     cv2.ellipse(inside, b_out, 255, -1)
     red_mask = cv2.bitwise_and(kp.create_red_mask(frame), inside)
-    return kp.find_house_pair(red_mask, kp.NEAR_RED_MIN_AREA, kp.NEAR_RED_MIN_RATIO, kp.NEAR_RED_MIN_SIZE_RATIO)
+    r_out, r_in = kp.find_house_pair(red_mask, kp.NEAR_RED_MIN_AREA, kp.NEAR_RED_MIN_RATIO, kp.NEAR_RED_MIN_SIZE_RATIO)
+    if r_out is not None and max(r_out[1]) < PUN_SIN_MIN_SUHDE * max(b_out[1]):
+        return None, None                         # liian pieni (oikea ~0,33): ei punainen rengas vaan jokin muu punainen (tulostaulun ruutu)
+    return r_out, r_in
 
 
 def etsi_renkaat(frame):
@@ -923,11 +953,29 @@ def etsi_renkaat(frame):
     punainen ei loydy, haalean sinisen maskilla (SININEN_MATALA_HSV)."""
     syyt = []
     for nimi, maski in (("tavallinen", kp.create_blue_mask), ("haalea", sininen_matala_maski)):
-        b_out, b_in, _m, huom = _sininen_rengas(maski(frame))
+        bm = maski(frame)
+        for _yritys in range(RENGAS_MUU_SININEN_N + 1):
+            b_out, b_in, _m, huom = _sininen_rengas(bm)
+            if b_out is None:
+                break
+            r_out, r_in = _punainen_rengas(frame, b_out)
+            if r_out is not None:
+                break
+            # Sinisen "renkaan" sisalla ei punaista: se oli jokin muu sininen kohde (Turku 720p oikea: sininen pressu ja sen edessa tulostaulu = rengasmainen ja renkaan suurempi).
+            # Poistetaan se maskista ja haetaan uudelleen.
+            pois = np.zeros(bm.shape, np.uint8)
+            cv2.ellipse(pois, b_out, 255, -1)
+            bm = cv2.bitwise_and(bm, cv2.bitwise_not(pois))
         if b_out is None:
             syyt.append(f"{nimi} maski: sinista ei loytynyt saateittainkaan ({huom})")
             continue
-        r_out, r_in = _punainen_rengas(frame, b_out)
+        if r_out is not None and r_in is None:
+            # Nappi kiven alla (Turku 720p: moodikuvassa kivi napin paalla koko 2 min): punaisessa ei ole reikaa. Napin ellipsi punaisen ulkoellipsista mittasuhteella
+            # (alkuarvo; tarkennus hakee napin reunan kuvasta ja ohittaa peitetyt kohdat).
+            (cx, cy), (w, h), a = r_out
+            q = RINGS_CM["pun_sisa"] / RINGS_CM["pun_ulko"]
+            r_in = ((cx, cy), (w * q, h * q), a)
+            huom = "nappi peitossa: napin ellipsi punaisen renkaan ulkoreunasta" + (f"; {huom}" if huom else "")
         if r_out is None or r_in is None:
             syyt.append(f"{nimi} maski: punaista ei loytynyt sinisen sisalta" + (f" ({huom})" if huom else ""))
             continue

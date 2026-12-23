@@ -129,6 +129,10 @@ B_LEIKE_MARG_LAAJA_PX = 52          # B:n leikkeen marginaali (px), kun sovitus 
 SOFT_KELV = 0.08                 # pehmea B (tiukka B ei kelpaa): kelvollisia vahintaan tama -> kelpaa seurantaan ja pisteisiin, ei estimaattiin
 PEITTO_MIN = 0.35                # B kelpaa vain jos graniittia (alfa) on rungon siluetin sisalla vahintaan tama (oikea kivi ~0,4-0,95, ei-kivi ~0-0,2)
 KIVI_B_LEPO = 2                  # ennen lahtoa hackissa on todettava kivi: vahintaan tama monta kelvollista B-sovitusta viimeisen 90 ruudun aikana
+LAHTO_TARKENNUS_CM = 15.0        # vahvistetun heiton lahto: viimeinen ruutu, jolla kivi oli enintaan taman verran lepopaikkaa (ensimmaisen sekunnin mediaani-Y) edempana ...
+LAHTO_TARKENNUS_S = 4.0          # ... jos se on yli taman alkuperaisen lahtoruudun jalkeen (heittaja liikutteli kivea hackissa ennen tyontoa; kahvan paikka hackissa heiluu +-20 cm;
+                                 # Hyvinkaalla taaksevienti ja tyonnon alku kestaa 2,0-3,6 s, Turussa 1,1-3,0 s, mutta Turun heitossa, jossa kivea liikuteltiin ensin, 6,7 s) ...
+LAHTO_TYONTO_S = 1.1             # ... lahto = tama aika ennen sita (tavallisessa heitossa lahdosta 15 cm:n rajaan 1,1-1,4 s)
 KIVI_B_VAHVISTUS = 8             # heiton vahvistus: kelvollisia B-sovituksia vahintaan tama monta liikkeen aikana
 VAHVISTUS_V_VARMA_CM_S = 150.0   # hitaampi kuin tama (120-150 cm/s) vahvistetaan vain, kun B-sovituksia on vahintaan KIVI_B_VAHVISTUS_HIDAS: kavelevan tuomarin kantama kivi (Ahrenberg, pelin lopussa: 135 cm/s, 32 B-sovitusta)
 KIVI_B_VAHVISTUS_HIDAS = 60      # ... ei ole heitto; oikeiden heittojen nopeus vahvistuksessa oli 159-348 cm/s (450 heittoa) ja hitaimmilla 74-189 B-sovitusta
@@ -269,6 +273,7 @@ def _leike_kamera(cam, x0, y0, w, h):
     c = types.SimpleNamespace(mode=cam.mode[sl], mode_hsv=cam.mode_hsv[sl], lane=cam.lane[sl])
     c._tausta = (jaa[sl], vari[sl])
     c.graniitti = kv.graniitti_vari(cam)
+    c.kivi = getattr(cam, "kivi", {})
     c.maskit = types.MethodType(kv.Kamera.maskit, c)
     return c
 
@@ -295,6 +300,7 @@ class Mittari:
     def __init__(self, kansio, puoli, runko=True):
         self.puoli = puoli
         self.cam = kv.Kamera(puoli, os.path.join(kansio, f"kalibrointi_{puoli}.json"), netti_tausta.kaytettava(kansio, puoli))
+        self.kahva_z = float(kv.kivi_asetus(self.cam, "kahva_z", KAHVA_Z))      # kahvan sentroidin korkeus (hallin kivet: Turun iso kahvakupu ~13 cm)
         self.kuvain = Kuvain(self.cam)
         self.runko = _lataa_runko(kansio, puoli) if runko else None
         self.ast = _lataa_kahva_asetukset(kansio, puoli)            # kahvan muovilevyn malli (kierteen mittaus)
@@ -314,8 +320,9 @@ class Mittari:
         """C++-sovitin (netti_fit.BFit): taustakuva, kaistamaski, jaa- ja varimaskit, kamera ja kiven profiili kerran muistiin."""
         jaa, vari = kt.tausta_maskit(self.cam)
         r_prof, z_prof = self.runko.profiili()
-        vakiot = dict(fg_kynnys=kv.FG_KYNNYS, g_vmin=kv.G_VMIN, g_vmax=kv.G_VMAX, g_smax=kv.G_SMAX, varjo=kv.VARJO_ALARAJA, graniitti=[float(x) for x in kv.graniitti_vari(self.cam)],
-                      chr_max=kt.CHR_MAX, l_tumma=kt.L_TUMMA, reika_max_ala=kt.REIKA_MAX_ALA, dev_max_vari=kt.DEV_MAX_VARI,
+        vakiot = dict(fg_kynnys=kv.FG_KYNNYS, g_vmin=kv.kivi_asetus(self.cam, "g_vmin", kv.G_VMIN), g_vmax=kv.G_VMAX, g_smax=kv.G_SMAX, varjo=kv.VARJO_ALARAJA,
+                      graniitti=[float(x) for x in kv.graniitti_vari(self.cam)], alfa_vmin=kv.kivi_asetus(self.cam, "alfa_vmin", kv.ALFA_VMIN),
+                      chr_max=kt.CHR_MAX, l_tumma=kv.kivi_asetus(self.cam, "l_tumma", kt.L_TUMMA), reika_max_ala=kt.REIKA_MAX_ALA, dev_max_vari=kt.DEV_MAX_VARI,
                       moni_kaista=kt.MONI_KAISTA, moni_s0=kt.MONI_S0, moni_ep_kelv=kt.MONI_EPAVARMA_KELV, moni_ep_peitto=kt.MONI_EPAVARMA_PEITTO, moni_peitto_min=kt.MONI_PEITTO_MIN,
                       moni_rms_max=kt.MONI_RMS_MAX, moni_kelv_min=kt.MONI_KELV_MIN, esi_sigma=kt.MONI_ESI_SIGMA_CM, esi_raja=kt.MONI_ESI_RAJA, esi_kappa=kt.MONI_ESI_KAPPA)
         return _netti_fit.BFit(np.ascontiguousarray(self.cam.mode), np.ascontiguousarray(self.cam.lane), np.ascontiguousarray(jaa.astype(np.uint8)),
@@ -327,21 +334,23 @@ class Mittari:
         return "C++ (netti_fit)" if self._cpp is not None else "Python (kivi_tarkka)"
 
     # ---- koordinaatit (oikaistu kuva) ----------------------------------------------------------------------------
-    def maa_oikaistuun(self, X, Y, z=KAHVA_Z):
+    def maa_oikaistuun(self, X, Y, z=None):
+        z = self.kahva_z if z is None else z
         X = np.atleast_1d(np.asarray(X, float))
         u, v = kivimalli.project_3d(self.cam.K, self.cam.R, self.cam.t, np.column_stack([X, np.atleast_1d(np.asarray(Y, float)), np.full(len(X), float(z))]))
         return u, v
 
-    def oikaistu_maahan(self, u, v, z=KAHVA_Z):
-        return kv.maan_paikka(self.cam, u, v, z=z)
+    def oikaistu_maahan(self, u, v, z=None):
+        return kv.maan_paikka(self.cam, u, v, z=self.kahva_z if z is None else z)
 
-    def skaala(self, X, Y, z=KAHVA_Z):
+    def skaala(self, X, Y, z=None):
         """Kuvamittakaava (px / cm) pisteessa (X, Y, z): sivusuunnassa ja pituussuunnassa (geometrinen keskiarvo)."""
         u, v = self.maa_oikaistuun([X, X + 5.0, X], [Y, Y, Y + 5.0], z)
         return float(np.sqrt(np.hypot(u[1] - u[0], v[1] - v[0]) * np.hypot(u[2] - u[0], v[2] - v[0])) / 5.0)
 
-    def alue_maasta(self, X0, Y0, marg_px, r_cm=15.0, korkeus=KAHVA_Z):
+    def alue_maasta(self, X0, Y0, marg_px, r_cm=15.0, korkeus=None):
         """Leikkeen rajat (x0, y0, x1, y1) kiven ymparille: kiven ala- ja ylaosan ympyrat + marginaali."""
+        korkeus = self.kahva_z if korkeus is None else korkeus
         th = np.linspace(0, 2 * np.pi, 12, endpoint=False)
         P = []
         for z in (0.0, korkeus + 4.0):
@@ -360,7 +369,7 @@ class Mittari:
             self._nakyva = (c.map1 >= 0) & (c.map1 <= c.w - 1) & (c.map2 >= 0) & (c.map2 <= c.h - 1)
         return self._nakyva
 
-    def kuvassa(self, X, Y, z=KAHVA_Z):
+    def kuvassa(self, X, Y, z=None):
         """Onko maapiste (X, Y) korkeudella z kuvassa: sen projektio oikaistussa kuvassa osuu pikseliin, jolla on kuvaa (nakyva_maski). Kuvan reuna riippuu kameran asennosta
         (kiven kahvan tasolla video 1: Y ~ 750 cm, video 2: ~ 755 cm, Matarmaa / Ahrenberg: ~ 920 cm), joten heittopaan seuranta ei lopu kiinteaan metrirajaan vaan tahan."""
         u, v = self.maa_oikaistuun(X, Y, z)
@@ -391,7 +400,7 @@ class Mittari:
             roi, x0, y0 = self.kuvain.leike(ruutu, *alue)
         if roi is None:
             return []
-        m = kv.kahva_maski(roi, vari)
+        m = kv.kahva_maski(roi, vari, self.cam)
         if taustaero:
             sl = (slice(y0, y0 + roi.shape[0]), slice(x0, x0 + roi.shape[1]))
             erot = np.max(np.abs(roi.astype(np.int16) - self.cam.mode[sl].astype(np.int16)), axis=2)
@@ -1455,6 +1464,10 @@ class Heittopaa(_Seuranta):
             if viim and p[1] >= VAHVISTUS_Y_CM and v >= VAHVISTUS_V_CM_S and h.kivi_n(10 ** 6, f) >= KIVI_B_VAHVISTUS and (v >= VAHVISTUS_V_VARMA_CM_S or h.kivi_n(10 ** 6, f) >= KIVI_B_VAHVISTUS_HIDAS):
                 h.tila = "vahvistettu"
                 h.f_vahvistus = f
+                f_uusi = self._tarkenna_alku(h)
+                if f_uusi != h.f_alku:
+                    self.an.tapahtumat.append(("lahto_tarkennettu", h.tunnus, f, f"f_alku {h.f_alku} -> {f_uusi} ({(f_uusi - h.f_alku) / self.an.fps:+.1f} s)"))
+                    h.f_alku = f_uusi
                 self.an.tapahtumat.append(("vahvistettu", h.tunnus, f, f"v {v:.0f} cm/s Y {p[1]:.0f} kivi_B {h.kivi_n(10 ** 6, f)}"))
             elif (f - max(self.f_liike, self.f_nopea)) / self.an.fps > HYLKAYS_AIKA_S or self.hukka > HUKKA_LIIKE_RUUTUA or v > 600.0 or self._ei_etene(f):
                 h.tila = "hylatty"
@@ -1465,6 +1478,27 @@ class Heittopaa(_Seuranta):
             syy = self._loppu_syy(Xp, Yp)
             if syy:
                 self._valmis(f, syy)
+
+    def _tarkenna_alku(self, h):
+        """Vahvistetun heiton lahtoruutu: heittaja voi liikutella kivea hackissa sekunteja ennen tyontoa, jolloin lahto tunnistui jo ensimmaisesta liikahduksesta (Turku: lahto
+        6,7 s liian aikaisin; kahvan paikka hackissa heiluu +-20 cm). f_t = viimeinen ruutu, jolla kivi oli enintaan LAHTO_TARKENNUS_CM lepopaikasta (ensimmaisen sekunnin
+        mediaani-Y) eteenpain. Tavallisessa heitossa f_t on 1,1-3,6 s lahdon jalkeen (taaksevienti ja tyonnon alku); vain jos se on yli LAHTO_TARKENNUS_S, lahdoksi tulee
+        f_t - LAHTO_TYONTO_S (lahdon merkitys sailyy: liikkeen alku, ei 15 cm:n raja)."""
+        o = self._offset_b()
+        P = []
+        for n in h.naytteet:
+            if n.f >= h.f_alku:
+                q = self._konsol(n, o)
+                if q is not None:
+                    P.append((n.f, float(q[1])))
+        alku = [y for fr, y in P if fr - h.f_alku <= self.an.fps]
+        if len(P) < 5 or len(alku) < 3:
+            return h.f_alku
+        y_lepo = float(np.median(alku))
+        f_t = max(fr for fr, y in P if y <= y_lepo + LAHTO_TARKENNUS_CM)
+        if (f_t - h.f_alku) / self.an.fps <= LAHTO_TARKENNUS_S:
+            return h.f_alku
+        return max(h.f_alku, int(round(f_t - LAHTO_TYONTO_S * self.an.fps)))
 
     def _loppu_syy(self, Xp, Yp):
         """Vahvistetun heiton paattymisen syy tai None. "kuvan reuna": kiven ennustettu keskipiste (kahvan tasolla) on hog-viivan jalkeen poistunut kuvasta (Mittari.kuvassa); seuranta
@@ -1629,8 +1663,7 @@ class Saapuminen:
             m = cv2.inRange(lab, (0, 0, 128 + 16), (255, 128 + 10, 255))
         else:
             hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
-            m = cv2.inRange(hsv, (0, kv.PUNAINEN_SMIN, kv.PUNAINEN_VMIN), (kv.PUNAINEN_H[0], 255, kv.PUNAINEN_VMAX))
-            m |= cv2.inRange(hsv, (kv.PUNAINEN_H[1], kv.PUNAINEN_SMIN, kv.PUNAINEN_VMIN), (179, 255, kv.PUNAINEN_VMAX))
+            m = kv.punainen_maski(hsv, self.m.cam)
         ero = cv2.absdiff(roi, self.tausta)
         b, g, r = cv2.split(ero)
         ero = cv2.max(cv2.max(b, g), r)

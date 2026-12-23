@@ -115,6 +115,7 @@ public:
         varjo_ = (float)lue(konst, "varjo", 0.3);
         chr_max_ = (float)lue(konst, "chr_max", 9.0);
         l_tumma_ = lue(konst, "l_tumma", 28.0);
+        alfa_vmin_ = (int)lue(konst, "alfa_vmin", 60);
         reika_max_ala_ = (int)lue(konst, "reika_max_ala", 80);
         dev_max_vari_ = (float)lue(konst, "dev_max_vari", 45.0);
         moni_kaista_ = (int)lue(konst, "moni_kaista", 6);
@@ -756,7 +757,7 @@ private:
                     a = 0.0f;
                 a = std::min(std::max(a, 0.0f), 1.0f);
                 a = std::min(std::max((a - varjo_) / (1.0f - 2.0f * varjo_), 0.0f), 1.0f);
-                pa[x] = (pn[x] > 0 && pv[x] > 60) ? a : 0.0f;
+                pa[x] = (pn[x] > 0 && pv[x] > alfa_vmin_) ? a : 0.0f;
             }
         }
         // --- kivi_tarkka.havainto: kelvolliset pikselit ---
@@ -1038,7 +1039,7 @@ private:
     std::vector<double> D_, Dyla_;
     int nz_ = 0;
     double sigma_opt_, b_cm_, gamma_;
-    int fg_kynnys_ = 28, g_vmin_ = 75, g_vmax_ = 175, g_smax_ = 70, reika_max_ala_ = 80;
+    int fg_kynnys_ = 28, g_vmin_ = 75, g_vmax_ = 175, g_smax_ = 70, reika_max_ala_ = 80, alfa_vmin_ = 60;
     float varjo_ = 0.3f, chr_max_ = 9.0f, dev_max_vari_ = 45.0f;
     double l_tumma_ = 28.0;
     int moni_kaista_ = 6;
