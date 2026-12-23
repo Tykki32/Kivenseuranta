@@ -21,6 +21,7 @@ HACK_ALUE_CM = ((-95.0, 95.0), (-440.0, -170.0))      # X, Y: hackin ymparisto (
 
 def hack_laatikko(kansio, puoli, marg=14):
     d = json.load(open(os.path.join(kansio, f"kalibrointi_{puoli}.json")))
+    kn.asettelu_jsonista(d)
     K, R, t = np.array(d["K"], float), np.array(d["R"], float), np.array(d["t"], float)
     P = np.array([(x, y, z) for x in HACK_ALUE_CM[0] for y in HACK_ALUE_CM[1] for z in (0.0, 30.0)])
     u, v = kivimalli.project_3d(K, R, t, P)

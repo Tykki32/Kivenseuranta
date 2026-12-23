@@ -12,6 +12,16 @@ from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 
+RUUTU_W, RUUTU_H = 1920, 1080     # ruudut tamankokoisina (kalibroinnin rajaukset ja geometria ovat 1920 x 1080 -ruudun pikseleissa): 720p-lahetys skaalataan
+
+
+def normalisoi(kuva):
+    """Ruutu RUUTU_W x RUUTU_H:ksi (ennallaan, jos jo sen kokoinen)."""
+    if kuva is None or kuva.shape[:2] == (RUUTU_H, RUUTU_W):
+        return kuva
+    return cv2.resize(kuva, (RUUTU_W, RUUTU_H), interpolation=cv2.INTER_AREA if kuva.shape[1] > RUUTU_W else cv2.INTER_LINEAR)
+
+
 SAIKEITA = 4                 # lukijoita rinnakkain: 3 saietta nopeutti hakuja 2,3-kertaisesti, 4 ei enaa merkittavasti (verkon viive ja dekoodaus menevat paallekkain, kaista on yhteinen)
 
 
@@ -43,6 +53,7 @@ def lue_ruudut(video, paikat, kasittele=None, saikeita=None, indeksi=False):
                 cap.set(cv2.CAP_PROP_POS_FRAMES, paikat[i])
                 ok, kuva = cap.read()
                 if ok:
+                    kuva = normalisoi(kuva)
                     tulos[i] = kuva if kasittele is None else (kasittele(i, kuva) if indeksi else kasittele(kuva))
         finally:
             cap.release()

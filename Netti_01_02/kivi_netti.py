@@ -27,6 +27,7 @@ class Kamera:
     def __init__(self, puoli, kalib_json, moodikuva_png):
         self.puoli = puoli
         d = json.load(open(kalib_json))
+        kn.asettelu_jsonista(d)                        # puoliskon rajaus kalibroinnista (myos tyoprosesseissa: spawn aloittaa oletusasettelulla)
         self.malli = kn.Malli(d["H_kuva_fyysinen"], d["k1"], d["kuvan_keskipiste"])
         self.K = np.array(d["K"], dtype=np.float64)
         self.R = np.array(d["R"], dtype=np.float64)
@@ -49,6 +50,10 @@ class Kamera:
         hull = cv2.convexHull(np.column_stack([u, v]).astype(np.float32))
         m = np.zeros((self.h, self.w), np.uint8)
         cv2.fillConvexPoly(m, hull.astype(np.int32), 255)
+        p = kn.peite_maski(self.puoli)
+        if p is not None:                              # asettelun TV-grafiikka (esim. pesakartat alakulmissa) pois kaistasta
+            m &= cv2.remap(p, self.map1, self.map2, cv2.INTER_NEAREST, borderValue=255)
+            return m
         # minikartan alareuna (alkuperaisessa kuvassa x < 275, y < 272): rajauksessa y0 -> kierretyssa kuvassa
         # sarakkeet < 272 - y0 ja rivit >= (leveys - 1 - 275)
         x0, y0, cw, ch = kn.PUOLET[self.puoli]

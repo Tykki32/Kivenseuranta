@@ -38,19 +38,124 @@ import rata
 import videon_luku as vl
 
 # puoliskon rajaus alkuperaisesta 1920x1080-ruudusta: (x, y, leveys, korkeus). Ylareunan TV-grafiikka (minikartta,
-# sponsoribanneri) jaa rajauksen ylapuolelle.
+# sponsoribanneri) jaa rajauksen ylapuolelle. Tama on oletusasettelu (Hyvinkaan hallin lahetys); muut asettelut (tunnista_asettelu)
+# vaihtavat rajaukset paikallaan (aseta_asettelu), ja kalibrointi tallentaa omansa kalibrointi_<puoli>.json:iin (rajaus_xywh ...),
+# josta kamera lukee sen (asettelu_jsonista): seuranta ja sen tyoprosessit kayttavat aina kalibroinnin rajausta.
 PUOLET = {"vasen": (0, 190, 960, 890), "oikea": (960, 190, 960, 890)}
+OLETUS_PUOLET = dict(PUOLET)
 
 # Kummankin puoliskon kuva on kameran 16:9-kuvan keskileikkaus (960x1080), joten optinen keskipiste (ja vaaristyman keskipiste)
 # on puoliskon keskella (480, 540). Kuvassa jonka moodikuva() antaa (rajaus + 90 asteen kierto vastapaivaan) se on:
 # x = 540 - rajaus_y, y = (rajaus_leveys - 1) - 480.
 PERIAPISTE_PUOLISKOSSA = (480.0, 540.0)
+PERIAPISTEET = {p: PERIAPISTE_PUOLISKOSSA for p in PUOLET}      # puoliskon (x, y) puoliskon vasemmasta reunasta ja ruudun ylareunasta (asettelu voi muuttaa)
+PEITTEET = {p: [] for p in PUOLET}         # TV-grafiikka radan paalla (x0, y0, x1, y1 alkuperaisessa ruudussa): ei rataa (kalibrointi ei etsi siita, seuranta ei kaista sita)
+ASETTELU = {"nimi": "oletus"}
 
 
 def periapiste(puoli):
     x0, y0, w, h = PUOLET[puoli]
-    px, py = PERIAPISTE_PUOLISKOSSA
+    px, py = PERIAPISTEET[puoli]
     return np.array([py - y0, (w - 1) - px])
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# ASETTELU: puoliskojen rajaus ja TV-grafiikka hallin / lahetyksen mukaan
+# ---------------------------------------------------------------------------------------------------------------------
+# Turku Curling Arena (12/2026): pesakartat ruudun ALAkulmissa (Hyvinkaalla ylakulmissa, rajauksen ylapuolella), pesa ja hack ylempana kuin Hyvinkaalla (oletusrajaus y >= 190
+# leikkasi sinisen renkaan ylaosan: "sinista rengasta ei loytynyt"), keskella valkoinen logokiila (radan ulkopuolella) ja puoliskojen sauma ei ole aina keskella (995 / 955 px).
+ALAKARTTA_SININEN_MIN = 0.12          # alakulman (ALAKARTTA_ALUE) sinisen osuus vahintaan tama molemmissa alakulmissa -> pesakartat alhaalla (Turku: 0,22-0,33; Hyvinkaa 0,00-0,01)
+ALAKARTTA_ALUE = (0.11, 0.72)         # alakulman tutkittava alue: leveys ja ylareuna ruudun osuutena
+ALAKARTTA_PEITE = (0.13, 0.70)        # pesakartan peite: leveys ja ylareuna ruudun osuutena (Turku: kartta 0,107-0,121 leveys, ylareuna 0,715-0,725)
+SAUMA_HAKU = (760, 1160)              # puoliskojen sauma haetaan talta valilta (px): jaan uurteiden kallistus vaihtuu saumassa (kumpikin kamera nakee radan eri kulmasta)
+SAUMA_IKKUNA = 40
+SAUMA_MIN_ERO = 60.0                  # kallistuksen ero vahintaan (Turku 137-684); muuten sauma keskella (960)
+
+
+def aseta_asettelu(nimi, puolet, periapisteet=None, peitteet=None):
+    """Puoliskojen rajaus (ja periapiste puoliskossa, TV-grafiikan peitteet) tasta eteenpain: muuttaa PUOLET-sanakirjaa paikallaan (muut moduulit lukevat kn.PUOLET)."""
+    for p, r in puolet.items():
+        PUOLET[p] = tuple(int(v) for v in r)
+        PERIAPISTEET[p] = tuple(float(v) for v in (periapisteet or {}).get(p, PERIAPISTE_PUOLISKOSSA))
+        PEITTEET[p] = [tuple(int(v) for v in q) for q in (peitteet or {}).get(p, [])]
+    ASETTELU["nimi"] = nimi
+
+
+def asettelu_jsonista(d):
+    """Kalibroinnin (kalibrointi_<puoli>.json) rajaus kayttoon tama puoliskon osalta; vanhoissa tiedostoissa rajaus on oletus (periapiste ja peitteet puuttuvat)."""
+    p = d.get("puoli")
+    if p is None or "rajaus_xywh" not in d:
+        return
+    aseta_asettelu(d.get("asettelu", "oletus"), {p: d["rajaus_xywh"]}, {p: d.get("periapiste_puoliskossa", PERIAPISTE_PUOLISKOSSA)}, {p: d.get("peitteet", [])})
+
+
+def asettelu_jsoniin(puoli):
+    """kalibrointi_<puoli>.json:iin tallennettavat asettelun kentat."""
+    return {"rajaus_xywh": list(PUOLET[puoli]), "asettelu": ASETTELU["nimi"], "periapiste_puoliskossa": list(PERIAPISTEET[puoli]),
+            "peitteet": [list(q) for q in PEITTEET[puoli]]}
+
+
+normalisoi = vl.normalisoi          # ruutu 1920 x 1080:ksi (720p-lahetys)
+
+
+def _sauma(ruudut):
+    """Puoliskojen sauma (x, px) jaan uurteiden kallistuksen vaihdoksesta ruudun alaosassa (kiilan alapuolella), tai None, ellei selvaa saumaa ole."""
+    arvot = []
+    for r in ruudut:
+        g = cv2.cvtColor(r, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        gx, gy = cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(g, cv2.CV_32F, 0, 1, ksize=3)
+        o = (gx * gy)[int(0.74 * 1080):int(0.99 * 1080), SAUMA_HAKU[0]:SAUMA_HAKU[1]]
+        s = np.sign(o) * np.minimum(np.abs(o), 2000.0)
+        c = np.concatenate([[0.0], np.cumsum(s.mean(axis=0))])
+        k = SAUMA_IKKUNA
+        x = np.arange(k, s.shape[1] - k)
+        L, R = (c[x] - c[x - k]) / k, (c[x + k] - c[x]) / k
+        i = int(np.argmax(np.abs(L - R)))
+        if abs(L[i] - R[i]) >= SAUMA_MIN_ERO:
+            arvot.append(SAUMA_HAKU[0] + int(x[i]))
+    return int(np.median(arvot)) if arvot else None
+
+
+def tunnista_asettelu(ruudut):
+    """Asettelu ruuduista (1920 x 1080, muutama ruutu videon alusta): dict(nimi, puolet, periapisteet, peitteet). Pesakartat alakulmissa -> "alakartat" (Turku): puoliskot koko
+    korkeudelta (pesa ja hack ylhaalla), sauma kuvasta, pesakartat peitteiksi. Muuten oletus (Hyvinkaa)."""
+    ruudut = [normalisoi(r) for r in ruudut if r is not None]
+    if not ruudut:
+        return dict(nimi="oletus", puolet=dict(OLETUS_PUOLET), periapisteet={}, peitteet={})
+    kulmat = []
+    for r in ruudut:
+        b = kp.create_blue_mask(r) > 0
+        lv, yl = int(ALAKARTTA_ALUE[0] * 1920), int(ALAKARTTA_ALUE[1] * 1080)
+        kulmat.append(min(b[yl:, :lv].mean(), b[yl:, 1920 - lv:].mean()))
+    if np.median(kulmat) < ALAKARTTA_SININEN_MIN:
+        return dict(nimi="oletus", puolet=dict(OLETUS_PUOLET), periapisteet={}, peitteet={})
+    x = _sauma(ruudut) or 960
+    lv, yl = int(ALAKARTTA_PEITE[0] * 1920), int(ALAKARTTA_PEITE[1] * 1080)
+    return dict(nimi="alakartat", puolet={"vasen": (0, 0, x, 1080), "oikea": (x, 0, 1920 - x, 1080)},
+                periapisteet={"vasen": (x / 2.0, 540.0), "oikea": ((1920 - x) / 2.0, 540.0)},
+                peitteet={"vasen": [(0, yl, lv, 1080)], "oikea": [(1920 - lv, yl, 1920, 1080)]})
+
+
+def peite_maski(puoli, kierretty=True):
+    """Puoliskon peitteiden maski (uint8, 255 = rataa, 0 = TV-grafiikkaa) puoliskon kuvassa (kierretty: kuten moodikuva) tai None, ellei peitteita ole."""
+    if not PEITTEET.get(puoli):
+        return None
+    x0, y0, w, h = PUOLET[puoli]
+    m = np.full((h, w), 255, np.uint8)
+    for a, b, c, d in PEITTEET[puoli]:
+        m[max(b - y0, 0):max(d - y0, 0), max(a - x0, 0):max(c - x0, 0)] = 0
+    return cv2.rotate(m, cv2.ROTATE_90_COUNTERCLOCKWISE) if kierretty else m
+
+
+def ilman_peitteita(kuva, puoli):
+    """Kierretty puoliskon kuva, jonka TV-grafiikka on taytetty jaan varilla (kalibroinnin haut: pesakartan sininen rengas ei saa sekoittua pesaan)."""
+    m = peite_maski(puoli)
+    if m is None or m.shape != kuva.shape[:2]:
+        return kuva
+    k = kuva.copy()
+    jaa = np.median(kuva[m > 0].reshape(-1, 3)[::7], axis=0) if (m > 0).any() else np.array([235, 235, 235])
+    k[m == 0] = jaa.astype(np.uint8)
+    return k
 
 
 HOG_Y_CM = 640.0                 # hoglinen etaisyys T-viivasta
@@ -106,6 +211,8 @@ TAUSTA_VALI_S = 5.0                 # kalibroinnin moodikuvan ruutujen vali; tyh
 TAUSTA_MIN_S = 120.0                # kalibroinnin moodikuva videon (live: luvun) ensimmaisista TAUSTA_MIN_S sekunnista; tyhjia hackeja etsitaan alusta alkaen ...
 TAUSTA_JATKO_S = 30.0               # ... ja ellei ruutuja ole tarpeeksi, luetaan lisaa taman kokoisin paloin ...
 TAUSTA_MAX_S = 600.0                # ... enintaan tahan asti (s alusta)
+ASETTELU_RUUDUT_S = 10.0            # asettelu (tunnista_asettelu) tunnistetaan videon alun ruuduista: 0 ... ASETTELU_RUUDUT_S s ...
+ASETTELU_VALI_S = 2.0               # ... nain valein
 HACK_TARKISTUS_S = 1.0              # hackien tyhjyys tarkistetaan nain usein (s): 5 s:n valein Julkusen 10 minuutista loytyi 4 ruutua, joissa molemmat hackit tyhjia, 1 s:n valein 21 s
 HACK_TAUSTA_X_CM = (-55.0, 55.0)    # hackin ymparisto: lepaava kivi on jalkatukien (keskikohdat +-15 cm) edessa, keskikohta |X| <~ 40 cm + sade 14,5 cm (seurannan hakualue
                                     # netti_seuranta.HACK_X +-75 on vain hakualue; leveampi laatikko ottaisi mukaan sivulla seisovat ja sailytetyt kivet) ...
@@ -225,7 +332,7 @@ class VirtaLukija:
                     return True, None
                 ok, kuva = self.cap.retrieve()
                 if ok:
-                    return True, kuva
+                    return True, normalisoi(kuva)
             if not self._katko():
                 return False, None
 
@@ -596,8 +703,13 @@ def kalibroi(lukija, ulos, puolet=("vasen", "oikea"), k1_vapaa=True, koko_video=
     sailytetaan JPEG-pakattuina, koska hackien paikka selviaa vasta kalibroinnista). Kalibroinnin virhe (renkaita tai viivoja ei loydy) nousee poikkeuksena.
     takaraja: ks. puhdista_tausta."""
     puolet = tuple(puolet)
-    rajaukset = [PUOLET[p] for p in puolet]
     t0 = time.time()
+    asettelu = tunnista_asettelu(lukija.lue(0.0, ASETTELU_RUUDUT_S, lambda ruutu: ruutu, vali_s=ASETTELU_VALI_S))
+    aseta_asettelu(asettelu["nimi"], asettelu["puolet"], asettelu["periapisteet"], asettelu["peitteet"])
+    if asettelu["nimi"] != "oletus":
+        tulosta(f"asettelu: {asettelu['nimi']} (puoliskot " + ", ".join(f"{p} x {PUOLET[p][0]}...{PUOLET[p][0] + PUOLET[p][2]}, y {PUOLET[p][1]}...{PUOLET[p][1] + PUOLET[p][3]}" for p in puolet)
+                + f"; TV-grafiikkaa peitetty {sum(len(PEITTEET[p]) for p in puolet)} aluetta)")
+    rajaukset = [PUOLET[p] for p in puolet]
     if koko_video:
         ruudut = lukija.lue_koko(koko_video, lambda fr: [fr[y:y + h, x:x + w] for x, y, w, h in rajaukset])
         alku, t_luettu = [], 0.0
@@ -619,7 +731,7 @@ def kalibroi(lukija, ulos, puolet=("vasen", "oikea"), k1_vapaa=True, koko_video=
         tavallinen = (np.median(kierretyt, axis=0).astype(np.uint8), len(ruudut))
         del kierretyt
         tulos = kalibroi_puoli(None, p, ulos, k1_vapaa=k1_vapaa, moodi=tavallinen)
-        if PAINOTETTU_MOODIKUVA:
+        if PAINOTETTU_MOODIKUVA and ASETTELU["nimi"] == "oletus":          # yleinen vertailukuva on Hyvinkaan hallista: muussa asettelussa tavallinen mediaani
             tiedot = painotettu_puoli(i, p, ruudut, alku, tulos[0] if tulos else None, ulos, k1_vapaa, tavallinen, tulosta)
             if tiedot is not None:
                 painotetut[p] = tiedot.get("peitto1")
@@ -768,9 +880,20 @@ def sininen_sateittain(blue_mask):
     return b_out, b_in, f"sinista {kattavuus * 100:.0f} %:lla sateista"
 
 
-def etsi_renkaat(frame):
-    """Sinisen ja punaisen renkaan ulko- ja sisaellipsit. Punainen haetaan vain sinisen ulkorenkaan sisalta."""
-    blue_mask = kp.create_blue_mask(frame)
+# Turku Curling Arena: renkaan sininen on haalea (laventeli, HSV S ~45, V ~165): tavallinen sininen maski (S >= 60) loysi vain renkaan paat. Jos rengasta ei loydy tavallisella
+# maskilla, haetaan matalan kylläisyyden maskilla (jaa: S 5-11, savy 35-80).
+SININEN_MATALA_HSV = ((100, 22, 60), (140, 255, 245))
+
+
+def sininen_matala_maski(frame):
+    """Haalean sinisen maski (SININEN_MATALA_HSV, kuten kp.create_blue_mask mutta matalampi kylläisyys)."""
+    m = cv2.inRange(cv2.cvtColor(frame, cv2.COLOR_BGR2HSV), np.array(SININEN_MATALA_HSV[0], np.uint8), np.array(SININEN_MATALA_HSV[1], np.uint8))
+    k = np.ones((5, 5), np.uint8)
+    return cv2.morphologyEx(cv2.morphologyEx(m, cv2.MORPH_OPEN, k), cv2.MORPH_CLOSE, k)
+
+
+def _sininen_rengas(blue_mask):
+    """(ulko, sisa, maski, huomautus | None) tai (None, None, None, syy): sininen rengas maskista (sulkemiset, lopuksi saateittain)."""
     alkup_mask = blue_mask
     b_out, b_in = kp.find_house_pair(blue_mask, kp.NEAR_BLUE_MIN_AREA, kp.NEAR_BLUE_MIN_RATIO, kp.NEAR_BLUE_MIN_SIZE_RATIO)
     for k in RENGAS_SULKEMISET_PX:                # rako maskissa (viiva tai renkaan paalla seisova pelaaja / kivi) estaa sisaellipsin: sulje rako ja hae uudelleen
@@ -780,19 +903,41 @@ def etsi_renkaat(frame):
         b_out, b_in = kp.find_house_pair(suljettu, kp.NEAR_BLUE_MIN_AREA, kp.NEAR_BLUE_MIN_RATIO, kp.NEAR_BLUE_MIN_SIZE_RATIO)
         if b_out is not None and b_in is not None:
             blue_mask = suljettu
-    if b_out is None or b_in is None:
-        b_out, b_in, syy = sininen_sateittain(alkup_mask)
-        if b_out is None:
-            print(f"  sininen rengas: ei loytynyt saateittainkaan ({syy})", flush=True)
-            raise RuntimeError("Sinista rengasta ei loytynyt.")
-        print(f"  sininen rengas katki maskissa (yli {RENGAS_SULKEMISET_PX[-1]} px rako): haettiin saateittain, {syy}", flush=True)
-    inside = np.zeros(blue_mask.shape[:2], np.uint8)
+    if b_out is not None and b_in is not None:
+        return b_out, b_in, blue_mask, None
+    b_out, b_in, syy = sininen_sateittain(alkup_mask)
+    if b_out is None:
+        return None, None, None, syy
+    return b_out, b_in, alkup_mask, f"sininen rengas katki maskissa (yli {RENGAS_SULKEMISET_PX[-1]} px rako): haettiin saateittain, {syy}"
+
+
+def _punainen_rengas(frame, b_out):
+    inside = np.zeros(frame.shape[:2], np.uint8)
     cv2.ellipse(inside, b_out, 255, -1)
     red_mask = cv2.bitwise_and(kp.create_red_mask(frame), inside)
-    r_out, r_in = kp.find_house_pair(red_mask, kp.NEAR_RED_MIN_AREA, kp.NEAR_RED_MIN_RATIO, kp.NEAR_RED_MIN_SIZE_RATIO)
-    if r_out is None or r_in is None:
-        raise RuntimeError("Punaista rengasta ei loytynyt.")
-    return {"sin_ulko": b_out, "sin_sisa": b_in, "pun_ulko": r_out, "pun_sisa": r_in}
+    return kp.find_house_pair(red_mask, kp.NEAR_RED_MIN_AREA, kp.NEAR_RED_MIN_RATIO, kp.NEAR_RED_MIN_SIZE_RATIO)
+
+
+def etsi_renkaat(frame):
+    """Sinisen ja punaisen renkaan ulko- ja sisaellipsit. Punainen haetaan vain sinisen ulkorenkaan sisalta. Ensin tavallisella sinisen maskilla; jos sininen tai sen sisalta
+    punainen ei loydy, haalean sinisen maskilla (SININEN_MATALA_HSV)."""
+    syyt = []
+    for nimi, maski in (("tavallinen", kp.create_blue_mask), ("haalea", sininen_matala_maski)):
+        b_out, b_in, _m, huom = _sininen_rengas(maski(frame))
+        if b_out is None:
+            syyt.append(f"{nimi} maski: sinista ei loytynyt saateittainkaan ({huom})")
+            continue
+        r_out, r_in = _punainen_rengas(frame, b_out)
+        if r_out is None or r_in is None:
+            syyt.append(f"{nimi} maski: punaista ei loytynyt sinisen sisalta" + (f" ({huom})" if huom else ""))
+            continue
+        if nimi != "tavallinen":
+            huom = "haalea sininen rengas (matalan kylläisyyden maski)" + (f"; {huom}" if huom else "")
+        if huom:
+            print(f"  {huom}", flush=True)
+        return {"sin_ulko": b_out, "sin_sisa": b_in, "pun_ulko": r_out, "pun_sisa": r_in}
+    print("  renkaat: " + "; ".join(syyt), flush=True)
+    raise RuntimeError("Punaista rengasta ei loytynyt." if all("punaista" in t for t in syyt) else "Sinista rengasta ei loytynyt.")
 
 
 def _harju(gray, ksize=31):
@@ -857,6 +1002,17 @@ def viiva_napin_kautta(frame, ellipses, suunta):
     return np.asarray(kp.line_from_points((float(x0), float(y0)), (float(x0 + 100.0 * vx), float(y0 + 100.0 * vy))), dtype=np.float64)
 
 
+def t_akselilta(ellipses):
+    """T-viivan alkuarvo, kun viivaa ei nay: suora napin keskipisteen kautta sinisen ulkorenkaan sen akselin suuntaan, joka on lahempana pystya (kierretyssa kuvassa T-viiva on
+    pysty). Kamera katsoo rataa pitkin lahes ilman kallistusta, joten renkaan kuvan iso akseli on lahes radan poikittaissuunta (X)."""
+    (cx, cy), (ew, eh), kulma = ellipses["sin_ulko"]
+    nappi = np.asarray(ellipses["pun_sisa"][0], dtype=np.float64)
+    t = math.radians(kulma)
+    akselit = [np.array([math.cos(t), math.sin(t)]), np.array([-math.sin(t), math.cos(t)])]
+    d = max(akselit, key=lambda v: abs(v[1]))
+    return np.asarray(kp.line_from_points((float(nappi[0]), float(nappi[1])), (float(nappi[0] + 100.0 * d[0]), float(nappi[1] + 100.0 * d[1]))), dtype=np.float64)
+
+
 def valitse_t_ja_keskiviiva(segments, ellipses, frame=None):
     """T-viiva ja keskiviiva kulkevat napin keskipisteen kautta. Ensin viiva_napin_kautta (jos frame annettu), joka loytaa
     viivan myos mainosten yli. Jos se ei loyda viivaa, kaytetaan segmentteja: pelkka kp.select_t_and_centerline (ehto: 80 px
@@ -868,6 +1024,11 @@ def valitse_t_ja_keskiviiva(segments, ellipses, frame=None):
         if t_line is not None and centerline is not None:
             return t_line, centerline
         t_seg, c_seg = valitse_t_ja_keskiviiva(segments, ellipses)
+        nappi = np.asarray(ellipses["pun_sisa"][0], dtype=np.float64)
+        if t_line is None and centerline is not None and kp.point_line_distance(nappi, t_seg) > VIIVA_NAPPI_TOL_PX:
+            t_line = t_akselilta(ellipses)                  # T-viivaa ei nay (Turku: pesa maalattu yhtenaiseksi): sinisen renkaan iso akseli napin kautta (alkuarvo; sovitus tarkentaa)
+            print("  varoitus: T-viivaa ei loytynyt: alkuarvo sinisen renkaan isosta akselista napin kautta", flush=True)
+            return t_line, centerline
         puuttuu = " ja ".join(n for n, l in (("T-viivaa", t_line), ("keskiviivaa", centerline)) if l is None)
         print(f"  varoitus: {puuttuu} ei loytynyt napin kautta, kaytetaan segmentteja", flush=True)
         return (t_seg if t_line is None else t_line), (c_seg if centerline is None else centerline)
@@ -1271,12 +1432,13 @@ def kalibroi_puoli(video, puoli, ulos, k1_vapaa=True, koko_video=0, moodi=None):
     if os.path.exists(puhdas):                       # netti_tausta.py:n korjaus kuului vanhaan moodikuvaan (seuranta kayttaisi sita uuden sijaan)
         os.remove(puhdas)
         print(f"  vanha {os.path.basename(puhdas)} poistettu (se korjasi edellista moodikuvaa)")
-    ellipses = etsi_renkaat(frame)
-    H0 = alkuhomografia(frame, ellipses)
-    malli, viivapts, ring_pts = sovita(frame, ellipses, H0, periapiste(puoli), k1_vapaa=k1_vapaa)
+    haku = ilman_peitteita(frame, puoli)           # TV-grafiikka (pesakartta) jaan variseksi: haut eivat loyda siita renkaita tai viivoja
+    ellipses = etsi_renkaat(haku)
+    H0 = alkuhomografia(haku, ellipses)
+    malli, viivapts, ring_pts = sovita(haku, ellipses, H0, periapiste(puoli), k1_vapaa=k1_vapaa)
     res_a = residuaalit(malli, ring_pts, viivapts)
     print("  ellipsisovitus, residuaalit (cm RMS): " + ", ".join(f"{k} {v:.2f}" if v is not None else f"{k} -" for k, v in res_a.items()))
-    malli, d = sovita_reunoilla(frame, malli, k1_vapaa=k1_vapaa)
+    malli, d = sovita_reunoilla(haku, malli, k1_vapaa=k1_vapaa)
     resr = residuaalit_reunat(malli, d)
     print("  reunasovitus, residuaalit (cm RMS / mediaani / n): "
           + ", ".join(f"{k} {v[0]:.2f}/{v[1]:+.2f}/{v[2]}" for k, v in resr.items()))
@@ -1292,7 +1454,7 @@ def kalibroi_puoli(video, puoli, ulos, k1_vapaa=True, koko_video=0, moodi=None):
     print(f"  kamera: f {K[0, 0]:.0f} px, paikka (X, Y, Z) = ({C[0]:.0f}, {C[1]:.0f}, {C[2]:.0f}) cm, optisen akselin kulma pystysta "
           f"{math.degrees(math.acos(min(1.0, abs((R.T @ np.array([0, 0, 1.0]))[2])))):.1f} astetta")
     with open(os.path.join(ulos, f"kalibrointi_{puoli}.json"), "w") as f:
-        json.dump({"puoli": puoli, "rajaus_xywh": PUOLET[puoli], "kierto": "90 astetta vastapaivaan",
+        json.dump({"puoli": puoli, **asettelu_jsoniin(puoli), "kierto": "90 astetta vastapaivaan",
                    "H_kuva_fyysinen": malli.H.tolist(), "k1": malli.k1, "kutistuma_g_px": getattr(malli, "g_px", 0.0), "kutistuma_hog_px": getattr(malli, "g_hog_px", 0.0), "k1_skaala_px": K1_SCALE_PX,
                    "kuvan_keskipiste": malli.centre.tolist(), "K": K.tolist(), "R": R.tolist(), "t": t.tolist(), "kameran_paikka_cm": C.tolist(), "hogline_y_cm": HOG_Y_CM, "residuaalit_cm_rms": res}, f, indent=1)
     return malli, frame, td

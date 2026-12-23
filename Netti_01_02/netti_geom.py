@@ -32,6 +32,7 @@ class Puoli:
 
     def __init__(self, nimi, kalib_kansio):
         d = json.load(open(os.path.join(kalib_kansio, f"kalibrointi_{nimi}.json")))
+        kn.asettelu_jsonista(d)
         self.nimi = nimi
         self.K = np.array(d["K"], float)
         self.R = np.array(d["R"], float)

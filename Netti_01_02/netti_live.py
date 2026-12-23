@@ -23,6 +23,7 @@ import collections
 import concurrent.futures
 import csv
 import json
+import math
 import os
 import queue
 import signal
@@ -276,6 +277,14 @@ def valitse_aani(a, lahde):
     return na.Aanilahde("verkko", a.url) if a.url else None
 
 
+ANALYYSI_FPS_MAX = 40.0             # tata nopeammasta lahteesta (Turku: 60 fps) analysoidaan joka toinen ruutu: seurannan vakiot on viritetty 25-30 fps:lle (ruutumaarina) ja laskenta puolittuu
+
+
+def harvennus(fps):
+    """Analyysiin otetaan joka n:s ruutu: n = pienin, jolla fps / n <= ANALYYSI_FPS_MAX (60 fps -> 2)."""
+    return max(1, int(math.ceil(fps / ANALYYSI_FPS_MAX - 1e-9)))
+
+
 class Lahde:
     """Ruutujen lahde (tiedosto / YouTube) yhtena iteraattorina (ruutunumero, BGR-ruutu 1920 x 1080). Live-virrassa katkon jalkeen yritetaan avata uudelleen."""
 
@@ -287,7 +296,9 @@ class Lahde:
         self.live = False
         self.loppui = False                                   # lahde luettiin loppuun (tiedosto / VOD-virta: lukeminen paattyi videon loppuun, ei keskeytykseen)
         self.cap = None
-        self.fps = 30.0
+        self.fps = 30.0                                       # analyysin ruutunopeus (lahteen oma / harvennus)
+        self.fps_lahde = 30.0                                 # lahteen oma ruutunopeus
+        self.harvennus = 1                                    # analyysiin joka n:s lahteen ruutu (yli ANALYYSI_FPS_MAX: 60 fps -> 30 fps)
         self._avaa()
 
     def _avaa_cap(self, osoite, api):
@@ -311,9 +322,11 @@ class Lahde:
         if not self.cap.isOpened():
             raise SystemExit("Videolahdetta ei voitu avata")
         fps = self.cap.get(cv2.CAP_PROP_FPS)
-        self.fps = float(fps) if fps and 1.0 < fps < 120.0 else 30.0
+        self.fps_lahde = float(fps) if fps and 1.0 < fps < 120.0 else 30.0
+        self.harvennus = harvennus(self.fps_lahde)
+        self.fps = self.fps_lahde / self.harvennus
         if self.tiedosto and self.alku_s:
-            self.cap.set(cv2.CAP_PROP_POS_FRAMES, int(self.alku_s * self.fps))
+            self.cap.set(cv2.CAP_PROP_POS_FRAMES, int(self.alku_s * self.fps) * self.harvennus)
 
     def ruudut(self):
         f = int(self.alku_s * self.fps) if self.tiedosto else 0           # virroissa ruutunumero alkaa nollasta
@@ -321,7 +334,13 @@ class Lahde:
         virheita = 0
         varoitettu = False
         while f_loppu is None or f < f_loppu:
-            ok, fr = self.cap.read()
+            ok = True
+            for _ in range(self.harvennus - 1):                # harvennus: valiin jaavat ruudut vain ohitetaan (grab: ei muunnosta BGR:ksi)
+                ok = self.cap.grab()
+                if not ok:
+                    break
+            if ok:
+                ok, fr = self.cap.read()
             if not ok:
                 if not self.live:
                     self.loppui = True
@@ -1188,7 +1207,7 @@ def aloitus_tarkista(naytto, an, fps, kirjaaja=None):
 def aja_sim(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja):
     D = int(round(a.viive * lahde.fps))
     cap2 = cv2.VideoCapture(lahde.tiedosto)          # toinen kahva: tulostettava kuva luetaan alkuperaisena (ei JPEG-pakkausta), D ruutua analyysin jalkeen
-    cap2.set(cv2.CAP_PROP_POS_FRAMES, int(lahde.alku_s * lahde.fps))
+    cap2.set(cv2.CAP_PROP_POS_FRAMES, int(lahde.alku_s * lahde.fps) * lahde.harvennus)
     t0 = time.time()
     n = 0
     kello_loki = open(a.kello_loki, "w", encoding="utf-8") if getattr(a, "kello_loki", None) else None       # (testaus) kuvassa nakyvan kellon tila kerran sekunnissa
@@ -1196,9 +1215,13 @@ def aja_sim(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja):
         kello_loki.write("aika_s,kay,juokseva_s,viim_heitto\n")
 
     def tulosta(f_out):
+        for _ in range(lahde.harvennus - 1):
+            cap2.grab()
         ok, kuva = cap2.read()
         if not ok:
             return False
+        if kuva.shape[:2] != (RUUTU_H, RUUTU_W):                # (720p-lahde: piirrokset ovat 1920 x 1080 -ruudun pikseleissa)
+            kuva = cv2.resize(kuva, (RUUTU_W, RUUTU_H), interpolation=cv2.INTER_AREA if kuva.shape[1] > RUUTU_W else cv2.INTER_LINEAR)
         piirtaja.piirra(kuva, f_out, an)
         if kirjoittaja is not None:
             kirjoittaja.kirjoita(kuva)
