@@ -4272,8 +4272,60 @@ def testaa_kuvan_reuna():
     tarkista("kiintea metriraja on poistettu (LOPPU_Y_CM)", not hasattr(ns, "LOPPU_Y_CM"))
 
 
+def testaa_aloitus():
+    print("Aloitus-nappi (Analyysi.aloita, WebNaytto /aloitus)")
+    fps = 30.0
+
+    class An(ns.Analyysi):
+        def __init__(self):
+            self.fps = fps
+            self.heitot = []
+    an = An()
+    # harjoitus: K 10 s ja P 40 s (vasen); aloitus 100 s; peli: P 120 s ja K 160 s (oikea), K 200 s (oikea, viela kesken: lahtenyt analyysissa ennen kuin nappi tuli perille)
+    an.heitot = [_H(1, "keltainen", "vasen", 10 * fps, 30 * fps), _H(2, "punainen", "vasen", 40 * fps, 60 * fps),
+                 _H(3, "punainen", "oikea", 120 * fps, 140 * fps), _H(4, "keltainen", "oikea", 160 * fps, 180 * fps), _H(5, "punainen", "oikea", 200 * fps, 220 * fps)]
+    an.heitot[2].kivi_nro, an.heitot[3].kivi_nro, an.heitot[4].kivi_nro = 2, 2, 3            # numerointi jatkui harjoituksesta
+    ennen = an.kello()
+    tarkista("ennen aloitusta: harjoitusheitot kellossa", 2 in ennen and abs(ennen[2]["aika_s"] - 10.0) < 1e-6 and ennen[3]["paa"] == 2)
+    n = an.aloita(100 * fps)
+    k = an.kello()
+    tarkista("aloita: kaksi heittoa unohdettu", n == 2, str(n))
+    tarkista("unohdetut eivat ole kellossa eika mukana", 1 not in k and 2 not in k and not an.mukana(an.heitot[0]) and an.mukana(an.heitot[2]))
+    tarkista("paa ja heittonumero alkavat alusta", k[3]["paa"] == 1 and k[3]["heitto_paassa"] == 1 and k[3]["aika_s"] is None and k[4]["paa"] == 1)
+    tarkista("kiven numerot alusta (jo vahvistetut numeroidaan uudelleen)", [h.kivi_nro for h in an.heitot[2:]] == [1, 1, 2], str([h.kivi_nro for h in an.heitot[2:]]))
+    tarkista("joukkueen aika ei sisalla harjoitusta", abs(k[4]["joukkue_yht_s"] - 20.0) < 1e-6 and abs(k[5]["joukkue_yht_s"] - 20.0) < 1e-6, f"{k[4]['joukkue_yht_s']} {k[5]['joukkue_yht_s']}")
+    kn = an.kello_nyt(105 * fps)
+    tarkista("kello_nyt heti aloituksen jalkeen: seis, ei aikoja", kn["kay"] is None and kn["viim"] is None and not kn["yht"], str(kn))
+    import json
+    import netti_web as nw
+    import urllib.request
+    import urllib.error
+    nt = nw.WebNaytto(0, None, osoite="127.0.0.1")
+    try:
+        url = f"http://127.0.0.1:{nt.portti}/aloitus"
+
+        def pyynto(osoite, metodi):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(osoite, data=b"" if metodi == "POST" else None, method=metodi), timeout=5) as r:
+                    return r.status, json.loads(r.read() or b"{}")
+            except urllib.error.HTTPError as e:
+                return e.code, None
+        tarkista("ei analyysia (joutilas): 409", pyynto(url + "?t=5", "POST")[0] == 409 and nt.ota_aloitus() is None)
+        nt.aloitus_kaytossa = True
+        tarkista("GET /aloitus ei muuta tilaa: 405", pyynto(url + "?t=5", "GET")[0] == 405 and nt.ota_aloitus() is None)
+        tarkista("POST /tila: 405", pyynto(f"http://127.0.0.1:{nt.portti}/tila", "POST")[0] == 405)
+        koodi, d = pyynto(url + "?t=12.5", "POST")
+        tarkista("POST /aloitus?t=12.5: aika talteen, kuitataan kerran", koodi == 200 and d == {"aika": 12.5} and nt.ota_aloitus() == 12.5 and nt.ota_aloitus() is None, f"{koodi} {d}")
+        tarkista("ilman aikaa eika kuvaa: 409", pyynto(url, "POST")[0] == 409)
+        nt.anna(np.zeros((20, 20, 3), np.uint8), 33.0)
+        koodi, d = pyynto(url, "POST")
+        tarkista("ilman aikaa: viimeisin kuva", koodi == 200 and nt.ota_aloitus() == 33.0, f"{koodi} {d}")
+    finally:
+        nt.sulje()
+
+
 def main():
-    for t in (testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_kalibroinnin_tarkistus, testaa_kalibroinnin_uskottavuus, testaa_viivat_napin_kautta, testaa_videon_luku, testaa_hackin_tausta, testaa_painotettu_moodikuva, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
+    for t in (testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_aloitus, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_kalibroinnin_tarkistus, testaa_kalibroinnin_uskottavuus, testaa_viivat_napin_kautta, testaa_videon_luku, testaa_hackin_tausta, testaa_painotettu_moodikuva, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
         t()
     print()
     if VIRHEITA:

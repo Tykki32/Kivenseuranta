@@ -2236,6 +2236,8 @@ class Analyysi:
     """Syota ruudut yksi kerrallaan (syota); vahvistetut heitot (pisteet, viivat) luetaan heitot-listasta (piirtaja). synkroninen = True: B-tyot ja estimaatit
     odotetaan (sim-ajo: tulos ei riipu ajoituksesta); False: ne kulkevat taustalla (oikea reaaliaika). kierre = False: kierteen ja hog-hog-ajan mittaus pois."""
 
+    aloitus_f = None                                 # (luokkatasolla: osittain alustetut testikorvikkeet) selaimen Aloitus-napin ruutu, ks. aloita
+
     def __init__(self, kansio="tulokset", fps=30.0, saikeet=3, tarkka=True, synkroninen=True, paat=("vasen", "oikea"), viive_b_ruutuja=6, fps_lahde=None, kierre=True):
         self.fps = float(fps)
         self.fps_lahde = 25.0 if fps_lahde is None else float(fps_lahde)      # None: paatellaan kopioruutujen osuudesta (_paata_fps_lahde)
@@ -2281,6 +2283,7 @@ class Analyysi:
         self._tunnus = 0
         self._numerot = {}                           # (puoli, vari) -> viimeisin kiven numero
         self._viim_puoli = None
+        self.aloitus_f = None                        # selaimen Aloitus-nappi (aloita): tata ennen lahteneet heitot unohdetaan (kello, kuva, numerointi, CSV)
         self._kopio_kaista = None                    # edellisen ruudun kopiotestin kaista (viite; ruutuja ei muokata syotön jalkeen) ...
         self._kopio_harmaat = [None] * KOPIO_KAISTOJA        # ... ja sen kaistojen harmaasavyt, kun ne on jo laskettu
         self._kopio_ensin = 0                        # kaista, jossa edellisen ruudun ero todettiin: tutkitaan ensin
@@ -2358,6 +2361,19 @@ class Analyysi:
     def uusi_tunnus(self):
         self._tunnus += 1
         return self._tunnus
+
+    def mukana(self, h):
+        """Heitto kuuluu peliin: lahtenyt Aloitus-napin hetkella tai sen jalkeen (aloita); ilman aloitusta kaikki heitot."""
+        return h.f_alku is not None and (self.aloitus_f is None or h.f_alku >= self.aloitus_f)
+
+    def aloita(self, f):
+        """Aloitus (selaimen nappi): kellot nollataan ja ruutua f ennen lahteneet heitot unohdetaan (kello, kuvan jaljet ja paneeli, kiven numerointi, CSV; seuranta itse jatkuu).
+        f on selaimessa nakyva ruutu: analyysi on kuvaa edella, joten f:n jalkeen jo vahvistetut heitot numeroidaan uudelleen alusta. Kutsutaan analyysisaikeesta. Palauttaa unohdettujen maaran."""
+        self.aloitus_f = int(f)
+        self._numerot, self._viim_puoli = {}, None
+        for h in sorted((x for x in self.heitot if self.mukana(x)), key=lambda x: x.f_alku):
+            self._numeroi(h)
+        return sum(1 for h in self.heitot if not self.mukana(h))
 
     def _numeroi(self, h):
         """Kiven numero vareittain per heittosuunta (oletus: kivet heitetaan numerojarjestyksessa); numerointi alkaa alusta, kun heittosuunta vaihtuu (uusi paa)
@@ -2759,7 +2775,7 @@ class Analyysi:
         sovitusten mediaani ja hajonta (1,48 x MAD); kappa vain sovituksista, joissa kierre oli rajattu mittauksella. Huom: vakiot ovat tehollisia (harjaus pienentaa kitkaa ja kaarroa)."""
         ryhmat = {}
         for h in self.heitot:
-            if h.vakiot is not None and h.vakiot.get("ok") and h.kivi_nro is not None:
+            if h.vakiot is not None and h.vakiot.get("ok") and h.kivi_nro is not None and self.mukana(h):
                 ryhmat.setdefault((h.vari, h.kivi_nro), []).append(h)
         mad = lambda x: float(1.4826 * np.median(np.abs(x - np.median(x)))) if len(x) > 1 else None
         out = {}
@@ -2905,7 +2921,7 @@ class Analyysi:
         out, yht = {}, {}
         paa = n_paassa = 0
         edell = None
-        for h in sorted((x for x in self.heitot if x.f_alku is not None), key=lambda x: x.f_alku):
+        for h in sorted((x for x in self.heitot if self.mukana(x)), key=lambda x: x.f_alku):
             uusi = edell is None or edell.puoli != h.puoli
             if uusi:
                 paa += 1
@@ -2934,7 +2950,7 @@ class Analyysi:
         kello = edellisen heiton kivi on pysahtynyt (pysahtyi_f <= f_out), seuraava heitetty kivi ei ole viela osunut T-viivaan (kello kay myos silloin, kun kivi on jo lahtenyt hackista) ja
         paa on kesken; kayvalle joukkueelle (edellisen heiton vastavari) lasketaan mukaan kulunut aika."""
         k = self.kello()
-        pysaytetyt = sorted((h for h in self.heitot if h.f_alku is not None and k[h.tunnus]["f_stop"] is not None and k[h.tunnus]["f_stop"] <= f_out), key=lambda x: x.f_alku)
+        pysaytetyt = sorted((h for h in self.heitot if self.mukana(h) and k[h.tunnus]["f_stop"] is not None and k[h.tunnus]["f_stop"] <= f_out), key=lambda x: x.f_alku)
         yht = {}
         for h in pysaytetyt:
             a = k[h.tunnus]["aika_s"]

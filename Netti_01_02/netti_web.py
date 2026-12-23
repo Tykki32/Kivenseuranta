@@ -100,6 +100,7 @@ table.ts th{background:var(--laatikko);font-weight:600;text-align:center}table.t
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .virhe{color:#ff8a80}}
 canvas#soitin{display:block;width:100%;height:auto;margin:0 auto;background:#000;border-radius:8px}
 .viive{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0 0}.viive[hidden]{display:none}.viive .nappi{padding:5px 11px;min-width:3.6em}
+#aloitus-teksti{color:var(--himmea);font-size:13px}
 #viive-teksti{color:var(--himmea);font-variant-numeric:tabular-nums;margin:0 6px}#viive-teksti b{color:var(--teksti)}
 @media (max-width:560px){#viive-teksti{order:-1;flex:1 0 100%;margin:0}}
 </style></head><body><main>
@@ -108,6 +109,7 @@ canvas#soitin{display:block;width:100%;height:auto;margin:0 auto;background:#000
 <canvas id="soitin" style="display:none" aria-label="Seurannan kuva"></canvas>
 <div class="viive" id="viiveohjain" hidden><button type="button" class="nappi toinen" data-d="-5" aria-label="Viive 5 sekuntia lyhyemmäksi">&minus;5 s</button><button type="button" class="nappi toinen" data-d="-1" aria-label="Viive sekunti lyhyemmäksi">&minus;1 s</button>
 <span id="viive-teksti">Viive</span><button type="button" class="nappi toinen" data-d="1" aria-label="Viive sekunti pidemmäksi">+1 s</button><button type="button" class="nappi toinen" data-d="5" aria-label="Viive 5 sekuntia pidemmäksi">+5 s</button></div>
+<div class="viive" id="aloitusrivi" hidden><button type="button" class="nappi" id="aloitus" title="Nollaa kellot ja unohtaa tätä ennen heitetyt kivet (lähtee kuvassa nyt näkyvästä hetkestä)">Aloitus</button><span id="aloitus-teksti">nollaa kellot ja unohtaa aiemmat kivet</span></div>
 <div id="tila">Ladataan...</div>
 <h2>Loki</h2><pre id="loki"></pre>
 <h2>Tiedostot</h2><ul id="tiedostot"><li>Ladataan...</li></ul>
@@ -143,6 +145,7 @@ async function paivita(){
     }
     else{kuva.style.display="";if(t.alkoi!==edAlkoi||!kuva.getAttribute("src"))kuva.src="video.mjpg?"+Date.now()}       // varapolku: MJPEG ilman viiveensaatoa
     edAlkoi=t.alkoi;
+    $("aloitusrivi").hidden=!!t.joutilas||!t.kaynnissa;
     $("tila").innerHTML=t.joutilas?"<b>Ei analyysia käynnissä</b>"+(t.otsikko?" &middot; "+esc(t.otsikko):""):(t.kaynnissa?"<b>Ajo kaynnissa</b>":"<b>Ajo paattynyt</b>")+" &middot; kuvia "+t.kuvia+" &middot; katsojia "+t.katsojia+(t.viim_kuva_ika_s!=null?" &middot; viimeisin kuva "+t.viim_kuva_ika_s.toFixed(1)+" s sitten":"")+(t.kaynnissa&&t.viim_kuva_ika_s!=null&&t.viim_kuva_ika_s>30?" &middot; <b>kuva ei etene: katso loki (Jumivahti)</b>":"")+((t.otsikko||t.lahde)?" &middot; "+esc(t.otsikko||t.lahde):"");
     document.title=t.otsikko?"Kivenseuranta: "+t.otsikko:"Kivenseuranta";
     if(t.kuva_leveys){$("kuva").style.maxWidth=t.kuva_leveys+"px";$("soitin").style.maxWidth=t.kuva_leveys+"px"}
@@ -360,6 +363,19 @@ async function tsKopioi(nappi){
   if(!ok){const k=document.createElement("textarea");k.value=teksti;k.style.position="fixed";k.style.opacity="0";document.body.appendChild(k);k.select();try{ok=document.execCommand("copy")}catch(e){}document.body.removeChild(k)}
   const vanha=nappi.textContent;nappi.textContent=ok?"Kopioitu: liitä Exceliin":"Kopiointi ei onnistunut";setTimeout(()=>{nappi.textContent=vanha},2500);
 }
+async function aloitus(){
+  if(!confirm("Aloitus: nollataanko kellot ja unohdetaan aiemmat kivet? Vain tästä hetkestä alkaen heitetyt kivet jäävät kuvaan, kelloon ja tulostiedostoon."))return;
+  const nakyva=$("soitin").style.display!=="none"&&S.nayt?S.nayt.t:null,teksti=$("aloitus-teksti"),nappi=$("aloitus");
+  nappi.disabled=true;
+  try{
+    const r=await fetch("aloitus"+(nakyva!==null?"?t="+nakyva.toFixed(3):""),{method:"POST",cache:"no-store"}),d=await r.json().catch(()=>({}));
+    if(!r.ok){teksti.textContent=d.virhe||"Aloitus epäonnistui ("+r.status+")";return}
+    const odotus=nakyva!==null&&S.L!==null?Math.max(0,S.L-nakyva):null;          // kuva on piirretty jo puskurin loppuun asti: nollaus nakyy kuvassa vasta sen jalkeen
+    teksti.textContent="Aloitettu "+new Date().toLocaleTimeString("fi-FI")+(odotus!==null&&odotus>1?": kellot nollautuvat kuvaan noin "+Math.round(odotus)+" s kuluttua":"");
+  }catch(e){teksti.textContent="Aloitus epäonnistui: ei yhteyttä"}
+  finally{nappi.disabled=false}
+}
+$("aloitus").onclick=aloitus;
 $("ts-avaa").onclick=tsAvaa;$("ts-sulje").onclick=tsSulje;$("ts-laske").onclick=tsLaske;
 $("tilasto").addEventListener("click",e=>{if(e.target===$("tilasto"))tsSulje()});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("tilasto").hidden)tsSulje()});
@@ -553,6 +569,9 @@ class WebNaytto:
         self._lukko = threading.Lock()
         self._yhteydet = set()                                     # avoimet asiakasyhteydet (sulje() katkaisee ne)
         self._anna_kuva = None                                     # (kuva, video-aika)
+        self._viim_aika = None                                     # viimeisimman julkaistun kuvan video-aika (Aloitus-nappi ilman soittimen aikaa)
+        self._aloitus = None                                       # odottava Aloitus-pyynto: video-aika (s), jonka kuva nakyi selaimessa
+        self.aloitus_kaytossa = False                              # analyysiajo lukee Aloitus-pyynnot (netti_live); joutilas sivu ei
         self._alku_mono = time.monotonic()
         # aikaleimattu syote selaimelle (soitin puskuroi ja toistaa tasaisesti; lisaviive vain nayttoon): kuvat koodataan vain, kun katsojia on (tai hetki sen jalkeen)
         self._syote_ehto = threading.Condition()
@@ -591,6 +610,8 @@ class WebNaytto:
         koska soitin ei voi tayttaa puuttuvia kuvia (kuva pysahtyy ja hyppaa)."""
         with self._lukko:
             self._anna_kuva = (kuva, aika)
+            if aika is not None:
+                self._viim_aika = float(aika)
         self._syotteeseen(time.monotonic() - self._alku_mono if aika is None else float(aika), kuva)
         self._uusi.set()
 
@@ -655,6 +676,30 @@ class WebNaytto:
             self._ehto.notify_all()
         if syotteeseen:
             self._syotteeseen(time.monotonic() - self._alku_mono if aika is None else float(aika), kuva)
+        if aika is not None and laske:
+            with self._lukko:
+                self._viim_aika = float(aika)
+
+    # ---- Aloitus-nappi ---------------------------------------------------------------------------------------------
+    def aloitus(self, aika=None):
+        """Selaimen Aloitus-nappi: kellot nollataan ja aiemmat kivet unohdetaan selaimessa nakyneesta kuvasta (aika = sen video-aika s) alkaen; ilman aikaa viimeisin julkaistu kuva.
+        Analyysisaie lukee pyynnon (ota_aloitus). Palauttaa kaytetyn ajan tai None (ei analyysia / ei kuvaa)."""
+        if not self.aloitus_kaytossa:
+            return None
+        with self._lukko:
+            t = self._viim_aika if aika is None else float(aika)
+            if t is None:
+                return None
+            self._aloitus = t
+        return t
+
+    def ota_aloitus(self):
+        """Odottava Aloitus-pyynto (video-aika s) tai None; pyynto kuitataan."""
+        if self._aloitus is None:
+            return None
+        with self._lukko:
+            t, self._aloitus = self._aloitus, None
+        return t
 
     def jpeg(self, edellinen_id=None, odotus_s=0.0):
         """(JPEG-tavut, kuvan id). edellinen_id annettu: odottaa enintaan odotus_s sekuntia kuvaa, joka eroaa siita (None, id, jos ei tullut). Pakkaus tehdaan kerran kuvaa kohden,
@@ -1016,7 +1061,10 @@ class _Kasittelija(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self._kasittele(head=False)
 
-    def _kasittele(self, head):
+    def do_POST(self):
+        self._kasittele(head=False, post=True)
+
+    def _kasittele(self, head, post=False):
         n = self.server.naytto
         if n._lopeta.is_set():                                         # suljettu palvelin ei vastaa (ehti vastaanottaa pyynnon juuri ennen sulkua): yhteys poikki, selain avaa uuden
             self.close_connection = True
@@ -1025,8 +1073,13 @@ class _Kasittelija(http.server.BaseHTTPRequestHandler):
             self._vastaa(401, b"Kirjaudu", "text/plain; charset=utf-8", [("WWW-Authenticate", 'Basic realm="Kivenseuranta", charset="UTF-8"')], head)
             return
         polku = urllib.parse.urlsplit(self.path).path
+        if post != (polku == "/aloitus"):                              # Aloitus muuttaa tilaa: vain POST (selaimen esihaku / linkki ei laukaise); muut vain GET/HEAD
+            self._vastaa(405, "Ei sallittu".encode("utf-8"), "text/plain; charset=utf-8", [("Allow", "POST" if post is False else "GET, HEAD")], head)
+            return
         try:
-            if polku in ("/", "/index.html"):
+            if polku == "/aloitus":
+                self._aloitus(n, urllib.parse.urlsplit(self.path).query)
+            elif polku in ("/", "/index.html"):
                 self._vastaa(200, SIVU.encode("utf-8"), "text/html; charset=utf-8", head=head)
             elif polku == "/video.mjpg":
                 if head:
@@ -1241,6 +1294,28 @@ class _Kasittelija(http.server.BaseHTTPRequestHandler):
         if not head:
             n.syote_lisa(tunnus, lisa)
         self._json(dict(reaaliaika=n.reaaliaika_haluttu()), head)
+
+    def _aloitus(self, n, kysely):
+        """POST /aloitus?t=<selaimessa nakyvan kuvan video-aika s>: kellot nollataan ja aiemmat kivet unohdetaan. Vastaus {"aika": s} tai 409, jos analyysia ei ole kaynnissa."""
+        try:
+            pituus = int(self.headers.get("Content-Length") or 0)
+            if 0 < pituus <= 4096:
+                self.rfile.read(pituus)
+        except (ValueError, OSError):
+            pass
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(kysely, keep_blank_values=True).items()}
+        try:
+            t = float(q["t"]) if q.get("t") else None
+        except ValueError:
+            t = None
+        if t is not None and not (t == t and abs(t) < 1e7):
+            t = None
+        f = getattr(n, "aloitus", None)
+        aika = f(t) if f is not None else None
+        if aika is None:
+            self._virhe_json(409, "Analyysia ei ole käynnissä")
+            return
+        self._json(dict(aika=round(aika, 2)))
 
     def _virhe_json(self, koodi, viesti, head=False):
         self._vastaa(koodi, json.dumps(dict(virhe=viesti), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", head=head)

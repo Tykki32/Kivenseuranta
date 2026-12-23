@@ -1013,7 +1013,7 @@ class Kirjaaja:
 
     def _kello_ilmoita(self, an, lopuksi):
         """Heittokohtainen miettimisaika ja joukkueen aika yhteensa konsoliin, kun edellisen heiton pysahtymishetki on selvilla."""
-        hs = sorted((h for h in list(an.heitot) if h.f_alku is not None), key=lambda x: x.f_alku)
+        hs = sorted((h for h in list(an.heitot) if an.mukana(h)), key=lambda x: x.f_alku)
         if not hs or all(h.tunnus in self.kello_ilm for h in hs):
             return
         kt = an.kello()
@@ -1156,7 +1156,7 @@ class Kirjaaja:
     def _kirjoita_csv(self, an):
         """Koko CSV uusiksi: kaikki valmistuneet heitot (viivaestimaatin sarakkeet tyhjia, jos estimaattia ei saatu); kaukopaan tulokset, kierre, vakiot ja kello taydentyvat heiton
         valmistumisen jalkeen. Lisaksi kivikohtaiset vakiot (<csv>_kivet.csv)."""
-        heitot = [h for h in (list(an.heitot) if an is not None else []) if h.tunnus in self.valmis and h.f_alku is not None and h.f_loppu is not None]
+        heitot = [h for h in (list(an.heitot) if an is not None else []) if h.tunnus in self.valmis and an.mukana(h) and h.f_loppu is not None]       # (Aloitus-nappia ennen lahteneet unohdetaan)
         kt = an.kello() if an is not None and heitot else {}
         with open(self.csv_polku, "w", newline="") as fh:
             w = csv.writer(fh)
@@ -1174,6 +1174,17 @@ class Kirjaaja:
 # ---------------------------------------------------------------------------------------------------------------------
 # SIMULAATIO: ajetaan niin nopeasti kuin ehtii, tulos riippumaton ajoituksesta (tyot odotetaan)
 # ---------------------------------------------------------------------------------------------------------------------
+def aloitus_tarkista(naytto, an, fps, kirjaaja=None):
+    """Selaimen Aloitus-nappi (netti_web.WebNaytto.aloitus): kellot nollataan ja napin hetkella selaimessa nakyneesta kuvasta alkaen vain uudet heitot ovat mukana. Analyysisaikeesta."""
+    t = naytto.ota_aloitus() if naytto is not None and hasattr(naytto, "ota_aloitus") else None
+    if t is None:
+        return
+    n = an.aloita(int(round(t * fps)))
+    print(f"Aloitus (selaimesta): kellot nollattu, heitot {t:.1f} s alkaen mukana; {n} aiempaa heittoa unohdettu", flush=True)
+    if kirjaaja is not None:
+        kirjaaja.muuttunut = True
+
+
 def aja_sim(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja):
     D = int(round(a.viive * lahde.fps))
     cap2 = cv2.VideoCapture(lahde.tiedosto)          # toinen kahva: tulostettava kuva luetaan alkuperaisena (ei JPEG-pakkausta), D ruutua analyysin jalkeen
@@ -1196,6 +1207,7 @@ def aja_sim(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja):
     keskeytetty = False
     try:
         for f, fr in lahde.ruudut():
+            aloitus_tarkista(naytto, an, lahde.fps, kirjaaja)
             an.syota(f, fr)
             n += 1
             kirjaaja.paivita(an)
@@ -1332,6 +1344,7 @@ def aja_reaaliaika(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja, vahti=
                     myohassa = 0.0
                 if piirtoa_tarvitaan:
                     jono.append((f, time.time(), pakkaus.submit(pakkaa, fr, puskurin_muoto(puskuri_muoto, len(jono), bgr_raja, yuv_raja)), erapaiva))
+                aloitus_tarkista(naytto, an, fps, kirjaaja)
                 if myohassa > max_myohassa and not an.toistettava:           # analyysi myohassa: ruutu nakyy tulosteessa, mutta sita ei analysoida (toistettavassa ajossa analysoidaan kaikki ruudut ja kuva odottaa)
                     tilasto["ohitettu"] += 1
                     if a.debug_viive and not ohitus_kaynnissa:
@@ -2415,6 +2428,7 @@ def main():
         ulos_polku = a.ulos or a.csv
         naytto = nw.WebNaytto(a.web, os.path.dirname(os.path.abspath(ulos_polku)) if ulos_polku else None, a.web_leveys, a.web_fps, a.web_laatu, loki_rivit=loki_rivit,
                               tila=lambda: dict(lahde=a.lahde or a.youtube or a.url, otsikko=lahde.otsikko, live=bool(lahde.live), fps=lahde.fps, tallenne=a.ulos, viive_s=None if sim else a.viive))       # simulaatiossa kuva ei viivastu (perusviivetta ei ole)
+        naytto.aloitus_kaytossa = True                     # Aloitus-nappi (kellojen nollaus): analyysisilmukka lukee pyynnon (aloitus_tarkista)
     else:
         naytto = None if a.ei_ikkunaa else Naytto(a.nayttotila, a.ikkuna_leveys)
     if not a.hiljaa:
