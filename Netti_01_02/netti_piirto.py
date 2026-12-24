@@ -40,7 +40,7 @@ Y_ALKU_KAUKO = -170.0                    # linjan piirto kaukopaassa: Y' tasta .
 Y_LOPPU_KAUKO = 1100.0                   # ... tahan (cm T-viivasta)
 IRROITUSPISTE_PAKSUUS = 3
 PANEELI_PAIKKA = (284, 6)                # ylapalkin vapaa alue (x, y): ei logoa eika tulostaulua
-TEKSTI_SKAALA = 1.2                      # laatikoiden (heiton paneeli, kello, viive) tekstin koko suhteessa alkuperaiseen (1,0: rivivali 21 px); Hyvinkaalla paneeli mahtuu minikartan ja logon valiin
+TEKSTI_SKAALA = 1.4                      # laatikoiden (heiton paneeli, kello, viive) tekstin koko suhteessa alkuperaiseen (1,0: rivivali 21 px); kayttajan valinta: paneeli ulottuu hieman logon / radan reunan paalle
 RIVI_PX = round(21 * TEKSTI_SKAALA)      # paneelin riviväli
 REUNA_PX = round(12 * TEKSTI_SKAALA)     # laatikon korkeus = REUNA_PX + RIVI_PX * rivit
 PANEELI_KORKEUS_MAX = REUNA_PX + RIVI_PX * 9 + 3     # 9 riviä (Merkki mukana)
@@ -50,7 +50,7 @@ KELLO_Y = 200                            # joukkueiden kellon laatikko: kuvan ke
 KELLO_LEVEYS = round(270 * TEKSTI_SKAALA)    # laatikon vahimmaisleveys
 PANEELI_OTSIKKO_KOKO = 0.62 * TEKSTI_SKAALA
 KESKI_Y = 6                              # asettelu "alakartat" (Turku): heiton paneeli keskelle ylos puoliskojen valiin (valkoinen kiila: 394 px leveä, y < 275; sivussa paneeli peittaisi pesan) ...
-KESKI_KELLO_Y = KESKI_Y + PANEELI_KORKEUS_MAX + 6     # ... kello sen alle (kiila y 210-310 vahintaan 370 px), viive kellon alle
+KESKI_KELLO_Y = KESKI_Y + PANEELI_KORKEUS_MAX + 6     # ... kello sen alle, viive kellon alle
 
 _KIRJAIN_PERUS = {"ä": "a", "ö": "o", "å": "a", "Ä": "A", "Ö": "O", "Å": "A"}
 
