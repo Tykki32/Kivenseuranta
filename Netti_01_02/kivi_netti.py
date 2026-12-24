@@ -28,6 +28,15 @@ def kivi_asetus(cam, nimi, oletus):
     return oletus if v is None else v
 
 
+def graniitti_harmaa(cam, frame, hsv):
+    """Graniitin harmaus: oletus HSV S <= G_SMAX. Hallin kiviprofiili g_kroma_max > 0 (tumma graniitti): varikkyys max - min <= g_kroma_max, koska tumman
+    pikselin S on pakkauksen takia suuri (V 40, S 110 = varikkyys 17) ja tumma kivi jaisi muuten graniittimaskin ulkopuolelle."""
+    km = kivi_asetus(cam, "g_kroma_max", 0)
+    if km and km > 0:
+        return (frame.max(axis=2).astype(np.int16) - frame.min(axis=2).astype(np.int16)) <= km
+    return hsv[..., 1] <= G_SMAX
+
+
 LANE_X_CM = (-130.0, 130.0)
 LANE_Y_CM = (-430.0, 900.0)
 
@@ -84,7 +93,7 @@ class Kamera:
         diff = np.max(np.abs(cv2.GaussianBlur(frame, (3, 3), 0).astype(np.int16)
                              - cv2.GaussianBlur(self.mode, (3, 3), 0).astype(np.int16)), axis=2)
         fg = (diff > FG_KYNNYS) & (self.lane > 0)
-        gran = fg & (hsv[..., 2] >= kivi_asetus(self, "g_vmin", G_VMIN)) & (hsv[..., 2] <= G_VMAX) & (hsv[..., 1] <= G_SMAX)
+        gran = fg & (hsv[..., 2] >= kivi_asetus(self, "g_vmin", G_VMIN)) & (hsv[..., 2] <= G_VMAX) & graniitti_harmaa(self, frame, hsv)
         handle = fg & (hsv[..., 1] >= HANDLE_SMIN) & (hsv[..., 2] >= HANDLE_VMIN) & (hsv[..., 1] > self.mode_hsv[..., 1] + 25)
         k3 = np.ones((3, 3), np.uint8)
         gran = cv2.morphologyEx(gran.astype(np.uint8) * 255, cv2.MORPH_OPEN, k3)

@@ -112,6 +112,7 @@ public:
         g_vmin_ = (int)lue(konst, "g_vmin", 75);
         g_vmax_ = (int)lue(konst, "g_vmax", 175);
         g_smax_ = (int)lue(konst, "g_smax", 70);
+        g_kroma_max_ = (int)lue(konst, "g_kroma_max", 0);
         varjo_ = (float)lue(konst, "varjo", 0.3);
         chr_max_ = (float)lue(konst, "chr_max", 9.0);
         l_tumma_ = lue(konst, "l_tumma", 28.0);
@@ -732,9 +733,18 @@ private:
             const uint8_t* pl = lane.ptr<uint8_t>(y);
             const uint8_t* ps = hch[1].ptr<uint8_t>(y);
             const uint8_t* pv = hch[2].ptr<uint8_t>(y);
+            const uint8_t* pr = roi.ptr<uint8_t>(y);
             uint8_t* pg = gran.ptr<uint8_t>(y);
-            for (int x = 0; x < w; ++x)
-                pg[x] = (pd[x] > fg_kynnys_ && pl[x] > 0 && pv[x] >= g_vmin_ && pv[x] <= g_vmax_ && ps[x] <= g_smax_) ? 255 : 0;
+            for (int x = 0; x < w; ++x) {
+                // kivi_netti.graniitti_harmaa: oletus S <= g_smax; hallin profiili g_kroma_max > 0: varikkyys max - min <= g_kroma_max (tumma graniitti)
+                bool harmaa;
+                if (g_kroma_max_ > 0) {
+                    const int c0 = pr[3 * x], c1 = pr[3 * x + 1], c2 = pr[3 * x + 2];
+                    harmaa = std::max(c0, std::max(c1, c2)) - std::min(c0, std::min(c1, c2)) <= g_kroma_max_;
+                } else
+                    harmaa = ps[x] <= g_smax_;
+                pg[x] = (pd[x] > fg_kynnys_ && pl[x] > 0 && pv[x] >= g_vmin_ && pv[x] <= g_vmax_ && harmaa) ? 255 : 0;
+            }
         }
         cv::morphologyEx(gran, gran, cv::MORPH_OPEN, cv::Mat::ones(3, 3, CV_8UC1));
         cv::morphologyEx(gran, gran, cv::MORPH_CLOSE, cv::Mat::ones(5, 5, CV_8UC1));
@@ -1039,7 +1049,7 @@ private:
     std::vector<double> D_, Dyla_;
     int nz_ = 0;
     double sigma_opt_, b_cm_, gamma_;
-    int fg_kynnys_ = 28, g_vmin_ = 75, g_vmax_ = 175, g_smax_ = 70, reika_max_ala_ = 80, alfa_vmin_ = 60;
+    int fg_kynnys_ = 28, g_vmin_ = 75, g_vmax_ = 175, g_smax_ = 70, g_kroma_max_ = 0, reika_max_ala_ = 80, alfa_vmin_ = 60;
     float varjo_ = 0.3f, chr_max_ = 9.0f, dev_max_vari_ = 45.0f;
     double l_tumma_ = 28.0;
     int moni_kaista_ = 6;

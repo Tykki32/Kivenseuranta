@@ -94,7 +94,7 @@ def asettelu_jsonista(d):
 # (graniitti / jaa ~0,3 eika ~0,54 kuten Hyvinkaalla), joten graniitiksi kelpaavat tummemmat pikselit; kahvan sentroidi on ~13 cm korkeudella (B-sovitukseen verrattuna), ei 15 cm.
 ASETTELU_KIVI = {
     "alakartat": {"graniitti_suhde": [0.30, 0.30, 0.30], "g_vmin": 25, "alfa_vmin": 20, "l_tumma": 10.0, "kahva_z": 13.0,
-                  "punainen_kirkas_smin": 140},
+                  "punainen_kirkas_smin": 140, "g_kroma_max": 45, "lahto_tarkennus": True, "kierre_radasta": True},
 }
 
 
@@ -853,6 +853,11 @@ def _ellipsi_robusti(pts, kierrokset=4, raja=0.02):
     return e
 
 
+def _hallin_varahaut():
+    """Renkaiden haun lisavarat (kaksi puolikasta, muu sininen kohde, peitetty nappi) vain muissa kuin oletusasettelussa (Turku): Hyvinkaan kalibroinnit pysyvat ennallaan."""
+    return ASETTELU.get("nimi", "oletus") != "oletus"
+
+
 def sininen_sateittain(blue_mask):
     """Sinisen renkaan ulko- ja sisaellipsi, kun rengas on maskissa katki (kulunut kohta, jossa sininen nakyy harmaana).
     Suurimman sinisen komponentin (tai kahden suurimman: rengas kahtena puolikkaana) pikseleihin sovitettu ellipsi antaa keskipisteen ja muodon; siita lahtee RENGAS_SADE_N
@@ -865,7 +870,7 @@ def sininen_sateittain(blue_mask):
     paras = _sateittain(lab == jarj[0])
     # Rengas voi katketa kahdesta kohdasta kahdeksi puolikkaaksi (Turku 720p: kivia renkaan reunalla ja varjo toisella puolella): suurin komponentti on silloin vain
     # puolikas, ja sen ellipsi on vaara. Kokeillaan myos kahden suurimman yhdistelmaa (jos toinen on vahintaan RENGAS_PUOLIKAS_MIN suurimmasta) ja valitaan kattavampi.
-    if n > 2 and stats[jarj[1], cv2.CC_STAT_AREA] >= RENGAS_PUOLIKAS_MIN * stats[jarj[0], cv2.CC_STAT_AREA]:
+    if _hallin_varahaut() and n > 2 and stats[jarj[1], cv2.CC_STAT_AREA] >= RENGAS_PUOLIKAS_MIN * stats[jarj[0], cv2.CC_STAT_AREA]:
         kaksi = _sateittain((lab == jarj[0]) | (lab == jarj[1]))
         if kaksi[3] > paras[3]:
             paras = kaksi
@@ -943,7 +948,7 @@ def _punainen_rengas(frame, b_out):
     cv2.ellipse(inside, b_out, 255, -1)
     red_mask = cv2.bitwise_and(kp.create_red_mask(frame), inside)
     r_out, r_in = kp.find_house_pair(red_mask, kp.NEAR_RED_MIN_AREA, kp.NEAR_RED_MIN_RATIO, kp.NEAR_RED_MIN_SIZE_RATIO)
-    if r_out is not None and max(r_out[1]) < PUN_SIN_MIN_SUHDE * max(b_out[1]):
+    if _hallin_varahaut() and r_out is not None and max(r_out[1]) < PUN_SIN_MIN_SUHDE * max(b_out[1]):
         return None, None                         # liian pieni (oikea ~0,33): ei punainen rengas vaan jokin muu punainen (tulostaulun ruutu)
     return r_out, r_in
 
@@ -954,7 +959,7 @@ def etsi_renkaat(frame):
     syyt = []
     for nimi, maski in (("tavallinen", kp.create_blue_mask), ("haalea", sininen_matala_maski)):
         bm = maski(frame)
-        for _yritys in range(RENGAS_MUU_SININEN_N + 1):
+        for _yritys in range(RENGAS_MUU_SININEN_N + 1 if _hallin_varahaut() else 1):
             b_out, b_in, _m, huom = _sininen_rengas(bm)
             if b_out is None:
                 break
@@ -969,7 +974,7 @@ def etsi_renkaat(frame):
         if b_out is None:
             syyt.append(f"{nimi} maski: sinista ei loytynyt saateittainkaan ({huom})")
             continue
-        if r_out is not None and r_in is None:
+        if _hallin_varahaut() and r_out is not None and r_in is None:
             # Nappi kiven alla (Turku 720p: moodikuvassa kivi napin paalla koko 2 min): punaisessa ei ole reikaa. Napin ellipsi punaisen ulkoellipsista mittasuhteella
             # (alkuarvo; tarkennus hakee napin reunan kuvasta ja ohittaa peitetyt kohdat).
             (cx, cy), (w, h), a = r_out
