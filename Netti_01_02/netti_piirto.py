@@ -49,7 +49,7 @@ LISA_KOKO = 0.42 * TEKSTI_SKAALA         # pieni harmaa lisateksti rivin perassa
 KELLO_Y = 200                            # joukkueiden kellon laatikko: kuvan keskella mainosgrafiikan (LeaseDeal / Hyvinkaan Liikenne, alareuna y ~ 193) alla (vaakasuunnassa keskitetty)
 KELLO_LEVEYS = round(270 * TEKSTI_SKAALA)    # laatikon vahimmaisleveys
 PANEELI_OTSIKKO_KOKO = 0.62 * TEKSTI_SKAALA
-KESKI_Y = 6                              # asettelu "alakartat" (Turku): heiton paneeli keskelle ylos puoliskojen valiin (valkoinen kiila: 394 px leveä, y < 275; sivussa paneeli peittaisi pesan) ...
+KESKI_Y = 6                              # muu kuin oletusasettelu (Turku): heiton paneeli keskelle ylos puoliskojen valiin (valkoinen kiila: 394 px leveä, y < 275; sivussa paneeli peittaisi pesan) ...
 KESKI_KELLO_Y = KESKI_Y + PANEELI_KORKEUS_MAX + 6     # ... kello sen alle, viive kellon alle
 
 _KIRJAIN_PERUS = {"ä": "a", "ö": "o", "å": "a", "Ä": "A", "Ö": "O", "Å": "A"}
@@ -407,8 +407,8 @@ class Piirtaja:
 
     @staticmethod
     def _keskella():
-        """Asettelu "alakartat" (Turku): paneeli ja kello keskella puoliskojen valissa."""
-        return kn.ASETTELU.get("nimi") == "alakartat"
+        """Muu kuin oletusasettelu (Turku "alakartat", pesista tunnistettu "pesat"): puoliskot koko korkeudelta, joten paneeli ja kello keskella puoliskojen valissa."""
+        return kn.ASETTELU.get("nimi", "oletus") != "oletus"
 
     @staticmethod
     def _keski_x(leveys):

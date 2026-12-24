@@ -764,6 +764,74 @@ def testaa_viivat_napin_kautta():
              kn._suorien_kulma(t_a, kn.t_akselilta(el)) < 0.1 and kp.point_line_distance(nappi, c_a) < 0.5 and "vinossa" in ulos.getvalue(), ulos.getvalue().strip())
 
 
+def testaa_asettelu_pesista():
+    """Asettelu ilman pesakarttoja pesien paikasta (Turku Ahrenberg-lahetys: ei karttoja, oletusasettelu ja Hyvinkaan kiviprofiili -> ei heittoja). Ylakulmien kartat = Hyvinkaa (oletus
+    ennallaan), alakulmien = Turku (alakartat ennallaan); laventelipesa -> Turun kiviprofiili."""
+    print("\n== asettelu pesista ==")
+    import cv2
+    import kalibrointi_netti as kn
+    import netti_piirto as npi
+    rng = np.random.default_rng(3)
+
+    def vari(h, s_, v):
+        return tuple(int(c) for c in cv2.cvtColor(np.uint8([[[h, s_, v]]]), cv2.COLOR_HSV2BGR)[0, 0])
+
+    def ruutu(sininen=(120, 75, 175), keskus_y=300, ylakartat=False, alakartat=False, oikea_pesa=True):
+        r = np.clip(np.array([225.0, 222.0, 220.0]) + rng.normal(0.0, 2.0, (1080, 1920, 1)), 0, 255).astype(np.uint8)
+        jaa = (225, 222, 220)
+        for cx in (480, 1440) if oikea_pesa else (480,):
+            for (aw, ah), c in (((420, 110), vari(*sininen)), ((280, 73), jaa), ((140, 37), (40, 40, 200)), ((36, 10), jaa)):
+                cv2.ellipse(r, ((cx, keskus_y), (aw, ah), 0.0), c, -1)
+        for kyll, (y0, y1) in ((ylakartat, (0, 150)), (alakartat, (780, 1080))):
+            if kyll:
+                for x0 in (0, 1920 - 205):
+                    cv2.rectangle(r, (x0, y0), (x0 + 205, y1), (200, 120, 30), -1)
+        return r
+
+    def tunnista(*a, lisa=None, **k):
+        return kn.tunnista_asettelu([ruutu(*a, **k) for _ in range(3)], lisaruudut=lisa)
+
+    t = tunnista()
+    tarkista("laventelipesat ilman karttoja -> pesat, puoliskot koko korkeudelta saumasta (960), Turun kiviprofiili",
+             t["nimi"] == "pesat" and t["puolet"] == {"vasen": (0, 0, 960, 1080), "oikea": (960, 0, 960, 1080)} and t.get("profiili") == "turku" and not any(t["peitteet"].values()), t)
+    t = tunnista(sininen=(108, 130, 160))
+    tarkista("Hyvinkaan sininen pesa ilman karttoja -> pesat ilman kiviprofiilia", t["nimi"] == "pesat" and t.get("profiili") is None, t)
+    tarkista("ylakulmien pesakartat (Hyvinkaa) -> oletus ennallaan", tunnista(ylakartat=True)["puolet"] == kn.OLETUS_PUOLET and tunnista(ylakartat=True)["nimi"] == "oletus")
+    tarkista("alakulmien pesakartat (Turku) -> alakartat ennallaan", tunnista(alakartat=True)["nimi"] == "alakartat")
+    tarkista("pesa ruudun alaosassa (kierto olettaa pesan ylhaalla) -> oletus", tunnista(keskus_y=820)["nimi"] == "oletus")
+    kutsut = []
+
+    def lisa():
+        kutsut.append(1)
+        return [ruutu() for _ in range(2)]
+    t = tunnista(oikea_pesa=False, lisa=lisa)
+    tarkista("toisen puoliskon pesa puuttuu alusta: lisaruudut luetaan ja pesat loytyy niista", t["nimi"] == "pesat" and kutsut == [1], t)
+    tarkista("ilman pesaa ja lisaruutuja -> oletus", tunnista(oikea_pesa=False)["nimi"] == "oletus")
+    tarkista("ylakartat: lisaruutuja ei lueta (Hyvinkaan kalibrointi ei hidastu)", tunnista(ylakartat=True, oikea_pesa=False, lisa=lisa)["nimi"] == "oletus" and kutsut == [1])
+
+    alk = (dict(kn.PUOLET), dict(kn.PERIAPISTEET), {p: list(v) for p, v in kn.PEITTEET.items()}, dict(kn.ASETTELU))
+    try:
+        t = tunnista()
+        kn.aseta_asettelu(t["nimi"], t["puolet"], t["periapisteet"], t["peitteet"], t.get("profiili"))
+        j = kn.asettelu_jsoniin("vasen")
+        tarkista("pesat + laventeli: kalibrointiin Turun kiviasetukset ja profiilin nimi", j.get("kivi") == kn.ASETTELU_KIVI["turku"] and j.get("profiili") == "turku" and j["asettelu"] == "pesat", j)
+        tarkista("pesat: paneeli ja kello keskella puoliskojen valissa (kuten Turun alakartat)", npi.Piirtaja._keskella())
+        kn.aseta_asettelu("alakartat", {"vasen": (0, 0, 995, 1080)})
+        j = kn.asettelu_jsoniin("vasen")
+        tarkista("alakartat (vanhat kalibroinnit ilman profiilia): Turun kiviasetukset kuten ennen", j.get("kivi") == kn.ASETTELU_KIVI["turku"])
+        kn.asettelu_jsonista({"puoli": "vasen", "rajaus_xywh": [0, 0, 939, 1080], "asettelu": "pesat", "profiili": "turku"})
+        tarkista("asettelu_jsonista: profiili palautuu", kn.kiviprofiilin_nimi() == "turku")
+        kn.aseta_asettelu("oletus", dict(kn.OLETUS_PUOLET))
+        j = kn.asettelu_jsoniin("vasen")
+        tarkista("oletus (Hyvinkaa): ei kiviasetuksia eika profiilia, paneeli vasemmalla", "kivi" not in j and "profiili" not in j and not npi.Piirtaja._keskella(), j)
+    finally:
+        kn.PUOLET.update(alk[0])
+        kn.PERIAPISTEET.update(alk[1])
+        kn.PEITTEET.update(alk[2])
+        kn.ASETTELU.clear()
+        kn.ASETTELU.update(alk[3])
+
+
 def testaa_hackin_tausta():
     print("kalibrointi_netti: moodikuva ruuduista, joissa kaikki hackit tyhjia (tarkistus 1 s valein, ruudut jaksojen keskelta 5 s valein), live-virran luku")
     import contextlib
@@ -836,6 +904,9 @@ def testaa_hackin_tausta():
         def lue_ajoin(self, t0, t1, kasittele, vali_s=kn.TAUSTA_VALI_S):
             self.kutsut.append((t0, t1))
             return [(t, kasittele(t, ruutu_ajassa(t, **self.video))) for t in kn._aikasarja(t0, t1, vali_s)]
+
+        def lue(self, t0, t1, kasittele, vali_s=kn.TAUSTA_VALI_S):          # asettelun tunnistus (kalibroi): ei kirjata kutsuihin
+            return [kasittele(ruutu_ajassa(t, **self.video)) for t in kn._aikasarja(t0, t1, vali_s)]
 
     def alkuun(**video):
         """Kuten kalibroi: alun ruudut 1 s valein JPEG-pakattuina, moodikuvat 5 s:n ruuduista (kalibroinnin moodikuva)."""
@@ -4369,7 +4440,7 @@ def testaa_aloitus():
 
 
 def main():
-    for t in (testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_aloitus, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_kalibroinnin_tarkistus, testaa_kalibroinnin_uskottavuus, testaa_viivat_napin_kautta, testaa_videon_luku, testaa_hackin_tausta, testaa_painotettu_moodikuva, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
+    for t in (testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_aloitus, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_kalibroinnin_tarkistus, testaa_kalibroinnin_uskottavuus, testaa_viivat_napin_kautta, testaa_asettelu_pesista, testaa_videon_luku, testaa_hackin_tausta, testaa_painotettu_moodikuva, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
         t()
     print()
     if VIRHEITA:

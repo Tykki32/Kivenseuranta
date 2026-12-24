@@ -22,6 +22,8 @@ Menetelma:
     hogline Y = 640. Viivapisteet haetaan joka kierroksella nykyisen mallin ennustamasta paikasta (tumma harju).
  4) top-down-kuva ja tarkistuskuva (ympyrat ja viivat paalle).
 """
+import contextlib
+import io
 import json
 import math
 import types
@@ -51,7 +53,7 @@ OLETUS_PUOLET = dict(PUOLET)
 PERIAPISTE_PUOLISKOSSA = (480.0, 540.0)
 PERIAPISTEET = {p: PERIAPISTE_PUOLISKOSSA for p in PUOLET}      # puoliskon (x, y) puoliskon vasemmasta reunasta ja ruudun ylareunasta (asettelu voi muuttaa)
 PEITTEET = {p: [] for p in PUOLET}         # TV-grafiikka radan paalla (x0, y0, x1, y1 alkuperaisessa ruudussa): ei rataa (kalibrointi ei etsi siita, seuranta ei kaista sita)
-ASETTELU = {"nimi": "oletus"}
+ASETTELU = {"nimi": "oletus", "profiili": None}     # profiili: hallin kiviprofiili (ASETTELU_KIVI); None = asettelun oletus (ASETTELUN_PROFIILI)
 
 
 def periapiste(puoli):
@@ -71,15 +73,28 @@ ALAKARTTA_PEITE = (0.13, 0.70)        # pesakartan peite: leveys ja ylareuna ruu
 SAUMA_HAKU = (760, 1160)              # puoliskojen sauma haetaan talta valilta (px): jaan uurteiden kallistus vaihtuu saumassa (kumpikin kamera nakee radan eri kulmasta)
 SAUMA_IKKUNA = 40
 SAUMA_MIN_ERO = 60.0                  # kallistuksen ero vahintaan (Turku 137-684); muuten sauma keskella (960)
+# Hyvinkaan lahetyksessa pesakartat ovat YLAkulmissa (oletusrajauksen ylapuolella): sinisen osuus kummassakin ylakulmassa 0,24-0,28 (21 videota), Turussa 0,00-0,09.
+YLAKARTTA_ALUE = (0.11, 0.15)         # ylakulman tutkittava alue: leveys ja alareuna ruudun osuutena
+YLAKARTTA_SININEN_MIN = 0.15
+# Ilman pesakarttoja (Turku Ahrenberg-lahetys 10/2026: ei karttoja, kauempaa kuvattu, sauma 939 px) puoliskot haetaan pesista (_pesista): kummankin puoliskon koko korkeudelta
+# loytyy pesa (sininen ja sen sisalla punainen rengas), joka on riittavan iso (TV-grafiikan pesakartta ~0,14 puoliskon leveydesta), kokonaan puoliskossa ja ruudun ylaosassa
+# (puoliskon kierto vastapaivaan olettaa pesan ylhaalla ja radan alaspain). Muuten oletusasettelu kuten ennen.
+PESA_LEVEYS_MIN = 0.2                 # sinisen ulkorenkaan leveys vahintaan tama osuus puoliskon leveydesta (Turku 0,43-0,54, Hyvinkaa 0,58-0,78)
+PESA_KESKUS_Y_MAX = 0.6               # pesan keskipiste ruudun ylimmassa 60 %:ssa (Turku y 228-339, Hyvinkaa 492 / 1080)
+PESA_REUNAVARA_PX = 4                 # pesa kokonaan puoliskon sisalla (sauma ei leikkaa sita)
+# Hallin kiviprofiili pesan varista: Turun pesan sininen on laventelia (sinisen renkaan HSV-savyn mediaani 115-121: N6, bLgm, Ahrenberg), Hyvinkaan sininen 107-109 (6 videota);
+# kylläisyys ei erota (Turku 61-106, Hyvinkaa 93-139). Laventelipesan hallin kivet ja kahvat ovat Turun kivia (ASETTELU_KIVI["turku"]).
+LAVENTELI_PESA_H_MIN = 113
 
 
-def aseta_asettelu(nimi, puolet, periapisteet=None, peitteet=None):
-    """Puoliskojen rajaus (ja periapiste puoliskossa, TV-grafiikan peitteet) tasta eteenpain: muuttaa PUOLET-sanakirjaa paikallaan (muut moduulit lukevat kn.PUOLET)."""
+def aseta_asettelu(nimi, puolet, periapisteet=None, peitteet=None, profiili=None):
+    """Puoliskojen rajaus (ja periapiste puoliskossa, TV-grafiikan peitteet, hallin kiviprofiili) tasta eteenpain: muuttaa PUOLET-sanakirjaa paikallaan (muut moduulit lukevat kn.PUOLET)."""
     for p, r in puolet.items():
         PUOLET[p] = tuple(int(v) for v in r)
         PERIAPISTEET[p] = tuple(float(v) for v in (periapisteet or {}).get(p, PERIAPISTE_PUOLISKOSSA))
         PEITTEET[p] = [tuple(int(v) for v in q) for q in (peitteet or {}).get(p, [])]
     ASETTELU["nimi"] = nimi
+    ASETTELU["profiili"] = profiili
 
 
 def asettelu_jsonista(d):
@@ -87,23 +102,36 @@ def asettelu_jsonista(d):
     p = d.get("puoli")
     if p is None or "rajaus_xywh" not in d:
         return
-    aseta_asettelu(d.get("asettelu", "oletus"), {p: d["rajaus_xywh"]}, {p: d.get("periapiste_puoliskossa", PERIAPISTE_PUOLISKOSSA)}, {p: d.get("peitteet", [])})
+    aseta_asettelu(d.get("asettelu", "oletus"), {p: d["rajaus_xywh"]}, {p: d.get("periapiste_puoliskossa", PERIAPISTE_PUOLISKOSSA)}, {p: d.get("peitteet", [])}, d.get("profiili"))
 
 
-# Asettelun (= hallin lahetyksen) kiven variasetukset seurannalle (kivi_netti.kivi_asetus): Turun (alakartat) kivien graniitti nakyy matalalta kameralta lahes mustana
+# Hallin kiven variasetukset seurannalle (kivi_netti.kivi_asetus): Turun kivien graniitti nakyy matalalta kameralta lahes mustana
 # (graniitti / jaa ~0,3 eika ~0,54 kuten Hyvinkaalla), joten graniitiksi kelpaavat tummemmat pikselit; kahvan sentroidi on ~13 cm korkeudella (B-sovitukseen verrattuna), ei 15 cm.
 ASETTELU_KIVI = {
-    "alakartat": {"graniitti_suhde": [0.30, 0.30, 0.30], "g_vmin": 25, "alfa_vmin": 20, "l_tumma": 10.0, "kahva_z": 13.0,
+    "turku": {"graniitti_suhde": [0.30, 0.30, 0.30], "g_vmin": 25, "alfa_vmin": 20, "l_tumma": 10.0, "kahva_z": 13.0,
                   "punainen_kirkas_smin": 140, "g_kroma_max": 45, "lahto_tarkennus": True, "kierre_radasta": True, "kahva_tumma": True, "kahva_palkki": [6.0, 24.0, 3.0], "kauko_kiihtyy_k": 20},
 }
 
 
+ASETTELUN_PROFIILI = {"alakartat": "turku"}          # asettelun oletusprofiili, ellei tunnistus anna omaa (pesat: pesan varista)
+
+
+def kiviprofiilin_nimi():
+    return ASETTELU.get("profiili") or ASETTELUN_PROFIILI.get(ASETTELU["nimi"])
+
+
+def kiviprofiili():
+    """Nykyisen asettelun hallin kiven variasetukset (tyhja = Hyvinkaan oletukset)."""
+    return ASETTELU_KIVI.get(kiviprofiilin_nimi(), {})
+
+
 def asettelu_jsoniin(puoli):
-    """kalibrointi_<puoli>.json:iin tallennettavat asettelun kentat (ja asettelun kiviasetukset, jos niita on)."""
+    """kalibrointi_<puoli>.json:iin tallennettavat asettelun kentat (ja hallin kiviasetukset, jos niita on)."""
     d = {"rajaus_xywh": list(PUOLET[puoli]), "asettelu": ASETTELU["nimi"], "periapiste_puoliskossa": list(PERIAPISTEET[puoli]),
          "peitteet": [list(q) for q in PEITTEET[puoli]]}
-    if ASETTELU["nimi"] in ASETTELU_KIVI:
-        d["kivi"] = dict(ASETTELU_KIVI[ASETTELU["nimi"]])
+    if kiviprofiili():
+        d["kivi"] = dict(kiviprofiili())
+        d["profiili"] = kiviprofiilin_nimi()
     return d
 
 
@@ -128,18 +156,72 @@ def _sauma(ruudut):
     return int(np.median(arvot)) if arvot else None
 
 
-def tunnista_asettelu(ruudut):
-    """Asettelu ruuduista (1920 x 1080, muutama ruutu videon alusta): dict(nimi, puolet, periapisteet, peitteet). Pesakartat alakulmissa -> "alakartat" (Turku): puoliskot koko
-    korkeudelta (pesa ja hack ylhaalla), sauma kuvasta, pesakartat peitteiksi. Muuten oletus (Hyvinkaa)."""
+def _uskottava_pesa(k, w, h):
+    """Pesan renkaat (etsi_renkaat) puoliskon kierretysta kuvasta k (puolisko w x h ruudussa), jos pesa on uskottava (PESA_*), muuten None."""
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            e = etsi_renkaat(k)
+    except RuntimeError:
+        return None
+    pts = _ellipse_points(e["sin_ulko"])          # kierretty kuva: x = ruudun y, y = (w - 1) - puoliskon x
+    ys, xs = pts[:, 0], (w - 1) - pts[:, 1]
+    if (xs.max() - xs.min() < PESA_LEVEYS_MIN * w or ys.mean() > PESA_KESKUS_Y_MAX * h or xs.min() < PESA_REUNAVARA_PX or xs.max() > w - 1 - PESA_REUNAVARA_PX
+            or ys.min() < 0):
+        return None
+    return e
+
+
+def _pesista(ruudut):
+    """Asettelu "pesat" pesien paikasta (ei TV-grafiikkaa, jonka mukaan rajata): puoliskot koko korkeudelta saumasta (_sauma, muuten keskelta), kun kummastakin puoliskosta loytyy
+    pesa (etsi_renkaat puoliskojen mediaanikuvasta) ja se on uskottava (PESA_*). Hallin kiviprofiili pesan sinisen savysta (LAVENTELI_PESA_H_MIN). Muuten None."""
+    med = np.median(np.stack(ruudut, axis=0), axis=0).astype(np.uint8)
+    x = _sauma(ruudut) or 960
+    puolet = {"vasen": (0, 0, x, 1080), "oikea": (x, 0, 1920 - x, 1080)}
+    laventeli = []
+    alk = ASETTELU["nimi"]
+    ASETTELU["nimi"] = "pesat"                        # renkaan haun varahaut (kuten muissa kuin oletusasettelussa)
+    try:
+        for p, (x0, y0, w, h) in puolet.items():
+            # Mediaanikuva ensin; ellei pesaa loydy (pelaajia pesalla koko alun ajan), yksittaiset ruudut (pelaajat liikkuvat: jossakin ruudussa rengas on ehjempi).
+            for kuva in [med] + list(ruudut):
+                k = cv2.rotate(np.ascontiguousarray(kuva[y0:y0 + h, x0:x0 + w]), cv2.ROTATE_90_COUNTERCLOCKWISE)
+                e = _uskottava_pesa(k, w, h)
+                if e is not None:
+                    break
+            if e is None:
+                return None
+            rengas = np.zeros(k.shape[:2], np.uint8)
+            cv2.ellipse(rengas, e["sin_ulko"], 255, -1)
+            cv2.ellipse(rengas, e["sin_sisa"], 0, -1)
+            savy = cv2.cvtColor(k, cv2.COLOR_BGR2HSV)[..., 0][cv2.erode(rengas, np.ones((5, 5), np.uint8)) > 0]
+            laventeli.append(len(savy) > 0 and float(np.median(savy)) >= LAVENTELI_PESA_H_MIN)
+    finally:
+        ASETTELU["nimi"] = alk
+    return dict(nimi="pesat", puolet=puolet, periapisteet={"vasen": (x / 2.0, 540.0), "oikea": ((1920 - x) / 2.0, 540.0)}, peitteet={},
+                profiili="turku" if all(laventeli) else None)
+
+
+def tunnista_asettelu(ruudut, lisaruudut=None):
+    """Asettelu ruuduista (1920 x 1080, muutama ruutu videon alusta): dict(nimi, puolet, periapisteet, peitteet[, profiili]). Pesakartat alakulmissa -> "alakartat" (Turku): puoliskot
+    koko korkeudelta (pesa ja hack ylhaalla), sauma kuvasta, pesakartat peitteiksi. Pesakartat ylakulmissa -> oletus (Hyvinkaa). Ei karttoja -> puoliskot pesista ("pesat",
+    _pesista; ellei pesia loydy alun ruuduista, lisaruudut() antaa lisaa ruutuja pidemmalta), ellei pesia loydy -> oletus."""
     ruudut = [normalisoi(r) for r in ruudut if r is not None]
     if not ruudut:
         return dict(nimi="oletus", puolet=dict(OLETUS_PUOLET), periapisteet={}, peitteet={})
-    kulmat = []
+    kulmat, ylakulmat = [], []
     for r in ruudut:
         b = kp.create_blue_mask(r) > 0
         lv, yl = int(ALAKARTTA_ALUE[0] * 1920), int(ALAKARTTA_ALUE[1] * 1080)
         kulmat.append(min(b[yl:, :lv].mean(), b[yl:, 1920 - lv:].mean()))
+        lv, yl = int(YLAKARTTA_ALUE[0] * 1920), int(YLAKARTTA_ALUE[1] * 1080)
+        ylakulmat.append(min(b[:yl, :lv].mean(), b[:yl, 1920 - lv:].mean()))
     if np.median(kulmat) < ALAKARTTA_SININEN_MIN:
+        if np.median(ylakulmat) < YLAKARTTA_SININEN_MIN:
+            pesat = _pesista(ruudut)
+            if pesat is None and lisaruudut is not None:           # pelaajia pesalla koko alun ajan: ruutuja pidemmalta
+                pesat = _pesista(ruudut + [normalisoi(r) for r in lisaruudut() if r is not None])
+            if pesat is not None:
+                return pesat
         return dict(nimi="oletus", puolet=dict(OLETUS_PUOLET), periapisteet={}, peitteet={})
     x = _sauma(ruudut) or 960
     lv, yl = int(ALAKARTTA_PEITE[0] * 1920), int(ALAKARTTA_PEITE[1] * 1080)
@@ -225,6 +307,8 @@ TAUSTA_JATKO_S = 30.0               # ... ja ellei ruutuja ole tarpeeksi, luetaa
 TAUSTA_MAX_S = 600.0                # ... enintaan tahan asti (s alusta)
 ASETTELU_RUUDUT_S = 10.0            # asettelu (tunnista_asettelu) tunnistetaan videon alun ruuduista: 0 ... ASETTELU_RUUDUT_S s ...
 ASETTELU_VALI_S = 2.0               # ... nain valein
+ASETTELU_LISA_S = 60.0              # ilman pesakarttoja, ellei pesia loydy alusta: ruutuja lisaa ASETTELU_RUUDUT_S ... ASETTELU_LISA_S s ...
+ASETTELU_LISA_VALI_S = 5.0          # ... nain valein
 HACK_TARKISTUS_S = 1.0              # hackien tyhjyys tarkistetaan nain usein (s): 5 s:n valein Julkusen 10 minuutista loytyi 4 ruutua, joissa molemmat hackit tyhjia, 1 s:n valein 21 s
 HACK_TAUSTA_X_CM = (-55.0, 55.0)    # hackin ymparisto: lepaava kivi on jalkatukien (keskikohdat +-15 cm) edessa, keskikohta |X| <~ 40 cm + sade 14,5 cm (seurannan hakualue
                                     # netti_seuranta.HACK_X +-75 on vain hakualue; leveampi laatikko ottaisi mukaan sivulla seisovat ja sailytetyt kivet) ...
@@ -417,7 +501,7 @@ def _kahvat(kuva, min_px):
     import kivi_netti as kv                                # kivi_netti tuo taman moduulin: tuonti vasta tarvittaessa
     out = []
     for vari in ("keltainen", "punainen"):
-        m = cv2.morphologyEx(kv.kahva_maski(kuva, vari, types.SimpleNamespace(kivi=ASETTELU_KIVI.get(ASETTELU["nimi"], {}))), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+        m = cv2.morphologyEx(kv.kahva_maski(kuva, vari, types.SimpleNamespace(kivi=kiviprofiili())), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
         n, _, st, _ = cv2.connectedComponentsWithStats(m)
         out += [(vari, int(st[k, cv2.CC_STAT_AREA])) for k in range(1, n) if st[k, cv2.CC_STAT_AREA] >= min_px]
     return out
@@ -723,11 +807,13 @@ def kalibroi(lukija, ulos, puolet=("vasen", "oikea"), k1_vapaa=True, koko_video=
     takaraja: ks. puhdista_tausta."""
     puolet = tuple(puolet)
     t0 = time.time()
-    asettelu = tunnista_asettelu(lukija.lue(0.0, ASETTELU_RUUDUT_S, lambda ruutu: ruutu, vali_s=ASETTELU_VALI_S))
-    aseta_asettelu(asettelu["nimi"], asettelu["puolet"], asettelu["periapisteet"], asettelu["peitteet"])
+    # Lisaruudut vain haettavasta lahteesta: live-virrassa luku eteenpain siirtaisi seuraavan luvun (alusta) ruudut minuutin verran ja moodikuvan ruudut kasautuisivat.
+    lisa = (lambda: lukija.lue(ASETTELU_RUUDUT_S, ASETTELU_LISA_S, lambda ruutu: ruutu, vali_s=ASETTELU_LISA_VALI_S)) if getattr(lukija, "haettava", False) else None
+    asettelu = tunnista_asettelu(lukija.lue(0.0, ASETTELU_RUUDUT_S, lambda ruutu: ruutu, vali_s=ASETTELU_VALI_S), lisaruudut=lisa)
+    aseta_asettelu(asettelu["nimi"], asettelu["puolet"], asettelu["periapisteet"], asettelu["peitteet"], asettelu.get("profiili"))
     if asettelu["nimi"] != "oletus":
         tulosta(f"asettelu: {asettelu['nimi']} (puoliskot " + ", ".join(f"{p} x {PUOLET[p][0]}...{PUOLET[p][0] + PUOLET[p][2]}, y {PUOLET[p][1]}...{PUOLET[p][1] + PUOLET[p][3]}" for p in puolet)
-                + f"; TV-grafiikkaa peitetty {sum(len(PEITTEET[p]) for p in puolet)} aluetta)")
+                + f"; TV-grafiikkaa peitetty {sum(len(PEITTEET[p]) for p in puolet)} aluetta" + (f"; kiviprofiili {kiviprofiilin_nimi()}" if kiviprofiilin_nimi() else "") + ")")
     rajaukset = [PUOLET[p] for p in puolet]
     if koko_video:
         ruudut = lukija.lue_koko(koko_video, lambda fr: [fr[y:y + h, x:x + w] for x, y, w, h in rajaukset])
