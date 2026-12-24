@@ -107,6 +107,7 @@ def kulmakayrat(cam, ast, vari, havainnot, t_irr, muoto, t0=0.0, y_max=Y_MAX_UUS
     sigma = mallin kuvasumeus (px; oletus ast['sigma_px'])"""
     N, W = km.N, ko.W
     z0 = ast["z0_cm"]
+    tumma = bool(kv.kivi_asetus(cam, "kahva_tumma", False))
     kev = km.Kevyt(cam)
     mal = ko.Malli(cam, z0, ast["sigma_px"] if sigma is None else sigma)
     h_, ell_, w_ = muoto
@@ -134,6 +135,12 @@ def kulmakayrat(cam, ast, vari, havainnot, t_irr, muoto, t0=0.0, y_max=Y_MAX_UUS
         if hh is None:
             continue
         p, w0 = hh[0], hh[1] > 0.5
+        kansi = None
+        if tumma:                                                          # Turku: harmaa / musta kahva kannen reunan yli (km.palkki_kannella)
+            hk = km.palkki_kannella(c, mode, vari)
+            if hk is None:
+                continue
+            p, w0, kansi = hk[0], hk[1] > 0.5, hk[2]
         poly = km.soikio_kuvaan(cam, Xd, Yd, z0, ast["A_cm"], ast["B_cm"])
         disc = np.zeros((N, N), np.uint8)
         cv2.fillConvexPoly(disc, np.round((poly - np.array([x0, y0]) + 0.5) * 16).astype(np.int32), 1, cv2.LINE_8, 4)
@@ -144,7 +151,7 @@ def kulmakayrat(cam, ast, vari, havainnot, t_irr, muoto, t0=0.0, y_max=Y_MAX_UUS
         iu0, iv0 = iu - W, iv - W
         roi = np.zeros((2 * W, 2 * W), bool)
         roi[W - ko.DY_MAX:W + ko.DY_MAX, W + ko.DX_MIN:W + ko.DX_MAX] = True
-        roi &= ~disc[iv0:iv0 + 2 * W, iu0:iu0 + 2 * W]
+        roi &= ~(disc if kansi is None else kansi)[iv0:iv0 + 2 * W, iu0:iu0 + 2 * W]   # Turku: kannen ulkopuolelle ulottuva kahvan osa (kansi pois kuten Hyvinkaan kiekko)
         kelvoton = roi & ~w0[iv0:iv0 + 2 * W, iu0:iu0 + 2 * W]
         pp_kartta = p[iv0:iv0 + 2 * W, iu0:iu0 + 2 * W].astype(np.float32)
         d = dict(Xd=Xd, Yd=Yd, ox=x0 + iu0, oy=y0 + iv0)

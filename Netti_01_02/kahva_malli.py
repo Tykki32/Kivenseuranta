@@ -103,6 +103,44 @@ def havainto(crop, mode, vari):
     return p, (~ei_valia).astype(np.float32), kontrasti
 
 
+PALKKI_ERO_R0 = 8.0        # Turku (kahva_tumma): kahvan peitto p kasvaa, kun pikselin etaisyys (Lab) taustan ja kannen varin valisesta janasta ylittaa taman ...
+PALKKI_ERO_RS = 20.0       # ... ja on 1, kun etaisyys on R0 + RS
+
+
+def palkki_kannella(crop, mode, vari):
+    """Hallin kiviprofiili kahva_tumma (Turku): kiven koko ylapinnan peittaa varillinen kansi, ja kahva on harmaa / musta varsi, joka ulottuu kannen reunan yli (Hyvinkaalla kahva on
+    kannen varista muovia). Kahvan peitto p (0..1) on pikselin etaisyys (Lab) janasta tausta (moodikuva) - kannen vari: jaa, kansi ja niiden sekoitus (kannen sumea reuna) antavat
+    p = 0, harmaa / tumma kahva p > 0. Palauttaa (p, w0, kansi) tai None: w0 = kelvolliset pikselit (iho pois kuten havainto), kansi = kannen alue (kannen varillisen komponentin
+    kupera peite, 1 px laajennettu), joka poistetaan kahvan sovitusalueelta kuten Hyvinkaan kiekko."""
+    lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).astype(np.float32)
+    lm = cv2.cvtColor(mode, cv2.COLOR_BGR2LAB).astype(np.float32)
+    L, Lm = lab[..., 0] * (100.0 / 255.0), lm[..., 0] * (100.0 / 255.0)
+    a, b = lab[..., 1] - 128.0, lab[..., 2] - 128.0
+    am, bm = lm[..., 1] - 128.0, lm[..., 2] - 128.0
+    if vari == "keltainen":
+        karkea = ((b - bm) >= 14) & (a <= 10)
+        iho = (a > 10) & (b > 4) & ~karkea
+    else:
+        karkea = ((a - am) >= 18) & (L <= 65)
+        iho = (L > 52) & (b > 8) & (a > 8) & ~karkea
+    karkea = cv2.morphologyEx(karkea.astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    n, lab_c, st, cen = cv2.connectedComponentsWithStats(karkea)
+    ehdokkaat = [i for i in range(1, n) if st[i, 4] >= 30]
+    if not ehdokkaat:
+        return None
+    k = min(ehdokkaat, key=lambda i: np.hypot(cen[i][0] - H, cen[i][1] - H))
+    kansi = np.zeros(karkea.shape, np.uint8)
+    cv2.fillConvexPoly(kansi, cv2.convexHull(cv2.findNonZero((lab_c == k).astype(np.uint8))), 1)
+    kansi = cv2.dilate(kansi, np.ones((3, 3), np.uint8)) > 0
+    X = np.stack([L, a, b], axis=-1)
+    Bm = np.stack([Lm, am, bm], axis=-1)
+    d = np.median(X[lab_c == k], axis=0)[None, None, :] - Bm
+    t = np.clip(np.sum((X - Bm) * d, axis=-1) / np.maximum(np.sum(d * d, axis=-1), 1.0), 0.0, 1.0)
+    r = np.linalg.norm(X - (Bm + t[..., None] * d), axis=-1)
+    p = np.clip((r - PALKKI_ERO_R0) / PALKKI_ERO_RS, 0.0, 1.0).astype(np.float32)
+    return p, (~iho).astype(np.float32), kansi
+
+
 def _lin(cv, po, wv):
     """Vahvistus ja siirto (pienimman neliosumman) -> jaannos."""
     M = np.column_stack([cv, np.ones_like(cv)]) * wv[:, None]

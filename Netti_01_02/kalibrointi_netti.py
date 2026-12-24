@@ -94,7 +94,7 @@ def asettelu_jsonista(d):
 # (graniitti / jaa ~0,3 eika ~0,54 kuten Hyvinkaalla), joten graniitiksi kelpaavat tummemmat pikselit; kahvan sentroidi on ~13 cm korkeudella (B-sovitukseen verrattuna), ei 15 cm.
 ASETTELU_KIVI = {
     "alakartat": {"graniitti_suhde": [0.30, 0.30, 0.30], "g_vmin": 25, "alfa_vmin": 20, "l_tumma": 10.0, "kahva_z": 13.0,
-                  "punainen_kirkas_smin": 140, "g_kroma_max": 45, "lahto_tarkennus": True, "kierre_radasta": True},
+                  "punainen_kirkas_smin": 140, "g_kroma_max": 45, "lahto_tarkennus": True, "kierre_radasta": True, "kahva_tumma": True, "kahva_palkki": [6.0, 24.0, 3.0], "kauko_kiihtyy_k": 20},
 }
 
 

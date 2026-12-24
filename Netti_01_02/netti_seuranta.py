@@ -586,9 +586,10 @@ def kierto_laske(m, args):
     None). Palauttaa mittauksen dictin (tai dict(virhe=...))."""
     puoli, vari, havainnot, t_irr = args[:4]
     try:
+        muoto = kv.kivi_asetus(m.cam, "kahva_palkki", None)   # hallin kiviprofiilin kahvamalli (Turku: kannen yli ulottuva kahva) molemmissa paissa, muuten oletukset
         if len(args) <= 4:                                     # heittopaa: robusti posteriori kaikista ruuduista irroituksesta kuvan reunaan (netti_kierre.arvioi_posteriori)
-            return nk.arvioi_posteriori(m.cam, m.ast, vari, havainnot, t_irr)                  # heittopaan palkkimalli: netti_kierre.PALKKI_MUOTO_LAHI (kierto_muoto_*.json on vain kaukopaalle)
-        return nk.arvioi_posteriori_kauko(m.cam, m.ast, vari, havainnot, t_irr, m.kierto_muoto.get(vari), omega_ennakko=args[4])        # kaukopaa: kuten heittopaa, ruudukko tihea, heikko ennakko heittopaasta
+            return nk.arvioi_posteriori(m.cam, m.ast, vari, havainnot, t_irr, muoto)          # heittopaan palkkimalli: netti_kierre.PALKKI_MUOTO_LAHI (kierto_muoto_*.json on vain kaukopaalle)
+        return nk.arvioi_posteriori_kauko(m.cam, m.ast, vari, havainnot, t_irr, muoto or m.kierto_muoto.get(vari), omega_ennakko=args[4])        # kaukopaa: kuten heittopaa, ruudukko tihea, heikko ennakko heittopaasta
     except Exception as e:
         return dict(virhe=repr(e))
 
@@ -1264,7 +1265,7 @@ class Heittopaa(_Seuranta):
         self.kandidaatit_g = []
         self.hukka = 0
         self.heitto = Heitto(self.an.uusi_tunnus(), self.puoli, vari, lista[0][0], XY)
-        self.heitto.kierre_radasta = bool(kv.kivi_asetus(self.m.cam, "kierre_radasta", False))     # hallin asetus (Turku): kiertosuunta radasta (kierron_merkki)
+        self.heitto.kierre_radasta = bool(kv.kivi_asetus(self.m.cam, "kierre_radasta", False))     # hallin asetus (Turku): kiertosuunta radasta, ellei kuvamittaus ole varma (kierron_merkki)
         self.an.tapahtumat.append(("viritetty", self.heitto.tunnus, f, f"{self.puoli} {vari} ({XY[0]:.0f},{XY[1]:.0f})"))
 
     # ---- ARMED: kivi hack-alueella, odotetaan lahtoa --------------------------------------------------------------
@@ -2076,7 +2077,7 @@ class KaukoSeuranta(_Seuranta):
         vahva = np.array([n.kivi() for n, _ in rivit])
         peitossa = False
         poimittu = None
-        i_k = kiihtymiskohta(F, P, fps)
+        i_k = kiihtymiskohta(F, P, fps, K=int(kv.kivi_asetus(self.m.cam, "kauko_kiihtyy_k", 10)))     # hallin profiili (Turku): kaukainen pesa, paikkakohina +-8 cm -> pidempi nopeusikkuna
         if i_k is not None and i_k >= 8:                   # kohde vaihtui kesken radan: rata loppuu viimeiseen ehjaan paikkaan (kivi hidastui, ei kiihtynyt)
             poimittu = float(F[i_k])
             F, P, vahva = F[:i_k], P[:i_k], vahva[:i_k]
@@ -2216,7 +2217,7 @@ def kaukokaarto_rata(h):
 
 
 def kierron_merkki_radasta(h, kauko_kaarto=True):
-    """Kiertosuunta radasta (hallin asetus "kierre_radasta": Turun kahvoissa palkki on metallia ison varillisen kannen paalla, eika kahvan kulmamittaus erota suuntaa luotettavasti).
+    """Kiertosuunta radasta (hallin asetus "kierre_radasta"; kierron_merkki kayttaa tata, kun kahvan kuvamittaus ei ole varma: Turun kahvamittaus on Hyvinkaata kohinaisempi).
     1) kaukopaan kaarto (kaukokaarto_rata: myos ennen tormaysta / hukkaa), 2) tahtays: liukusuoran osuma kaukopaan T-viivalla |X| >= KAARTO_TAHTAYS_CM (kivi tahdataan kaarron vastaiselle
     puolelle: heittajan oikealle tahdatty kivi pyorii vastapaivaan; Hyvinkaan videoilla 74 / 74 varmaa kuvamittausta samaa mielta, myos nopeat heitot). 0, ellei kumpikaan ratkaise."""
     if kauko_kaarto:
@@ -2237,10 +2238,6 @@ def kierron_merkki(h, kauko_kaarto=True):
     suunnan aina (kauko_kaarto=False: vain kuvamittaus ja vapaan lennon kaarto, eli suunta ilman tata). Muuten kuvamittaus (omega; heittopaa ja kaukopaa), ellei se ole epavarma ja vapaan lennon kaarto
     (kaarevuus < 0: kaartaa vasemmalle = vastapaivaan) ole selva; ilman kuvamittausta selva kaarto riittaa vihjeeksi. Kaksi varmaa mittausta samaan suuntaan ratkaisevat suunnan; kaksi varmaa mittausta eri
     suuntiin (heittopaa ja kaukopaa ristiriidassa, esim. Video2 heitto 49: heittopaa myotapaivaan, kaukopaa vastapaivaan) jattavat suunnan tuntemattomaksi (0), ellei kaarto ole selva."""
-    if getattr(h, "kierre_radasta", False):
-        sr = kierron_merkki_radasta(h, kauko_kaarto)
-        if sr:
-            return sr
     if kauko_kaarto:
         sk = kaukokaarto(h)[0]
         if sk:
@@ -2252,10 +2249,16 @@ def kierron_merkki(h, kauko_kaarto=True):
         varmat = [s_ for vm, s_ in mitat if vm]
         if varmat and len(set(varmat)) == 1:
             return varmat[0]
+        sr = kierron_merkki_radasta(h, kauko_kaarto) if getattr(h, "kierre_radasta", False) else 0
+        if sr:                                             # hallin profiili (Turku): ei varmaa kuvamittausta -> suunta radasta (kaukopaan kaarto ennen tormaysta tai tahtays)
+            return sr
         s_ = 0 if varmat else mitat[0][1]                  # varmoja mittauksia on tassa vain eri suuntiin (ristiriita): suunta tuntematon; muuten ensimmainen (epavarma) mittaus
         if c is not None and abs(c) >= KAARTO_VARMA_1_CM:
             s_ = 1 if c < 0 else -1
         return s_
+    sr = kierron_merkki_radasta(h, kauko_kaarto) if getattr(h, "kierre_radasta", False) else 0
+    if sr:
+        return sr
     if c is not None and abs(c) >= KAARTO_VIHJE_1_CM:
         return 1 if c < 0 else -1
     return 0
