@@ -40,12 +40,15 @@ Y_ALKU_KAUKO = -170.0                    # linjan piirto kaukopaassa: Y' tasta .
 Y_LOPPU_KAUKO = 1100.0                   # ... tahan (cm T-viivasta)
 IRROITUSPISTE_PAKSUUS = 3
 PANEELI_PAIKKA = (284, 6)                # ylapalkin vapaa alue (x, y): ei logoa eika tulostaulua
-PANEELI_KORKEUS_MAX = 204                # 9 riviä (Merkki mukana): 12 + 21 * 9 = 201
-RIVI_PX = 21                             # paneelin riviväli
-PANEELI_KOKO = 0.56
+TEKSTI_SKAALA = 1.2                      # laatikoiden (heiton paneeli, kello, viive) tekstin koko suhteessa alkuperaiseen (1,0: rivivali 21 px); Hyvinkaalla paneeli mahtuu minikartan ja logon valiin
+RIVI_PX = round(21 * TEKSTI_SKAALA)      # paneelin riviväli
+REUNA_PX = round(12 * TEKSTI_SKAALA)     # laatikon korkeus = REUNA_PX + RIVI_PX * rivit
+PANEELI_KORKEUS_MAX = REUNA_PX + RIVI_PX * 9 + 3     # 9 riviä (Merkki mukana)
+PANEELI_KOKO = 0.56 * TEKSTI_SKAALA
+LISA_KOKO = 0.42 * TEKSTI_SKAALA         # pieni harmaa lisateksti rivin perassa
 KELLO_Y = 200                            # joukkueiden kellon laatikko: kuvan keskella mainosgrafiikan (LeaseDeal / Hyvinkaan Liikenne, alareuna y ~ 193) alla (vaakasuunnassa keskitetty)
-KELLO_LEVEYS = 270                       # laatikon vahimmaisleveys
-PANEELI_OTSIKKO_KOKO = 0.62
+KELLO_LEVEYS = round(270 * TEKSTI_SKAALA)    # laatikon vahimmaisleveys
+PANEELI_OTSIKKO_KOKO = 0.62 * TEKSTI_SKAALA
 KESKI_Y = 6                              # asettelu "alakartat" (Turku): heiton paneeli keskelle ylos puoliskojen valiin (valkoinen kiila: 394 px leveä, y < 275; sivussa paneeli peittaisi pesan) ...
 KESKI_KELLO_Y = KESKI_Y + PANEELI_KORKEUS_MAX + 6     # ... kello sen alle (kiila y 210-310 vahintaan 370 px), viive kellon alle
 
@@ -360,7 +363,7 @@ class Piirtaja:
                 cv2.circle(img, c, 7, vari, -1, cv2.LINE_AA)
 
     # ---- tietopaneeli -----------------------------------------------------------------------------------------------
-    def _paneeli_kuva(self, rivit, vlk="_paneeli_vlk", leveys_min=330, arvot_valkoisina=False):
+    def _paneeli_kuva(self, rivit, vlk="_paneeli_vlk", leveys_min=round(330 * TEKSTI_SKAALA), arvot_valkoisina=False):
         """Paneeli valmiiksi piirrettyna (tausta + teksti) ja tekstin maski: (kuva, maski). Valimuisti (attribuutti vlk): piirretaan uudelleen vain kun rivit muuttuvat.
         arvot_valkoisina: rivin otsikko ("Liuku:") rivin varilla, arvo (": " jalkeen) valkoisella (heiton paneeli; harmaa rivi pysyy harmaana)."""
         avain = (tuple(rivit), arvot_valkoisina)
@@ -370,11 +373,11 @@ class Piirtaja:
         leveys = leveys_min
         for i, (txt, vari, lisa) in enumerate(rivit):
             koko = PANEELI_OTSIKKO_KOKO if i == 0 else PANEELI_KOKO
-            leveys = max(leveys, 8 + cv2.getTextSize(txt, FONTTI, koko, 2 if i == 0 else 1)[0][0] + (90 if lisa else 0) + 12)
-        korkeus = min(PANEELI_KORKEUS_MAX, 12 + RIVI_PX * len(rivit))
+            leveys = max(leveys, 8 + cv2.getTextSize(txt, FONTTI, koko, 2 if i == 0 else 1)[0][0] + (round(90 * TEKSTI_SKAALA) if lisa else 0) + 12)
+        korkeus = min(PANEELI_KORKEUS_MAX, REUNA_PX + RIVI_PX * len(rivit))
         kuva = np.full((korkeus, leveys, 3), VARI_PANEELI, np.uint8)
         maski = np.zeros((korkeus, leveys), np.uint8)
-        y = 25
+        y = round(25 * TEKSTI_SKAALA)
         for i, (txt, vari, lisa) in enumerate(rivit):
             koko, pks = (PANEELI_OTSIKKO_KOKO, 2) if i == 0 else (PANEELI_KOKO, 1)
             osat = [(txt, vari)]
@@ -386,8 +389,8 @@ class Piirtaja:
                 teksti_fi(maski, osa, (8 + w, y), koko, 255, pks)
                 w += teksti_fi(kuva, osa, (8 + w, y), koko, v, pks)
             if lisa:
-                teksti_fi(kuva, lisa, (8 + w + 10, y), 0.42, VARI_HARMAA, 1)
-                teksti_fi(maski, lisa, (8 + w + 10, y), 0.42, 255, 1)
+                teksti_fi(kuva, lisa, (8 + w + 10, y), LISA_KOKO, VARI_HARMAA, 1)
+                teksti_fi(maski, lisa, (8 + w + 10, y), LISA_KOKO, 255, 1)
             y += RIVI_PX if i else RIVI_PX + 3
         setattr(self, vlk, (avain, kuva, maski > 0))
         return kuva, maski > 0
@@ -407,10 +410,15 @@ class Piirtaja:
         """Asettelu "alakartat" (Turku): paneeli ja kello keskella puoliskojen valissa."""
         return kn.ASETTELU.get("nimi") == "alakartat"
 
+    @staticmethod
+    def _keski_x(leveys):
+        """Keskiasettelun laatikon vasen reuna: keskitetty puoliskojen saumaan (valkoisen kiilan keskelle; ruudun keskikohta on siita ~35 px vasemmalle)."""
+        return int(kn.PUOLET["oikea"][0]) - leveys // 2
+
     def _paneeli(self, img, h, kierre_paalla=True):
         rivit = paneelin_rivit(h, ns.heiton_suureet(h), kierre_paalla)
         kuva, maski = self._paneeli_kuva([(t, v, l) for t, v, l in rivit], arvot_valkoisina=True)
-        paikka = ((img.shape[1] - kuva.shape[1]) // 2, KESKI_Y) if self._keskella() else PANEELI_PAIKKA
+        paikka = (self._keski_x(kuva.shape[1]), KESKI_Y) if self._keskella() else PANEELI_PAIKKA
         self._laatikko(img, kuva, maski, paikka)
 
     def _viive(self, img, kello_leveys=None):
@@ -422,7 +430,7 @@ class Piirtaja:
         if self.kello_paikka is not None:
             x0, y0 = self.kello_paikka
         elif self._keskella():                                  # kellon alle (kellon ylapuolella on heiton paneeli)
-            self._laatikko(img, kuva, maski, ((img.shape[1] - kuva.shape[1]) // 2, KESKI_KELLO_Y + 12 + RIVI_PX * 4 + 4))
+            self._laatikko(img, kuva, maski, (self._keski_x(kuva.shape[1]), KESKI_KELLO_Y + REUNA_PX + RIVI_PX * 4 + 4))
             return
         else:
             x0, y0 = (img.shape[1] - kuva.shape[1]) // 2, KELLO_Y
@@ -430,7 +438,12 @@ class Piirtaja:
 
     def _kello(self, img, kt):
         kuva, maski = self._paneeli_kuva(kello_rivit(kt), "_kello_vlk", KELLO_LEVEYS)
-        paikka = self.kello_paikka if self.kello_paikka is not None else ((img.shape[1] - kuva.shape[1]) // 2, KESKI_KELLO_Y if self._keskella() else KELLO_Y)   # oletus: keskella mainosgrafiikan alla (Turku: heiton paneelin alla)
+        if self.kello_paikka is not None:
+            paikka = self.kello_paikka
+        elif self._keskella():
+            paikka = (self._keski_x(kuva.shape[1]), KESKI_KELLO_Y)
+        else:
+            paikka = ((img.shape[1] - kuva.shape[1]) // 2, KELLO_Y)   # oletus: keskella mainosgrafiikan alla (Turku: heiton paneelin alla)
         self._laatikko(img, kuva, maski, paikka)
 
     # ---- paasisaankaynti ----------------------------------------------------------------------------------------------

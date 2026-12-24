@@ -2140,11 +2140,11 @@ def testaa_paneeli_merkista():
     kuva, maski = p._paneeli_kuva([(t, v, l) for t, v, l in npi.paneelin_rivit(h, s)], vlk="_x")
     p._y = None
     kuva_v, maski_v = p._paneeli_kuva([("Liuku: +25cm", npi.VARI_LIUKU, "")], vlk="_y", arvot_valkoisina=True)
-    w_otsikko = npi.teksti_fi(np.zeros_like(kuva_v), "Liuku: ", (8, 25), npi.PANEELI_OTSIKKO_KOKO, 255, 2)
+    w_otsikko = npi.teksti_fi(np.zeros_like(kuva_v), "Liuku: ", (8, round(25 * npi.TEKSTI_SKAALA)), npi.PANEELI_OTSIKKO_KOKO, 255, 2)
     otsikko, arvo = kuva_v[:, :8 + w_otsikko][maski_v[:, :8 + w_otsikko]], kuva_v[:, 8 + w_otsikko:][maski_v[:, 8 + w_otsikko:]]
     tarkista("paneeli: otsikko rivin varilla, arvo valkoisella", len(otsikko) and len(arvo) and np.all(np.median(arvo, axis=0) >= 200)
              and np.abs(np.median(otsikko, axis=0) - np.array(npi.VARI_LIUKU)).max() <= 60, f"otsikko {np.median(otsikko, axis=0)}, arvo {np.median(arvo, axis=0)}")
-    tarkista("paneeli: yhdeksan riviä mahtuu laatikkoon (viimeinen rivi ei leikkaudu)", kuva.shape[0] >= 12 + npi.RIVI_PX * 9 and bool(maski[-24:].any()) and kuva.shape[0] <= npi.PANEELI_KORKEUS_MAX, f"korkeus {kuva.shape[0]}")
+    tarkista("paneeli: yhdeksan riviä mahtuu laatikkoon (viimeinen rivi ei leikkaudu)", kuva.shape[0] >= npi.REUNA_PX + npi.RIVI_PX * 9 and bool(maski[-24:].any()) and kuva.shape[0] <= npi.PANEELI_KORKEUS_MAX, f"korkeus {kuva.shape[0]}")
     s, r = rivit(heitto(dict(X=0.0, Y=0.0, ehdokkaita=1, T_cm=257.6, reunalla=True), +50.0))
     tarkista("Merkki-rivi: kuvan reunan katkaisema harja -> 'reunalla'", r["Merkki"] == ("Merkki: +258cm", "reunalla"), str(r["Merkki"]))
     s, r = rivit(heitto(dict(X=0.0, Y=0.0, ehdokkaita=2, T_cm=-15.0), +50.0))
