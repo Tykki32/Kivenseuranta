@@ -735,6 +735,34 @@ def testaa_viivat_napin_kautta():
     tyhja = np.full_like(kuva, 223)
     tarkista("viiva_napin_kautta: ilman viivaa ei viivaa (None)", kn.viiva_napin_kautta(tyhja, el, "vaaka") is None)
 
+    # Turku N6_-KcwwhIg oikea: T-viivaa ei nay (pesa maalattu yhtenaiseksi), ja haku napin kautta loysi 30 astetta vinon suoran (jaan uurre / laita): kalibrointi meni pieleen (k1 -8,8)
+    # ja varakansioksi valittiin Hyvinkaan kalibrointi. Muussa kuin oletusasettelussa yli T_AKSELI_MAX_DEG:n vino T-viiva hylataan ja alkuarvo otetaan renkaan akselista.
+    import contextlib
+    import io
+    vino = np.clip(np.array([224.0, 221.0, 219.0]) + rng.normal(0.0, 2.0, (960, 890, 1)), 0, 255).astype(np.uint8)
+    cv2.line(vino, (0, 483), (889, 483), (199, 196, 194), 3)
+    d = np.array([math.sin(math.radians(28.0)), math.cos(math.radians(28.0))])
+    cv2.line(vino, tuple(int(v) for v in nappi - 900 * d), tuple(int(v) for v in nappi + 900 * d), (184, 181, 179), 5)     # 28 astetta vino tumma suora napin kautta
+    cv2.ellipse(vino, el["sin_ulko"], (190, 110, 40), -1)
+    cv2.ellipse(vino, ((306.0, 484.0), (128.0, 430.0), 0.0), (224, 221, 219), -1)
+    cv2.ellipse(vino, ((298.0, 483.0), (60.0, 210.0), 0.0), (60, 60, 200), -1)
+    cv2.ellipse(vino, el["pun_sisa"], (224, 221, 219), -1)
+    segs_v = kp.detect_line_segments(vino, el["sin_ulko"], faint=True)
+    tarkista("lahtotilanne: viiva_napin_kautta loytaa vinon suoran T-viivaksi", kn._suorien_kulma(kn.viiva_napin_kautta(vino, el, "pysty"), kn.t_akselilta(el)) > 20.0)
+    alk_nimi = kn.ASETTELU.get("nimi", "oletus")
+    try:
+        kn.ASETTELU["nimi"] = "oletus"
+        with contextlib.redirect_stdout(io.StringIO()):
+            t_o, _ = kn.valitse_t_ja_keskiviiva(segs_v, el, vino)
+        kn.ASETTELU["nimi"] = "alakartat"
+        with contextlib.redirect_stdout(io.StringIO()) as ulos:
+            t_a, c_a = kn.valitse_t_ja_keskiviiva(segs_v, el, vino)
+    finally:
+        kn.ASETTELU["nimi"] = alk_nimi
+    tarkista("oletusasettelu (Hyvinkaa): T-viivan valinta ennallaan (vino suora)", kn._suorien_kulma(t_o, kn.t_akselilta(el)) > 20.0)
+    tarkista("alakartat (Turku): vino T-viiva hylataan, alkuarvo renkaan akselista; keskiviiva napin kautta",
+             kn._suorien_kulma(t_a, kn.t_akselilta(el)) < 0.1 and kp.point_line_distance(nappi, c_a) < 0.5 and "vinossa" in ulos.getvalue(), ulos.getvalue().strip())
+
 
 def testaa_hackin_tausta():
     print("kalibrointi_netti: moodikuva ruuduista, joissa kaikki hackit tyhjia (tarkistus 1 s valein, ruudut jaksojen keskelta 5 s valein), live-virran luku")
@@ -4261,6 +4289,15 @@ def testaa_kuvan_reuna():
         tarkista(f"{nimi}: hack ja rata ennen reunaa ovat kuvassa, reunan jalkeen ja radan ulkopuolella ei", m.kuvassa(0.0, -300.0) and m.kuvassa(0.0, y - 5.0) and not m.kuvassa(0.0, y + 5.0)
                  and not m.kuvassa(600.0, 500.0))
         tarkista(f"{nimi}: nakyva_maski on laiska ja sama kutsulla toisella kerralla", m.nakyva_maski() is m.nakyva_maski() and m.nakyva_maski().ndim == 2)
+
+    import json
+    # Kivi kameran tasossa (Turku N6, kaukopaan ennuste Y ~1910 cm, kamera Y 1760 cm): leike olisi koko kuva ja C++-sovitus kaatui (segfault). valmistele -> None, tavallinen kivi ennallaan.
+    mb = ns.Mittari(os.path.join(juuri, "tulokset"), "vasen")
+    kY = float(json.load(open(os.path.join(juuri, "tulokset", "kalibrointi_vasen.json")))["kameran_paikka_cm"][1])
+    tyhja_ruutu = np.zeros((1080, 1920, 3), np.uint8)
+    lahi = mb.valmistele(tyhja_ruutu, 0.0, 300.0)
+    tarkista(f"valmistele: kivi kameran tasossa (Y = {kY:.0f} cm) -> None (ei koko kuvan leiketta C++-sovitukselle)", mb.valmistele(tyhja_ruutu, -5.0, kY + 10.0) is None)
+    tarkista("valmistele: tavallinen kivi (Y = 300 cm) -> pieni leike", lahi is not None and max(lahi[0].shape[:2]) < 400, None if lahi is None else lahi[0].shape)
 
     def heittopaa(m, hukka=0):
         h = object.__new__(ns.Heittopaa)

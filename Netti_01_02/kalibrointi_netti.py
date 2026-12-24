@@ -270,6 +270,10 @@ VIIVA_NAPPI_TOL_PX = 12.0
 VIIVA_KULMA_MAX_DEG = 30.0
 VIIVA_KULMA_ASKEL_DEG = 0.1
 VIIVA_MIN_NAYTTEET = 80
+# Napin kautta loytyneen T-viivan suurin kulmaero sinisen renkaan akselista (t_akselilta), muussa kuin oletusasettelussa. Turussa pesa on maalattu yhtenaiseksi eika T-viivaa nay:
+# haku loysi oikealla puoliskolla jaan uurteen tai laidan 27-32 astetta vinossa, ja kalibrointi meni pieleen (N6_-KcwwhIg: k1 -8,8). Oikea T-viiva poikkeaa akselista 0-4 astetta
+# (perspektiivi), Hyvinkaalla 0-0,2 astetta.
+T_AKSELI_MAX_DEG = 10.0
 
 
 def _aikasarja(t0, t1, vali_s):
@@ -956,8 +960,9 @@ def _punainen_rengas(frame, b_out):
 def etsi_renkaat(frame):
     """Sinisen ja punaisen renkaan ulko- ja sisaellipsit. Punainen haetaan vain sinisen ulkorenkaan sisalta. Ensin tavallisella sinisen maskilla; jos sininen tai sen sisalta
     punainen ei loydy, haalean sinisen maskilla (SININEN_MATALA_HSV)."""
-    syyt = []
-    for nimi, maski in (("tavallinen", kp.create_blue_mask), ("haalea", sininen_matala_maski)):
+    syyt, ehdokkaat = [], []
+    maskit = (("tavallinen", kp.create_blue_mask), ("haalea", sininen_matala_maski))
+    for i_maski, (nimi, maski) in enumerate(maskit):
         bm = maski(frame)
         for _yritys in range(RENGAS_MUU_SININEN_N + 1 if _hallin_varahaut() else 1):
             b_out, b_in, _m, huom = _sininen_rengas(bm)
@@ -974,6 +979,7 @@ def etsi_renkaat(frame):
         if b_out is None:
             syyt.append(f"{nimi} maski: sinista ei loytynyt saateittainkaan ({huom})")
             continue
+        varahakuja = int(huom is not None)              # sininen haettiin saateittain (rengas katki maskissa)
         if _hallin_varahaut() and r_out is not None and r_in is None:
             # Nappi kiven alla (Turku 720p: moodikuvassa kivi napin paalla koko 2 min): punaisessa ei ole reikaa. Napin ellipsi punaisen ulkoellipsista mittasuhteella
             # (alkuarvo; tarkennus hakee napin reunan kuvasta ja ohittaa peitetyt kohdat).
@@ -981,14 +987,22 @@ def etsi_renkaat(frame):
             q = RINGS_CM["pun_sisa"] / RINGS_CM["pun_ulko"]
             r_in = ((cx, cy), (w * q, h * q), a)
             huom = "nappi peitossa: napin ellipsi punaisen renkaan ulkoreunasta" + (f"; {huom}" if huom else "")
+            varahakuja += 1
         if r_out is None or r_in is None:
             syyt.append(f"{nimi} maski: punaista ei loytynyt sinisen sisalta" + (f" ({huom})" if huom else ""))
             continue
         if nimi != "tavallinen":
             huom = "haalea sininen rengas (matalan kylläisyyden maski)" + (f"; {huom}" if huom else "")
+        ehdokkaat.append((varahakuja, i_maski, huom, {"sin_ulko": b_out, "sin_sisa": b_in, "pun_ulko": r_out, "pun_sisa": r_in}))
+        # Turku pelin aikana: kivia pesassa, tavallinen maski loysi renkaasta vain palan ja saateittain haettu ellipsi oli vaara (t2: rengas 161 px, oikea 411 px), vaikka
+        # haalean maskin rengas oli ehja. Varahakuja tarvinnut ehdokas ei siksi ratkaise: kokeillaan seuraavaa maskia ja valitaan ehdokas, jossa varahakuja tarvittiin vahiten.
+        if not (_hallin_varahaut() and varahakuja):
+            break
+    if ehdokkaat:
+        _v, _i, huom, tulos = min(ehdokkaat, key=lambda e: (e[0], e[1]))
         if huom:
             print(f"  {huom}", flush=True)
-        return {"sin_ulko": b_out, "sin_sisa": b_in, "pun_ulko": r_out, "pun_sisa": r_in}
+        return tulos
     print("  renkaat: " + "; ".join(syyt), flush=True)
     raise RuntimeError("Punaista rengasta ei loytynyt." if all("punaista" in t for t in syyt) else "Sinista rengasta ei loytynyt.")
 
@@ -1066,6 +1080,13 @@ def t_akselilta(ellipses):
     return np.asarray(kp.line_from_points((float(nappi[0]), float(nappi[1])), (float(nappi[0] + 100.0 * d[0]), float(nappi[1] + 100.0 * d[1]))), dtype=np.float64)
 
 
+def _suorien_kulma(l1, l2):
+    """Suorien (a, b, c) valinen kulma asteina (0-90)."""
+    n1, n2 = np.asarray(l1[:2], np.float64), np.asarray(l2[:2], np.float64)
+    c = abs(float(n1 @ n2)) / max(float(np.linalg.norm(n1) * np.linalg.norm(n2)), 1e-12)
+    return math.degrees(math.acos(min(1.0, c)))
+
+
 def valitse_t_ja_keskiviiva(segments, ellipses, frame=None):
     """T-viiva ja keskiviiva kulkevat napin keskipisteen kautta. Ensin viiva_napin_kautta (jos frame annettu), joka loytaa
     viivan myos mainosten yli. Jos se ei loyda viivaa, kaytetaan segmentteja: pelkka kp.select_t_and_centerline (ehto: 80 px
@@ -1074,6 +1095,11 @@ def valitse_t_ja_keskiviiva(segments, ellipses, frame=None):
     joiden suora kulkee VIIVA_NAPPI_TOL_PX:n paassa napista. Jos niista ei loydy molempia viivoja, kaytetaan vanhaa valintaa."""
     if frame is not None:
         t_line, centerline = viiva_napin_kautta(frame, ellipses, "pysty"), viiva_napin_kautta(frame, ellipses, "vaaka")
+        if t_line is not None and _hallin_varahaut():
+            ero = _suorien_kulma(t_line, t_akselilta(ellipses))
+            if ero > T_AKSELI_MAX_DEG:
+                print(f"  varoitus: napin kautta loytynyt T-viiva {ero:.0f} astetta vinossa sinisen renkaan akseliin nahden (ei T-viiva): alkuarvo renkaan akselista", flush=True)
+                return t_akselilta(ellipses), (centerline if centerline is not None else valitse_t_ja_keskiviiva(segments, ellipses)[1])
         if t_line is not None and centerline is not None:
             return t_line, centerline
         t_seg, c_seg = valitse_t_ja_keskiviiva(segments, ellipses)

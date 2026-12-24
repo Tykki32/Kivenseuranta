@@ -427,6 +427,10 @@ class Mittari:
     def valmistele(self, ruutu, X0, Y0, marg_px=36):
         """B:n leike alkuarvon ymparilta: (roi, x0, y0) tai None. Vain tama siirtyy tyoprosessille (ei koko ruutua)."""
         alue = self.alue_maasta(X0, Y0, marg_px, r_cm=self.runko.R_max + 12.0)
+        h, w = self.cam.mode.shape[:2]
+        if alue[2] - alue[0] > w or alue[3] - alue[1] > h:
+            # Kivi kameran tasossa tai sen takana (Turku N6, kaukopaan ennuste Y ~1910 cm, kamera Y 1760 cm): projektio hajoaa, leike olisi koko kuva ja C++-sovitus kaatui (segfault).
+            return None
         roi, x0, y0 = self.kuvain.leike(ruutu, *alue)
         return None if roi is None else (roi, x0, y0)
 
