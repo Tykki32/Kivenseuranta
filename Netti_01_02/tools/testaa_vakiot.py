@@ -454,6 +454,33 @@ def testaa_aikaperusta():
         tarkista(f"R = {R}: lahdeindeksin ajautuma seinakelloon nahden rajoissa (vaihtelu <= 4)", float(np.ptp(d - np.median(d))) <= 4.0, f"{np.ptp(d - np.median(d)):.1f}")
 
 
+def testaa_aikaperusta_kopioton():
+    """Turun 60 r/s -video 50 r/s -kamerasta, joka toinen ruutu analyysiin (valit 40, 40, 20 ms, ei kopioruutuja): seinakello (kello=True) antaa oikean nopeuden;
+    vanha lahdeindeksi venytti aikaa (nopeus 15-25 % liian pieni). Kopiollinen virta (Hyvinkaa, 25 r/s) kuten ennen."""
+    print("aikaperusta: kopioton virta (Turku 60 r/s, 50 r/s -kamera) seinakellolla; kopiollinen kuten ennen")
+    import aikaperusta as ap
+    import netti_seuranta as ns
+    rng = np.random.default_rng(4)
+    f = np.arange(0, 330, dtype=float)                                   # analyysiruudut (30 r/s)
+    tau = np.floor((2 * f + 1 + 3) * 5 / 6) / 50.0                       # konttiruutu 2f+1 -> 50 r/s -lahderuutu
+    t0 = 2.0
+    liike = np.clip(tau - t0, 0, None)
+    Y = -300 + 200.0 * liike - 0.5 * 7.0 * liike ** 2 + rng.normal(0, 0.8, len(f))          # 2,00 m/s, hidastuvuus 0,07 m/s2
+    X = rng.normal(0, 0.8, len(f))
+    aj = ap.Aikajana(f, Y, kello=True)
+    tarkista("kello: aika = ruutunumero / 30, ei kaksoiskappaleita", bool(np.allclose(aj.aika(f), f / 30.0)) and not aj.kopio and aj.R == 30.0)
+    tarkista("kopioton(): 30 r/s erillisia ruutuja -> kello, 25 r/s (Hyvinkaa) -> lahdeindeksi", ns.kopioton(30.0, 30.0) and not ns.kopioton(25.0, 30.0))
+    v_tosi = 2.0 - 0.07 * 3.0                                            # nopeus 3 s liikkeelle lahdon jalkeen
+    for nimi, fl in (("kello (kopioton virta)", 30.0), ("lahdeindeksi (vanha)", 25.0)):
+        t, _, Yk, _ = ns.valmistele_rata(f, X, Y, fl, 30.0, korjaa=False)
+        m = (t > t0 + 1.0) & (t < t0 + 5.0)
+        v = np.polyfit(t[m] - (t0 + 3.0), Yk[m], 2)[1] / 100.0
+        if fl == 30.0:
+            tarkista(f"{nimi}: nopeus +-2 % oikeasta", abs(v / v_tosi - 1.0) < 0.02, f"{v:.3f} vs {v_tosi:.3f} m/s")
+        else:
+            print(f"  ({nimi}: {v:.3f} vs {v_tosi:.3f} m/s)")
+
+
 def testaa_kalibroinnin_tarkistus():
     print("tarkista_kalibrointi: kuvan siirtyma kansion moodikuvaan nahden (synteettinen video, tunnetut siirrot)")
     import shutil
@@ -4440,7 +4467,7 @@ def testaa_aloitus():
 
 
 def main():
-    for t in (testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_aloitus, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_kalibroinnin_tarkistus, testaa_kalibroinnin_uskottavuus, testaa_viivat_napin_kautta, testaa_asettelu_pesista, testaa_videon_luku, testaa_hackin_tausta, testaa_painotettu_moodikuva, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
+    for t in (testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_aloitus, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_aikaperusta_kopioton, testaa_kalibroinnin_tarkistus, testaa_kalibroinnin_uskottavuus, testaa_viivat_napin_kautta, testaa_asettelu_pesista, testaa_videon_luku, testaa_hackin_tausta, testaa_painotettu_moodikuva, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
         t()
     print()
     if VIRHEITA:

@@ -718,6 +718,11 @@ def korjaa_hog_harha(Y):
     return Y - np.interp(Y, ys, e, left=0.0, right=0.0)
 
 
+def kopioton(fps_lahde, fps_ulos):
+    """Virrassa ei kopioruutuja (Analyysi._paata_fps_lahde: erilliset ruudut tulevat ruutunopeudella): aikaperustana seinakello (aikaperusta.Aikajana(kello=True))."""
+    return float(fps_lahde) >= float(fps_ulos) - 0.5
+
+
 def valmistele_rata(f, X, Y, fps_lahde=25.0, fps_ulos=30.0, lisa_f=None, korjaa=True, tiedot=None):
     """Kelvollisten (ruutu, X, Y) -naytteiden esikasittely viivaestimaattia varten: jarjestys, aikaperusta (aikaperusta.Aikajana: lahdevirran kopioruudut pois, todellinen aika) ja (korjaa)
     B-sovituksen hog-viivan harhan korjaus (korjaa_hog_harha). Palauttaa (t, X, Y, t_lisa); t_lisa = lisa_f:n ruutujen ajat (kierteen mittauksen ruudut) tai None.
@@ -730,7 +735,7 @@ def valmistele_rata(f, X, Y, fps_lahde=25.0, fps_ulos=30.0, lisa_f=None, korjaa=
     f, X, Y = f[o], X[o], Y[o]
     with warnings.catch_warnings(), np.errstate(all="ignore"):
         warnings.simplefilter("ignore")
-        aj = aikap.Aikajana(f, Y)
+        aj = aikap.Aikajana(f, Y, kello=kopioton(fps_lahde, fps_ulos))
         if tiedot is not None:
             tiedot["R"] = float(aj.R)
         mk = np.array([int(fi) not in aj.kopio for fi in f])
@@ -2147,7 +2152,8 @@ class KaukoSeuranta(_Seuranta):
                 torm = dict(f=float(f1), v_ennen=float(v1), v_jalkeen=float(v2))
                 break
         try:                                               # aikaperusta (lahdevirran ruutuindeksi): todellinen aika paikoille
-            t_korj = [float(x) for x in aikap.Aikajana(F, P[:, 1], kopiot_ohitettu=True, R=(h.viivat or {}).get("lahdetaajuus")).aika(F)]
+            t_korj = [float(x) for x in aikap.Aikajana(F, P[:, 1], kopiot_ohitettu=True, R=(h.viivat or {}).get("lahdetaajuus"),
+                                                              kello=kopioton(self.an.fps_lahde, self.an.fps)).aika(F)]
         except Exception:
             t_korj = [float(x) / fps for x in F]
         f_viim_b = float(F[vahva][-1]) if vahva.any() else None
@@ -2392,8 +2398,8 @@ class Analyysi:
         return len(tehtavat)
 
     def _paata_fps_lahde(self):
-        """Erillisten ruutujen nimellistaajuus: jos kopioruutuja on alle 3 %, virta on kopioton ja erilliset ruudut tulevat ruutunopeudella; muuten (kuten tassa
-        videossa, 26 % kopioita) lahdevirta on 25 r/s."""
+        """Erillisten ruutujen nimellistaajuus: jos kopioruutuja on alle 3 %, virta on kopioton ja erilliset ruudut tulevat ruutunopeudella (aikaperustana
+        seinakello, kopioton()); muuten (kuten tassa videossa, 26 % kopioita) lahdevirta on 25 r/s."""
         self._fps_auto = False
         osuus = self.kopioita / max(self.yksilollisia + self.kopioita, 1)
         self.fps_lahde = self.fps if osuus < 0.03 else 25.0
@@ -2762,7 +2768,7 @@ class Analyysi:
             self._lykatyt[h.tunnus] = (h, kh, F, Y)                # kaukopaan alias-ratkaisu kayttaa heittopaan mittausta ennakkona: odotetaan sen valmistumista (ei jumiteta analyysia), kuten sim-ajossa; myos silloin, kun lopullinen estimaatti (josta heittopaan kierto kaynnistyy) on viela kesken (kuormitettu kone)
             return
         try:
-            aj = aikap.Aikajana(F, Y, kopiot_ohitettu=True, R=(h.viivat or {}).get("lahdetaajuus"))
+            aj = aikap.Aikajana(F, Y, kopiot_ohitettu=True, R=(h.viivat or {}).get("lahdetaajuus"), kello=kopioton(self.fps_lahde, self.fps))
         except Exception:
             h.kauko_kierto_tila = "virhe"
             h.kauko_kierto = dict(virhe="aikaperusta epaonnistui")
