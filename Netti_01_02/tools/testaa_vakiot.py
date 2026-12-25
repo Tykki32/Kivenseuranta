@@ -2286,7 +2286,7 @@ def testaa_paneeli_merkista():
                       vapaa_matka_cm=300.0, vakaa=True)                                    # liuku osuu T-viivalle kohtaan +10 cm, irroitussuora kohtaan 0 cm
         kierto = None if omega is None else dict(omega_deg_s=omega, varma=True)
         return types.SimpleNamespace(viivat=viivat, merkki=merkki, kierto=kierto, kauko_kierto=None, kierre=None, kauko=None, vakiot=None, vari="punainen", kivi_nro=3, tunnus=1,
-                                     kierto_tila="valmis", saapuminen=None, kauko_kierto_tila=None)
+                                     kierto_tila="valmis", saapuminen=None, kauko_kierto_tila=None, hog1_f=None, hog2_f=None)
 
     def rivit(h):
         s = ns.heiton_suureet(h)
@@ -2328,6 +2328,26 @@ def testaa_paneeli_merkista():
     tarkista("Merkki-rivi: merkkia ei loytynyt -> 'Merkki: ei', Liuku keskiviivasta", r["Merkki"][0] == "Merkki: ei" and r["Liuku"][1] == "keskiviivasta", str(r["Merkki"] + r["Liuku"]))
     s, r = rivit(heitto(None, +50.0))
     tarkista("ei Merkki-riviä, kun merkin hakua ei ole (h.merkki None): paneeli kuten ennen", "Merkki" not in r and r["Liuku"][1] == "keskiviivasta", str(list(r)))
+    h = heitto(None, +50.0)                                                                  # nopeus 2,0 m/s irroituksessa (Y 400, 2,4 m ennen hogia -> 1,92 m/s hogilla): hog-hog-aika vakiohidastuvuudella
+    s, r = rivit(h)
+    T = ns.hog_hog_aika_malli(h.viivat)
+    tarkista("Hog-hog-rivi (ei Hidastuvuus-riviä): arvio nopeudesta ennen kaukopaan mittausta (1,92 m/s hogilla -> 15-17 s)", "Hidastuvuus" not in r and r["Hog-hog"] == (f"Hog-hog: {T:.1f} s".replace(".", ","), "arvio")
+             and 15.0 <= T <= 17.0, str(r.get("Hog-hog")))
+    h.kierre = dict(N=2.5, T=14.62, lahde="mitattu")
+    s, r = rivit(h)
+    tarkista("Hog-hog-rivi: kaukopaan hog-ylityksesta mitattu aika korvaa arvion", r["Hog-hog"] == ("Hog-hog: 14,6 s", "mitattu"), str(r["Hog-hog"]))
+    h.kierre = dict(N=2.5, T=13.9, lahde="malli")
+    s, r = rivit(h)
+    tarkista("Hog-hog-rivi: kierteen malliaika (ei mitattu) -> arvio", r["Hog-hog"] == (f"Hog-hog: {T:.1f} s".replace(".", ","), "arvio"), str(r["Hog-hog"]))
+    h.hog1_f, h.hog2_f = 300, 300 + 437                                                     # kaukopaan hog-ylitys loytyi (14,57 s 30 fps:lla), kierteen laskenta ei viela valmis
+    tarkista("Hog-hog-rivi: paneeli (fps annettu) nayttaa hog-ylityksesta mitatun ajan heti", npi.paneelin_rivit(h, ns.heiton_suureet(h, 30.0))[-1][:3:2] == ("Hog-hog: 14,6 s", "mitattu"),
+             str(npi.paneelin_rivit(h, ns.heiton_suureet(h, 30.0))[-1]))
+    h.hog2_f = 300 + 60
+    tarkista("Hog-hog-rivi: epauskottava ylitys (2 s) ei kelpaa -> arvio", npi.paneelin_rivit(h, ns.heiton_suureet(h, 30.0))[-1][2] == "arvio", str(npi.paneelin_rivit(h, ns.heiton_suureet(h, 30.0))[-1]))
+    h = heitto(None, +50.0)
+    h.viivat.update(nopeus_jalkeen=1.2, nopeus_ennen=1.2)
+    s, r = rivit(h)
+    tarkista("Hog-hog-rivi: liian hidas kivi ei ylla kaukopaan hog-viivalle -> '?', 'ei yllä'", r["Hog-hog"] == ("Hog-hog: ?", "ei yllä"), str(r["Hog-hog"]))
     for merkki in (None, dict(ehdokkaita=0), dict(X=0.0, Y=0.0, ehdokkaita=1, T_cm=None)):
         s, r = rivit(heitto(merkki, +50.0))
         tarkista(f"ei merkkia ({merkki}): luvut keskiviivasta (+10, +0 cm, + = heittajan oikealle), viite 'keskiviivasta'",

@@ -2195,6 +2195,15 @@ def hog_hog_aika_malli(v, a=HIDASTUVUUS_TYYPILLINEN):
     return float((np.sqrt(v1sq) - np.sqrt(d)) / a)
 
 
+def hog_hog_mitattu(h, fps, T_malli=None):
+    """Kaukopaan hog-ylityksesta (h.hog2_f) mitattu hog-hog-aika (s), tai None: ylitysta ei (viela) ole, tai aika on epauskottava (enintaan 3 s tai yli kaksinkertainen ero
+    vakiohidastuvuuden malliin T_malli)."""
+    if getattr(h, "hog1_f", None) is None or getattr(h, "hog2_f", None) is None:
+        return None
+    T = (h.hog2_f - h.hog1_f) / fps
+    return float(T) if T > 3.0 and (T_malli is None or 0.5 * T_malli <= T <= 2.0 * T_malli) else None
+
+
 def kaukokaarto(h):
     """Kaarto kaukopaassa: (kiertosuunta, sivuero_cm). sivuero = lepopaikan X - irroitussuoran X lepopaikan kohdalla (heittajan koordinaatisto, + = heittajan oikealle); myotapaivaan pyoriva
     kivi kaartaa oikealle. Suunta (+1 vastapaivaan, -1 myotapaivaan) vain, kun kivi pysahtyi tormaamatta ja |sivuero| >= KAARTO_KAUKO_CM, muuten 0 (sivuero silti, jos se voitiin laskea)."""
@@ -2274,12 +2283,14 @@ def kierron_merkki(h, kauko_kaarto=True):
     return 0
 
 
-def heiton_suureet(h):
+def heiton_suureet(h, fps=None):
     """Paneelin ja kirjauksen suureet heitolle (Heitto): None, jos viivaestimaattia ei ole. liuku / heitto = suorien osumat kaukopaan T-viivalla (cm keskiviivasta, + =
     heittajan oikealle), irroitus = (heitto - liuku) * kierron merkki (vastapaivaan +1: etumerkki +, kun irroitus on kaarron vastaiseen suuntaan), kierre = kierrokset
     hog-hog-valilla (- = vastapaivaan), irr_hog_m = etaisyys irroituksesta hog-viivaan kiven etureunasta mitattuna. Kun heiton maalimerkki (h.merkki) tunnetaan: merkki_T_cm = merkin
     paikka T-viivalla ja liuku_merkista_cm / heitto_merkista_cm = (suoran osuma - merkki_T_cm) * kierron merkki, eli + = kierteesta ulospain (myotapaivaan pyoriva kivi kaartaa
-    oikealle: + = merkista vasemmalle; vastapaivaan: + = oikealle); None, ellei merkkia tai kierron suuntaa tunneta."""
+    oikealle: + = merkista vasemmalle; vastapaivaan: + = oikealle); None, ellei merkkia tai kierron suuntaa tunneta. hh_s = hog-hog-aika: kaukopaan hog-ylityksesta mitattu
+    (hh_mitattu; heti ylityksen jalkeen, kun fps annetaan, muuten kierteen laskennasta), muuten arvio heittopaan nopeudesta vakiohidastuvuudella (hog_hog_aika_malli; Turku 21 heittoa:
+    virhe mediaani -0,01 s, 1,48 MAD 0,30 s); None, jos kivi ei yllä."""
     v = h.viivat
     if v is None:
         return None
@@ -2294,11 +2305,16 @@ def heiton_suureet(h):
         if h.kierre.get("N_koko") is not None:
             kierre_koko = -s * abs(h.kierre["N_koko"])
     T_m = h.merkki.get("T_cm") if isinstance(h.merkki, dict) else None                 # maalimerkin paikka kaukopaan T-viivalla (cm keskiviivasta, + = heittajan oikealle)
+    hh_malli = hog_hog_aika_malli(v)
+    hh = hog_hog_mitattu(h, fps, hh_malli) if fps else None
+    if hh is None and h.kierre is not None and h.kierre["lahde"] == "mitattu":
+        hh = float(h.kierre["T"])
     return dict(liuku_cm=float(XT_l), heitto_cm=float(XT_i), merkki=s, irroitus_cm=(float(XT_i - XT_l) * s if s else None), kierre=kierre,
                 merkki_T_cm=(float(T_m) if T_m is not None else None), merkki_reunalla=bool(isinstance(h.merkki, dict) and h.merkki.get("reunalla")),
                 merkki_ehdokkaita=(h.merkki.get("ehdokkaita") if isinstance(h.merkki, dict) else None),                          # None: merkkia ei haeta; 0: ei loytynyt
                 liuku_merkista_cm=(float(XT_l - T_m) * s if T_m is not None and s else None), heitto_merkista_cm=(float(XT_i - T_m) * s if T_m is not None and s else None),
                 suunta_kaarrosta=kaarrosta, kierre_mitattu=bool(h.kierre is not None and h.kierre["lahde"] == "mitattu"), T_hh=(h.kierre["T"] if h.kierre else None),
+                hh_s=(hh if hh is not None else hh_malli), hh_mitattu=hh is not None,                                                       # paneelin hog-hog-aika: mitattu, muuten arvio nopeudesta
                 irr_hog_m=float((HOG_SISA_CM - (v["irr_Y"] + KIVI_R_CM)) / 100.0), v_ennen=float(v["nopeus_ennen"]), v_jalkeen=float(v["nopeus_jalkeen"]),
                 hidastuvuus=float(v["vapaa_hidastuvuus"]), vapaa_matka_cm=float(v["vapaa_matka_cm"]), virhe_cm=float((L - v["irr_Y"]) * np.tan(np.radians(v["irr_virhe_deg"]))), vakaa=bool(v.get("vakaa")),
                 omega_deg_s=(h.kierto["omega_deg_s"] if h.kierto is not None and "virhe" not in h.kierto else None),
@@ -2902,10 +2918,9 @@ class Analyysi:
         t1 = h.hog1_f / fps
         T_malli = hog_hog_aika_malli(v)
         T, lahde = None, None
-        if h.hog2_f is not None:
-            T_mit = (h.hog2_f - h.hog1_f) / fps
-            if T_mit > 3.0 and (T_malli is None or 0.5 * T_malli <= T_mit <= 2.0 * T_malli):
-                T, lahde = T_mit, "mitattu"
+        T_mit = hog_hog_mitattu(h, fps, T_malli)
+        if T_mit is not None:
+            T, lahde = T_mit, "mitattu"
         if T is None and T_malli is not None:
             T, lahde = T_malli, "malli"
         if T is None:

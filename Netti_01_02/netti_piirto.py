@@ -11,7 +11,7 @@ Linjat ovat suoria (liukulinja: heiton liu'un keskimaarainen suunta hackista irr
 ne jatketaan toisen paan T-viivalle; todellinen rata kaartaa (kierre), joten kiven rata poikeaa irroituslinjasta sita enemman mita pidemmalle mennaan.
 
 Tietopaneeli (ylapalkin vapaa alue): kivi (vari ja numero), merkki (T-viivalla keskiviivasta), liuku ja heitto (merkista, + = kierteesta ulospain; ilman merkkia keskiviivasta), irroitus (heitto - liuku kierteen suunnan mukaan), kierre (kierrokset hog-hog-valilla),
-irroituksen etaisyys hog-viivaan, nopeudet ja hidastuvuus (netti_seuranta.heiton_suureet).
+irroituksen etaisyys hog-viivaan, nopeudet ja hog-hog-aika (netti_seuranta.heiton_suureet).
 
 Piirto tapahtuu ruudun paalle (ruutu muuttuu); piirtaja lukee analyysin heittoja (netti_seuranta.Heitto) suoraan, joten sita kutsutaan yhdesta saikeesta.
 """
@@ -156,7 +156,8 @@ def paneelin_rivit(h, s, kierre_paalla=True):
     maaritelma: Kivi, Merkki (maalimerkin paikka T-viivalla keskiviivasta, + = heittajan oikealle; "ei", ellei merkkia loytynyt; harmaa teksti: "reunalla" = kuvan reuna katkaisee
     harjanpaan, "2 harjaa" = kaksi kilpailevaa), Liuku, Irroitus (heitto - liuku, + = kaarron vastaiseen suuntaan), Heitto (suorien osumat kaukopaan T-viivalla MERKISTA, jos maalimerkki
     tunnetaan: + = kierteesta ulospain eli myotapaivaan pyorivalla kivella vasemmalle, ? kunnes kierron suunta tiedetaan; muuten keskiviivasta, + = heittajan oikealle; viite nakyy
-    Liuku-rivin harmaassa tekstissa), Kierre (- = vastapaivaan), Irroitus (m ennen hog-viivaa, kiven etureunasta), Nopeus, Hidastuvuus. lisateksti: pieni harmaa huomautus (alustava).
+    Liuku-rivin harmaassa tekstissa), Kierre (- = vastapaivaan), Irroitus (m ennen hog-viivaa, kiven etureunasta), Nopeus, Hog-hog (arvio nopeudesta, kunnes kaukopaan hog-ylitys on
+    mitattu; netti_seuranta.heiton_suureet hh_s). lisateksti: pieni harmaa huomautus (alustava).
     Piirrettaessa (Piirtaja._paneeli) otsikko "Nimi:" on rivin varilla ja arvo valkoisella."""
     vari_nimi = h.vari.capitalize()
     nro = h.kivi_nro if h.kivi_nro is not None else h.tunnus
@@ -195,7 +196,8 @@ def paneelin_rivit(h, s, kierre_paalla=True):
         (f"Kierre: {kierre}", VARI_KIERRE, kierre_lisa),
         (f"Irroitus: {_luku(s['irr_hog_m'], 1)}m", VARI_VALKOINEN, ""),
         (f"Nopeus: Ennen {_luku(s['v_ennen'], 2)} m/s Jälkeen {_luku(s['v_jalkeen'], 2)} m/s", VARI_VALKOINEN, ""),
-        (f"Hidastuvuus: {_luku(s['hidastuvuus'], 2) + ' m/s^2' if (s['vakaa'] or s['vapaa_matka_cm'] >= 250.0) and 0.0 <= s['hidastuvuus'] <= 0.25 else '?'}", VARI_VALKOINEN, ""),     # lyhyestä vapaasta lennosta tai kohinaisesta mittauksesta (negatiivinen tai > 0,25) ei luotettavaa arvoa
+        (f"Hog-hog: {_luku(s['hh_s'], 1) + ' s' if s.get('hh_s') is not None else '?'}", VARI_VALKOINEN,                         # arvio heti nopeudesta, mitattu kun kivi ylittaa kaukopaan hog-viivan
+         ("mitattu" if s.get("hh_mitattu") else "arvio") if s.get("hh_s") is not None else "ei yllä"),
     ]
     return rivit
 
@@ -416,7 +418,7 @@ class Piirtaja:
         return int(kn.PUOLET["oikea"][0]) - leveys // 2
 
     def _paneeli(self, img, h, kierre_paalla=True):
-        rivit = paneelin_rivit(h, ns.heiton_suureet(h), kierre_paalla)
+        rivit = paneelin_rivit(h, ns.heiton_suureet(h, self.fps), kierre_paalla)
         kuva, maski = self._paneeli_kuva([(t, v, l) for t, v, l in rivit], arvot_valkoisina=True)
         paikka = (self._keski_x(kuva.shape[1]), KESKI_Y) if self._keskella() else PANEELI_PAIKKA
         self._laatikko(img, kuva, maski, paikka)

@@ -121,7 +121,7 @@ canvas#soitin{display:block;width:100%;height:auto;margin:0 auto;background:#000
 <label>Heitto-CSV (tulostiedostot)<select id="ts-tiedosto"><option>Ladataan...</option></select></label>
 <label>Keltaisen joukkueen pelaajat<input type="text" id="ts-kel" value="4" placeholder="4 tai 3,3,2" autocomplete="off"></label>
 <label>Punaisen joukkueen pelaajat<input type="text" id="ts-pun" value="4" placeholder="4 tai 3,3,2" autocomplete="off"></label>
-<label class="hid">Hidastuvuus<select id="ts-hid"><option value="liuku">liukuvaiheen (ennen irroitusta)</option><option value="vapaa">vapaan lennon (irroituksen jälkeen, kuten kuvan paneelissa)</option></select></label>
+<label class="hid">Hidastuvuus<select id="ts-hid"><option value="liuku">liukuvaiheen (ennen irroitusta)</option><option value="vapaa">vapaan lennon (irroituksen jälkeen)</option></select></label>
 <label class="valinta"><input type="checkbox" id="ts-ohita"> Ohita vajaat päät</label>
 <button type="button" class="nappi" id="ts-laske" disabled>Laske</button>
 </div>

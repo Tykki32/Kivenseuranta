@@ -13,7 +13,7 @@ Toiminta (kaikissa tiloissa sama):
   * Tulostettava kuva on analyysia VIIVE_S (oletus 5 s) jäljessa (puskuri). Kun kivi alkaa liikkua tulosteessa, analyysi on jo nahnyt seuraavat
     VIIVE_S sekuntia: toisen paan (kaukopaa) kuvaan piirtyy heti liukulinja ja irroituslinja, ja heittopaassa kiven keskikohta piirtyy pisteina
     (live: piste tulee kun sen ruutu nayttyy), pistejoukko jaa nakyviin JALKI_S (10 s) heiton jalkeen. Tietopaneeli: kivi (vari + numero), liuku, heitto, irroitus,
-    kierre, irroituksen etaisyys hog-viivaan, nopeudet ja hidastuvuus.
+    kierre, irroituksen etaisyys hog-viivaan, nopeudet ja hog-hog-aika.
   * Ruudut sailyvat alkuperaisen nakoisina (1920 x 1080), piirrokset heijastetaan kamerageometrialla (netti_geom.py).
   * Saikeistys: lukija + analyysi (saie 1), piirto (saie 2: JPEG-purku rinnakkain, piirrokset), tallennus (saie 3: ffmpeg-putki tai OpenCV) ja ikkuna (paasaie) toimivat
     toisistaan riippumatta: hidas ikkuna tai levy ei hidasta analyysia eika piirtoa, eika tallenteesta puutu ruutuja; ikkunassa nakyy aina tuorein ruutu.
