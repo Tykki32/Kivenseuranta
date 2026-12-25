@@ -107,9 +107,12 @@ def asettelu_jsonista(d):
 
 # Hallin kiven variasetukset seurannalle (kivi_netti.kivi_asetus): Turun kivien graniitti nakyy matalalta kameralta lahes mustana
 # (graniitti / jaa ~0,3 eika ~0,54 kuten Hyvinkaalla), joten graniitiksi kelpaavat tummemmat pikselit; kahvan sentroidi on ~13 cm korkeudella (B-sovitukseen verrattuna), ei 15 cm.
+# Maalimerkki (merkki.py): Turun harjanpaat ovat kirkkaan keltaisia (H 23-27, S ~210; Turun keltainen kahva H ~31, S ~125) ja niita pidetaan usein pesan punaisen renkaan paalla,
+# joten harjanpaata haetaan vain etualasta (taustakuvasta eroavat pikselit). N6: merkki 24 / 24 heitosta (ennen 2 / 24).
 ASETTELU_KIVI = {
     "turku": {"graniitti_suhde": [0.30, 0.30, 0.30], "g_vmin": 25, "alfa_vmin": 20, "l_tumma": 10.0, "kahva_z": 13.0,
-                  "punainen_kirkas_smin": 140, "g_kroma_max": 45, "lahto_tarkennus": True, "kierre_radasta": True, "kahva_tumma": True, "kahva_palkki": [6.0, 24.0, 3.0], "kauko_kiihtyy_k": 20},
+                  "punainen_kirkas_smin": 140, "g_kroma_max": 45, "lahto_tarkennus": True, "kierre_radasta": True, "kahva_tumma": True, "kahva_palkki": [6.0, 24.0, 3.0], "kauko_kiihtyy_k": 20,
+                  "merkki_vari": [20, 29, 160, 120], "merkki_etuala": True},
 }
 
 

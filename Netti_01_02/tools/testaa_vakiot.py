@@ -2103,6 +2103,55 @@ def testaa_merkki():
     tarkista("pesan edessa (vartijakivi-maali): kelpaa", maali is not None and abs(maali["Y"] - 330.0) <= 8.0, "ei maalia" if maali is None else f"({maali['X']:.0f}, {maali['Y']:.0f})")
 
 
+def testaa_merkki_turku():
+    """Turun kiviprofiili (merkki_vari, merkki_etuala): kirkkaan keltainen harjanpaa pesan punaisen renkaan paalla loytyy; punainen rengas (tausta) ja keltainen kahva (poikittain) eivat ole maali.
+    Ilman profiilia (Hyvinkaa) keltainen harjanpaa ei ole ehdokas kuten ennenkaan."""
+    print("maalimerkki, Turun profiili: kirkkaan keltainen harjanpaa etualasta (pesan punainen rengas taustaa)")
+    import copy
+    import types
+    import cv2
+    import kalibrointi_netti as kn
+    import merkki as mk
+    kansio = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tulokset_nettivideo3")
+    m = ns.Mittari(kansio, "oikea")
+    kuvain = m.kuvain
+
+    def mitta(profiili, tausta_kuva):
+        cam = copy.copy(m.cam)
+        cam.kivi = dict(profiili)
+        cam.mode = tausta_kuva
+        return types.SimpleNamespace(cam=cam, oikaistu_maahan=m.oikaistu_maahan, maa_oikaistuun=m.maa_oikaistuun, skaala=m.skaala,
+                                     kuvain=types.SimpleNamespace(leike=lambda r, x0, y0, x1, y1: (r[max(y0, 0):y1, max(x0, 0):x1], max(x0, 0), max(y0, 0)), puolisko=kuvain.puolisko, mx=kuvain.mx, my=kuvain.my))
+
+    def bgr(h, s_, v):
+        return tuple(int(c) for c in cv2.cvtColor(np.array([[[h, s_, v]]], np.uint8), cv2.COLOR_HSV2BGR)[0, 0])
+
+    def suorakulmio(kuva, X, Y, z, leveys_px, korkeus_px, vari):
+        u, v = (float(q[0]) for q in m.maa_oikaistuun([X], [Y], z))
+        cv2.rectangle(kuva, (int(round(u - leveys_px / 2)), int(round(v - korkeus_px / 2))), (int(round(u + leveys_px / 2)), int(round(v + korkeus_px / 2))), vari, -1)
+
+    X0, Y0 = -40.0, 20.0
+    tausta = np.full((kuvain.h, kuvain.w, 3), 232, np.uint8)
+    suorakulmio(tausta, X0, Y0, 0.0, 60, 40, bgr(7, 110, 200))                       # pesan punainen rengas (taustakuvassa; alle merkki.LATTIA_MIN_PX, ei puulattiaksi)
+    keltainen, kahva = bgr(25, 210, 200), bgr(31, 125, 230)
+    turku = kn.ASETTELU_KIVI["turku"]
+    kuva = tausta.copy()
+    suorakulmio(kuva, X0, Y0, 3.0, 26, 12, keltainen)                                 # harjanpaa renkaan paalla
+    kuva = cv2.GaussianBlur(kuva, (0, 0), 0.8)
+    maali, ehd = mk.etsi(mitta(turku, tausta), kuva)
+    tarkista("Turku: keltainen harjanpaa punaisen renkaan paalla loytyy (<= 6 cm)", maali is not None and np.hypot(maali["X"] - X0, maali["Y"] - Y0) <= 6.0,
+             str([(round(e["X"]), round(e["Y"]), round(e["ala_cm2"]), e["syy"]) for e in ehd]))
+    maali, ehd = mk.etsi(mitta({}, tausta), kuva)
+    tarkista("ilman profiilia (Hyvinkaa): keltainen harjanpaa ei ole maali (vain punainen rengas ehdokkaana, liian iso)", maali is None,
+             "" if maali is None else f"({maali['X']:.0f}, {maali['Y']:.0f})")
+    maali, ehd = mk.etsi(mitta(turku, tausta), cv2.GaussianBlur(tausta, (0, 0), 0.8))
+    tarkista("Turku: pelkka punainen rengas (tausta) ei ole ehdokas", maali is None and not ehd, str([(round(e["X"]), round(e["Y"]), e["syy"]) for e in ehd]))
+    kuva = tausta.copy()
+    suorakulmio(kuva, 60.0, 40.0, 12.0, 12, 26, kahva)                                # keltainen kahva poikittain
+    maali, ehd = mk.etsi(mitta(turku, tausta), cv2.GaussianBlur(kuva, (0, 0), 0.8))
+    tarkista("Turku: keltainen kiven kahva ei ole maali", maali is None, "" if maali is None else f"({maali['X']:.0f}, {maali['Y']:.0f})")
+
+
 def testaa_merkki_konsensus():
     print("maalimerkki, moniruutuhaku (merkki.konsensus, MerkkiSeuranta, Analyysi.merkki_alku / merkki_valmiit): epavakaa, myohemmin tuotu, lojuva ja pieni (kahva) harja")
     import merkki as mk
@@ -2305,6 +2354,30 @@ def testaa_viivat_ilman_tekstia():
     tarkista("viivoilla ei tekstia (ei LIUKU- eika IRROITUS-nimikkeita)", not kutsut, str(kutsut))
     tarkista("T-viivan leikkauspisteet piirretaan (liuku oranssi, irroitus magenta)", tuple(img[420, 1140]) == npi.VARI_LIUKU and tuple(img[450, 1300]) == npi.VARI_IRROITUS, f"{img[420, 1140].tolist()} {img[450, 1300].tolist()}")
     tarkista("viivat piirretaan", int((img[500, 1090:1150] != 0).any(axis=1).sum()) > 0 and int((img[500, 1150:1210] != 0).any(axis=1).sum()) > 0)
+
+
+def testaa_paneeli_pysyy():
+    """Tietoikkuna (heiton paneeli) ei sulkeudu itsestaan: viimeisimman heiton paneeli pysyy viivojen vanhettua (viivat_s) seuraavaan heittoon asti; viivat vanhenevat kuten ennen."""
+    print("piirto: tietoikkuna pysyy seuraavaan heittoon asti, viivat vanhenevat viivat_s:n kuluttua")
+    import types
+    import netti_piirto as npi
+    p = npi.Piirtaja({}, fps=30.0, viivat_s=60.0, kello=False)
+    kutsut = []
+    p._paneeli = lambda img, h, *a: kutsut.append(("paneeli", h.tunnus))
+    p._viivat = lambda img, h: kutsut.append(("viivat", h.tunnus))
+    p._pisteet = lambda img, h, f: None
+    h1 = types.SimpleNamespace(tunnus=1, f_alku=100, f_loppu=400)
+    h2 = types.SimpleNamespace(tunnus=2, f_alku=100 + 30 * 200, f_loppu=100 + 30 * 205)
+    an = types.SimpleNamespace(heitot=[h1, h2])
+    img = np.zeros((10, 10, 3), np.uint8)
+
+    def piirra(f):
+        kutsut.clear()
+        p.piirra(img, f, an)
+        return list(kutsut)
+    tarkista("heiton aikana viivat ja paneeli", piirra(200) == [("viivat", 1), ("paneeli", 1)], str(piirra(200)))
+    tarkista("viivojen vanhettua (60 s) paneeli pysyy", piirra(100 + 30 * 100) == [("paneeli", 1)], str(piirra(100 + 30 * 100)))
+    tarkista("seuraava heitto korvaa paneelin", piirra(100 + 30 * 201) == [("viivat", 2), ("paneeli", 2)], str(piirra(100 + 30 * 201)))
 
 
 def testaa_piirto_liuku():
@@ -4467,7 +4540,7 @@ def testaa_aloitus():
 
 
 def main():
-    for t in (testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_aloitus, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_aikaperusta_kopioton, testaa_kalibroinnin_tarkistus, testaa_kalibroinnin_uskottavuus, testaa_viivat_napin_kautta, testaa_asettelu_pesista, testaa_videon_luku, testaa_hackin_tausta, testaa_painotettu_moodikuva, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
+    for t in (testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_aloitus, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_aikaperusta_kopioton, testaa_kalibroinnin_tarkistus, testaa_kalibroinnin_uskottavuus, testaa_viivat_napin_kautta, testaa_asettelu_pesista, testaa_videon_luku, testaa_hackin_tausta, testaa_painotettu_moodikuva, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_turku, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_paneeli_pysyy, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
         t()
     print()
     if VIRHEITA:

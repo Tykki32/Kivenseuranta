@@ -459,13 +459,14 @@ class Piirtaja:
             self._kello(ruutu, an.kello_nyt(f_out))
         if not voimassa:
             return ruutu
-        # viivat: viimeisin heitto, jonka alku on ehtinyt (seuraava heitto korvaa edellisen); vanhenevat viivat_s:n kuluttua
+        # viivat: viimeisin heitto, jonka alku on ehtinyt (seuraava heitto korvaa edellisen); vanhenevat viivat_s:n kuluttua. Tietoikkuna (paneeli) ei vanhene:
+        # viimeisimman heiton tiedot pysyvat nakyvissa seuraavaan heittoon asti
         viimeisin = max(voimassa, key=lambda h: h.f_alku)
         for h in voimassa:
             if h.f_loppu is not None and f_out <= h.f_loppu + jalki:
                 self._pisteet(ruutu, h, f_out)
         if f_out <= viimeisin.f_alku + viivat_f:
             self._viivat(ruutu, viimeisin)
-            if self.paneeli:
-                self._paneeli(ruutu, viimeisin, getattr(an, "laske_kierre", True))
+        if self.paneeli:
+            self._paneeli(ruutu, viimeisin, getattr(an, "laske_kierre", True))
         return ruutu
