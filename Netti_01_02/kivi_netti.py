@@ -48,7 +48,8 @@ class Kamera:
         self.puoli = puoli
         d = json.load(open(kalib_json))
         kn.asettelu_jsonista(d)                        # puoliskon rajaus kalibroinnista (myos tyoprosesseissa: spawn aloittaa oletusasettelulla)
-        self.kivi = dict(d.get("kivi") or {})           # hallikohtaiset kiven variasetukset (kivi_asetus)
+        nimi = d.get("profiili") or kn.ASETTELUN_PROFIILI.get(d.get("asettelu"))
+        self.kivi = {**kn.ASETTELU_KIVI.get(nimi, {}), **(d.get("kivi") or {})}       # hallikohtaiset kiven variasetukset (kivi_asetus): kalibroinnin arvot; kalibroinnin jalkeen profiiliin lisatyt avaimet nykyisesta profiilista
         self.malli = kn.Malli(d["H_kuva_fyysinen"], d["k1"], d["kuvan_keskipiste"])
         self.K = np.array(d["K"], dtype=np.float64)
         self.R = np.array(d["R"], dtype=np.float64)

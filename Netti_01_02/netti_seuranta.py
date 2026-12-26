@@ -13,6 +13,8 @@ Heiton tunnistus (Heittopaa): IDLE -> ARMED (kahva hack-alueella >= 0,5 s ja sii
 (ylittanyt Y = -100 cm nopeudella >= 1,2 m/s mitatuista paikoista ja liikkeen aikana vahintaan 8 kelvollista kivisovitusta: kantaminen, kavelija ja ihmisten
 varusteet eivat tayta) -> VALMIS (kivi poistuu kuva-alalta). Hylatty yritys (heittaja kasittelee kiveä) palaa ARMED-tilaan. Vahvistus tulee vasta noin 1-2 s
 lahdon jalkeen, mutta lahtohetki (f_alku) ajoitetaan taaksepain: 5 s:n viiveella tulostettava kuva ei ole vielakaan ehtinyt lahtohetkeen.
+Nopea tahti (treeni, Analyysi._nopea_tahti): vahvistetun heiton seurannan aikana saman paan hack-aluetta tutkii toinen Heittopaa (odottaja), joten seuraava kivi viritetaan ja
+sen lahto tunnistetaan edellisen viela kulkiessa; edellisen seuranta katkaistaan, kun uusi heitto on vahvistettu ja edellinen kivi on ohittanut hog-viivan (NOPEA_KATKAISU_Y_CM).
 
 Heiton jalkeen (Analyysi): lopullinen viivaestimaatti (laske_viivat), kierteen mittaus (netti_kierre: kuvaleikkeet kerataan seurannan aikana, sovitus taustaprosessissa), hog-viivan
 ylitys heittopaassa (Heitto.ylitys_f) ja kaukopaassa (Saapuminen: kahvan variblobit toisen puoliskon kuvassa) -> hog-hog-aika ja kierrosmaara (Analyysi._paivita_kierre), kivien
@@ -94,6 +96,10 @@ LEPO_S = 0.5                     # kivi hack-alueella vahintaan tama ennen kuin 
 LEPO_CM = 8.0                    # viritys: sentroidin vaihtelu alle tama
 LEPO_IKKUNA_S = 0.65             # viritys: vakaus tarkistetaan vain viimeisesta taman pituisesta ikkunasta (lista voi alkaa liikkeesta: kivi lasketaan hackiin, kantaminen)
 LEPO_SIIRTYMA_CM = 5.0           # ... ja kivi ei saa siirtya ikkunassa enempaa (lepaava kivi 1-2 cm, kannettava / laskettava kivi enemman)
+# Hallin kiviprofiili lepo_px (Turku): kaukana kamerasta oleva hack nakyy pituussuunnassa jyrkasti lyhentyneena (Turku 0,21 px/cm, Hyvinkaa 0,37), joten kahvan / rungon keskipisteen
+# muutaman pikselin heilunta (kasi peittaa osan kahvasta, pakkaus) on Y:ssa yli LEPO_CM:n eika paikallaan oleva kivi virittynyt (N6 20 s: kivi hackissa 5 s, heitto jai tunnistamatta).
+# Y-poikkeama skaalataan kertoimella min(1, px/cm * LEPO_CM / lepo_px): vakausraja on Y:ssa vahintaan lepo_px pikselia (X ennallaan). Vain viritykseen: lahdon tunnistus
+# (LIIKE_CM, lahtoruudun taaksepain ajoitus) skaalattuna tunnisti aidot lahdot 0,6-0,9 s myohassa (N6 25 min: lahdosta 15 cm:n rajaan 0,5 s, tavallisesti 1,1-1,4 s).
 LIIKE_CM = 6.0                   # lahto: kolmen viimeisen havainnon mediaani yli tama lepopaikasta (lepopaikka = vanhempien havaintojen mediaani)
 LEPO_N = 15                      # lepopaikan arvioon kaytetaan enintaan naita vanhempia havaintoja
 HUKKA_LEPO_S = 2.0               # kahva ja (todetun kiven) runko poissa levossa >= tama -> takaisin IDLE:en (heittajan kasi peittaa kahvan hetkeksi; liian lyhyt aika pudotti kiven kesken valmistelun)
@@ -181,6 +187,8 @@ HOG_HARHA_CM = ((590, +0.00), (600, +0.08), (610, +0.32), (620, +0.71), (630, +0
                                  # joten se korjataan ennen irroituksen tunnistusta (valmistele_rata). Taulukon laskee tools/kalibroi_paikkavirhe.py radat.pkl:sta (aja uudelleen, jos kalibrointi tai kivimalli muuttuu).
 HOG_IKKUNA_CM = 120.0            # hog-viivan kohdan paikallinen nopeus / suunta (laske_viivat: nopeus_hog1, suunta_hog1_deg): paikat taman matkan sisalla viivasta
 KIVIA_PAASSA = 8                 # numerointi alkaa alusta taman jalkeen (yhden joukkueen kivet / paa)
+NOPEA_TAHTI = True               # seuraavan kiven viritys ja lahto saman paan hackista jo edellisen heiton seurannan aikana (treeni: kivia nopeaan tahtiin; ennen raja ~10-13 s lahdosta)
+NOPEA_KATKAISU_Y_CM = HOG_KESKI_CM + 100.0      # ... edellisen kiven seuranta katkaistaan uuden heiton vahvistuessa vasta, kun se on ohittanut hog-viivan tamän verran (hog-ylitys -> kaukopaa, kierre)
 KAARTO_VARMA_1_CM = 4.0e-5       # vapaan lennon kaarevuus (1/cm), jonka yli kaarto ratkaisee kiertosuunnan jos kuvamittaus on epavarma
 KAARTO_VIHJE_1_CM = 2.5e-5       # ... ja jonka yli kaarto kertoo suunnan kun kuvamittausta ei ole
 KAARTO_RATA_Y_CM = 300.0         # kaukokaarto_rata: kaukopaan B-paikka enintaan taman verran T-viivasta (kaarto on ehtinyt kehittya) ...
@@ -1102,8 +1110,20 @@ class Heittopaa(_Seuranta):
         u, v = kivimalli.project_3d(self.m.cam.K, self.m.cam.R, self.m.cam.t, P)
         self.hack_alue = (int(u.min()) - 6, int(v.min()) - 6, int(u.max()) + 6, int(v.max()) + 6)
         self.hack_skaala2 = float(self.m.skaala(0.5 * (HACK_X[0] + HACK_X[1]), 0.5 * (HACK_Y[0] + HACK_Y[1]))) ** 2          # px^2 / cm^2 hackin kohdalla
+        self._lepo_ky = 1.0                     # vakaustarkistuksen Y-kerroin (hallin kiviprofiili lepo_px; 1 = Y ja X samoin cm:ina)
+        lepo_px = kv.kivi_asetus(self.m.cam, "lepo_px", None)
+        if lepo_px:
+            Xh, Yh = 0.5 * (HACK_X[0] + HACK_X[1]), 0.5 * (HACK_Y[0] + HACK_Y[1])
+            u0, v0 = self.m.maa_oikaistuun([Xh], [Yh], self.m.kahva_z)
+            u1, v1 = self.m.maa_oikaistuun([Xh], [Yh + 10.0], self.m.kahva_z)
+            px_cm = float(np.hypot(u1[0] - u0[0], v1[0] - v0[0])) / 10.0
+            self._lepo_ky = min(1.0, px_cm * LEPO_CM / float(lepo_px))
 
     # ---- apurit --------------------------------------------------------------------------------------------------
+    def _lepo_d(self, dX, dY):
+        """Lepovakauden etaisyys (cm): Y-poikkeama kertoimella _lepo_ky (hallin kiviprofiili lepo_px)."""
+        return float(np.hypot(dX, dY * self._lepo_ky))
+
     @staticmethod
     def _hack_sisalla(X, Y):
         return HACK_X[0] <= X <= HACK_X[1] and HACK_Y[0] <= Y <= HACK_Y[1]
@@ -1155,8 +1175,8 @@ class Heittopaa(_Seuranta):
             return None
         uudet = [(c["X"], c["Y"], c["ala"]) for c in haku.ehdokkaat(ruutu) if self._hack_sisalla(c["X"], c["Y"])]
         lista = self.kandidaatit_g
-        if uudet and lista and min(np.hypot(c[0] - lista[-1][1], c[1] - lista[-1][2]) for c in uudet) <= LEPO_CM:
-            c = min(uudet, key=lambda q: np.hypot(q[0] - lista[-1][1], q[1] - lista[-1][2]))
+        if uudet and lista and min(self._lepo_d(c[0] - lista[-1][1], c[1] - lista[-1][2]) for c in uudet) <= LEPO_CM:
+            c = min(uudet, key=lambda q: self._lepo_d(q[0] - lista[-1][1], q[1] - lista[-1][2]))
             lista.append((f, c[0], c[1], c[2]))
         elif uudet:
             c = max(uudet, key=lambda q: q[2])
@@ -1171,7 +1191,7 @@ class Heittopaa(_Seuranta):
             return None
         X = float(np.median([c[1] for c in ikk]))
         Y = float(np.median([c[2] for c in ikk]))
-        if not (max(np.hypot(c[1] - X, c[2] - Y) for c in ikk) <= LEPO_CM and np.hypot(ikk[-1][1] - ikk[0][1], ikk[-1][2] - ikk[0][2]) <= LEPO_SIIRTYMA_CM):
+        if not (max(self._lepo_d(c[1] - X, c[2] - Y) for c in ikk) <= LEPO_CM and self._lepo_d(ikk[-1][1] - ikk[0][1], ikk[-1][2] - ikk[0][2]) <= LEPO_SIIRTYMA_CM):
             return None
         keski = self._runko_b(f, ruutu, X, Y)
         if keski is None:
@@ -1234,8 +1254,8 @@ class Heittopaa(_Seuranta):
             lista = self.kandidaatit.setdefault(vari, [])
             uusi = loytyi.get(vari, [])
             # jatka kandidaattia jos sama paikka (<= LEPO_CM) kuin viimeisin, muuten aloita alusta
-            if uusi and lista and min(np.hypot(c[1] - lista[-1][1], c[2] - lista[-1][2]) for c in uusi) <= LEPO_CM:
-                lista.append(min(uusi, key=lambda c: np.hypot(c[1] - lista[-1][1], c[2] - lista[-1][2])))
+            if uusi and lista and min(self._lepo_d(c[1] - lista[-1][1], c[2] - lista[-1][2]) for c in uusi) <= LEPO_CM:
+                lista.append(min(uusi, key=lambda c: self._lepo_d(c[1] - lista[-1][1], c[2] - lista[-1][2])))
             elif uusi:
                 self.kandidaatit[vari] = [max(uusi, key=lambda c: c[5])]
             else:
@@ -1250,7 +1270,7 @@ class Heittopaa(_Seuranta):
             if (ikk[-1][0] - ikk[0][0]) / self.an.fps >= LEPO_S and len(ikk) >= 4:
                 X = float(np.median([c[1] for c in ikk]))
                 Y = float(np.median([c[2] for c in ikk]))
-                if (max(np.hypot(c[1] - X, c[2] - Y) for c in ikk) <= LEPO_CM and np.hypot(ikk[-1][1] - ikk[0][1], ikk[-1][2] - ikk[0][2]) <= LEPO_SIIRTYMA_CM
+                if (max(self._lepo_d(c[1] - X, c[2] - Y) for c in ikk) <= LEPO_CM and self._lepo_d(ikk[-1][1] - ikk[0][1], ikk[-1][2] - ikk[0][2]) <= LEPO_SIIRTYMA_CM
                         and self._kivi_kahvalla(f, ruutu, vari, X, Y)):
                     return vari, ikk, (X, Y)
         return None
@@ -1542,6 +1562,15 @@ class Heittopaa(_Seuranta):
             return False
         P = np.array(pts)
         return float(max(np.ptp(P[:, 0]), np.ptp(P[:, 1]))) < EI_ETENE_CM
+
+    def viimeinen_Y(self):
+        """Seurattavan kiven viimeisin mitattu Y (cm) tai None."""
+        h = self.heitto
+        for n in reversed(h.naytteet[-60:] if h is not None else []):
+            p = n.paikka()
+            if p is not None:
+                return float(p[1])
+        return None
 
     def _valmis(self, f, syy=""):
         h = self.heitto
@@ -2383,6 +2412,7 @@ class Analyysi:
         self.merkit = None if os.environ.get("NETTI_EI_MERKKIA") else merkki.MerkkiSeuranta({p: self.M[p] for p in paat}, self.fps, pool=self.merkki_pool, tyo=tyo_merkki)       # maalimerkin (kaukopaan harjanpaa) moniruutuhaku
         self._merkki_odottavat = []                  # [(viimeistelyruutu, heitto)]: maalimerkki viimeistellaan, kun konsensusikkunan loppu (merkki.KONSENSUS_LOPPU_S) on tullut
         self.paat = {p: Heittopaa(self, p) for p in paat}
+        self.odottajat = {}                          # puoli -> Heittopaa: seuraavan kiven haku hackista vahvistetun heiton seurannan aikana (_nopea_tahti)
         self.heitot = []                             # vahvistetut heitot (piirtajalle)
         self.valmiit, self.hylatyt = [], []
         self._tunnus = 0
@@ -3096,7 +3126,7 @@ class Analyysi:
 
     def paata_kesken(self):
         """Videon loppu kesken heiton: vahvistetut keskenerat heitot paatetaan (lopullinen estimaatti naista ruuduista)."""
-        for hp in self.paat.values():
+        for hp in list(self.paat.values()) + list(self.odottajat.values()):
             h = hp.heitto
             if h is not None and h.tila == "vahvistettu":
                 hp._valmis(self.viim_f if self.viim_f is not None else (h.f_loppu or 0))
@@ -3166,7 +3196,7 @@ class Analyysi:
             self.syotetty_f = f
             # Lepaavan kiven viritys ja lahdon odotus (IDLE / ARMED) saavat kopioruudunkin: liikkumaton heittoasento on matalan bittinopeuden videossa (YouTube, MD-peli,
             # 4 pelaajaa) kopioruutujen jono, jolloin vakauden ikkunaan (LEPO_IKKUNA_S) ei kertynyt havaintoja, kivi jai virittamatta ja heitto havisi (MD 2026-12-20, 1592 s)
-            for hp in self.paat.values():
+            for hp in list(self.paat.values()) + list(self.odottajat.values()):
                 if hp.tila in ("IDLE", "ARMED"):
                     hp.kasittele(f, ruutu, kopio=True)
                 else:
@@ -3185,6 +3215,8 @@ class Analyysi:
             if h is not None and h.tila == "vahvistettu" and h not in self.heitot:
                 self._numeroi(h)
                 self.heitot.append(h)
+        if NOPEA_TAHTI:
+            self._nopea_tahti(f, ruutu)
         t2 = pc()
         self.aika["heittopaat"] += t2 - t1
         for s in list(self.saapumiset):
@@ -3203,10 +3235,42 @@ class Analyysi:
         self.odota(f - self.viive_b if (self.synkroninen or self.toistettava) else None)
         t4 = pc()
         self.aika["odota (B, taustatyot)"] += t4 - t3
-        for hp in self.paat.values():
+        for hp in list(self.paat.values()) + list(self.odottajat.values()):
             if hp.heitto is not None and hp.heitto.tila == "vahvistettu":
                 self.paivita_viivat(hp.heitto, f)
         self.aika["viivaestimaatit"] += pc() - t4
+
+    def _nopea_tahti(self, f, ruutu):
+        """Seuraava kivi saman paan hackista edellisen heiton seurannan aikana (NOPEA_TAHTI). Kun paan heitto on vahvistettu, toinen Heittopaa (odottaja) tutkii hack-aluetta
+        (IDLE -> ARMED -> LIIKKUU kuten tavallisesti; liikkuva kivi on jo hack-alueen ulkopuolella). Uuden heiton vahvistuttua edellisen seuranta katkaistaan (syy "uusi heitto"),
+        kun sen kivi on ohittanut NOPEA_KATKAISU_Y_CM:n, ja odottajasta tulee paan seuraaja. Jos edellinen heitto paattyy ensin, viritetty tai liikkeella oleva odottaja jatkaa
+        paan seuraajana ilman 2 s:n taukoa; tyhja odottaja poistetaan (paa jatkaa kuten ennen)."""
+        for puoli, hp in list(self.paat.items()):
+            od = self.odottajat.get(puoli)
+            h = hp.heitto
+            seuraa = h is not None and hp.tila == "LIIKKUU" and h.tila == "vahvistettu"
+            if od is None:
+                if not seuraa:
+                    continue
+                od = self.odottajat[puoli] = Heittopaa(self, puoli)
+            od.kasittele(f, ruutu)
+            uh = od.heitto
+            uusi_vahvistettu = uh is not None and uh.tila == "vahvistettu"
+            if uusi_vahvistettu and uh not in self.heitot:
+                self._numeroi(uh)
+                self.heitot.append(uh)
+            if not seuraa:                                                    # edellinen heitto paattyi itse
+                del self.odottajat[puoli]
+                if od.tila != "IDLE":
+                    self.paat[puoli] = od
+                    self.tapahtumat.append(("nopea_tahti", uh.tunnus if uh is not None else None, f, f"{puoli}: seuraava kivi jo {od.tila}, kun edellinen heitto paattyi"))
+            elif uusi_vahvistettu:
+                Y = hp.viimeinen_Y()
+                if Y is not None and Y >= NOPEA_KATKAISU_Y_CM:
+                    self.tapahtumat.append(("nopea_tahti", uh.tunnus, f, f"{puoli}: heitto {h.tunnus} katkaistaan Y {Y:.0f} cm, uusi heitto {uh.tunnus} vahvistettu"))
+                    hp._valmis(f, "uusi heitto")
+                    del self.odottajat[puoli]
+                    self.paat[puoli] = od
 
     def ohita(self):
         """Ruutu nakyy tulosteessa mutta sita ei analysoida (analyysi myohassa): kopioruututesti ei saa verrata kahta eri ruutua."""

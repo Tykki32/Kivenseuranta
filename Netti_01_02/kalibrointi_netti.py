@@ -112,7 +112,7 @@ def asettelu_jsonista(d):
 ASETTELU_KIVI = {
     "turku": {"graniitti_suhde": [0.30, 0.30, 0.30], "g_vmin": 25, "alfa_vmin": 20, "l_tumma": 10.0, "kahva_z": 13.0,
                   "punainen_kirkas_smin": 140, "g_kroma_max": 45, "lahto_tarkennus": True, "kierre_radasta": True, "kahva_tumma": True, "kahva_palkki": [6.0, 24.0, 3.0], "kauko_kiihtyy_k": 20,
-                  "merkki_vari": [20, 29, 160, 120], "merkki_etuala": True},
+                  "merkki_vari": [20, 29, 160, 120], "merkki_etuala": True, "lepo_px": 4.0},
 }
 
 

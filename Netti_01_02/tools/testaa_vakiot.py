@@ -2376,6 +2376,127 @@ def testaa_viivat_ilman_tekstia():
     tarkista("viivat piirretaan", int((img[500, 1090:1150] != 0).any(axis=1).sum()) > 0 and int((img[500, 1150:1210] != 0).any(axis=1).sum()) > 0)
 
 
+def testaa_nopea_tahti():
+    """Nopea tahti (Analyysi._nopea_tahti): seuraavan kiven haku hackista vahvistetun heiton aikana; edellinen katkaistaan vasta hog-viivan jalkeen; paattyneen heiton tilalle
+    viritetty odottaja ilman taukoa; tyhja odottaja poistetaan."""
+    print("nopea tahti: seuraava kivi hackista edellisen seurannan aikana (odottaja), katkaisu vasta hog-viivan jalkeen")
+    import types
+    luodut = []
+
+    class Paa:
+        def __init__(self, an, puoli):
+            self.an, self.puoli, self.tila, self.heitto, self.syy, self.Y, self.ohjelma = an, puoli, "IDLE", None, None, None, {}
+            luodut.append(self)
+
+        def kasittele(self, f, ruutu, kopio=False):
+            if f in self.ohjelma:
+                self.tila, self.heitto = self.ohjelma[f]
+
+        def viimeinen_Y(self):
+            return self.Y
+
+        def _valmis(self, f, syy=""):
+            self.syy, self.heitto.tila, self.tila, self.heitto = syy, "valmis", "IDLE", None
+
+    def heitto(tunnus, tila):
+        return types.SimpleNamespace(tunnus=tunnus, tila=tila, kivi_nro=None)
+
+    def analyysi():
+        an = types.SimpleNamespace(odottajat={}, heitot=[], tapahtumat=[])
+        an._numeroi = lambda h: setattr(h, "kivi_nro", len(an.heitot) + 1)
+        p = Paa(an, "oikea")
+        p.tila, p.heitto, p.Y = "LIIKKUU", heitto(1, "vahvistettu"), 300.0
+        an.heitot.append(p.heitto)
+        an.paat = {"oikea": p}
+        return an, p
+    vanha = ns.Heittopaa
+    ns.Heittopaa = Paa
+    try:
+        luodut.clear()
+        an, p = analyysi()
+        ns.Analyysi._nopea_tahti(an, 1, None)
+        od = luodut[-1]
+        tarkista("vahvistetun heiton aikana luodaan odottaja (sama puoli)", od is not p and an.odottajat.get("oikea") is od and od.puoli == "oikea")
+        h2 = heitto(2, "liikkuu")
+        od.ohjelma = {2: ("ARMED", h2), 3: ("LIIKKUU", h2)}
+        for f in (2, 3):
+            ns.Analyysi._nopea_tahti(an, f, None)
+        tarkista("odottajan lahto ei katkaise edellista ennen vahvistusta", p.syy is None and an.paat["oikea"] is p)
+        h2.tila = "vahvistettu"
+        p.Y = 600.0
+        ns.Analyysi._nopea_tahti(an, 4, None)
+        tarkista("uusi heitto vahvistettu, mutta edellinen ennen hog-viivaa + 1 m: ei katkaista; uusi heitto numeroidaan ja tulee piirtoon", p.syy is None and an.heitot == [p.heitto, h2]
+                 and h2.kivi_nro == 2, str((p.syy, [h.tunnus for h in an.heitot])))
+        p.Y = ns.NOPEA_KATKAISU_Y_CM + 1.0
+        h1 = p.heitto
+        ns.Analyysi._nopea_tahti(an, 5, None)
+        tarkista("edellinen ohitti hog-viivan + 1 m: katkaistaan (syy 'uusi heitto'), odottajasta paan seuraaja", p.syy == "uusi heitto" and h1.tila == "valmis" and an.paat["oikea"] is od
+                 and not an.odottajat and an.heitot == [h1, h2], str((p.syy, an.paat["oikea"] is od, an.odottajat)))
+        luodut.clear()
+        an, p = analyysi()
+        ns.Analyysi._nopea_tahti(an, 1, None)
+        od = luodut[-1]
+        od.ohjelma = {2: ("ARMED", heitto(3, "liikkuu"))}
+        p.tila, p.heitto = "IDLE", None                                           # edellinen paattyi itse (kuvan reuna)
+        ns.Analyysi._nopea_tahti(an, 2, None)
+        tarkista("edellinen paattyi itse, odottaja viritetty: odottaja jatkaa paan seuraajana (ei 2 s taukoa)", an.paat["oikea"] is od and not an.odottajat)
+        luodut.clear()
+        an, p = analyysi()
+        ns.Analyysi._nopea_tahti(an, 1, None)
+        p.tila, p.heitto = "IDLE", None
+        ns.Analyysi._nopea_tahti(an, 2, None)
+        tarkista("edellinen paattyi itse, odottaja tyhja (IDLE): odottaja poistetaan, paa jatkaa kuten ennen", an.paat["oikea"] is p and not an.odottajat)
+        ns.Analyysi._nopea_tahti(an, 3, None)
+        tarkista("IDLE-paa ilman vahvistettua heittoa: ei uutta odottajaa", not an.odottajat and len(luodut) == 2)
+    finally:
+        ns.Heittopaa = vanha
+
+
+def testaa_lepo_px():
+    """Hallin kiviprofiili lepo_px: hackin vakaus- ja lahtorajojen Y-poikkeama skaalataan (kaukainen hack, jyrkka lyhentyminen); ilman profiilia ennallaan. Kalibroinnin
+    kiviasetuksista puuttuvat profiilin avaimet tulevat nykyisesta profiilista (kalibroinnin arvot voittavat)."""
+    print("hackin vakausraja pikseleina (kiviprofiili lepo_px) ja kalibroinnista puuttuvat profiilin avaimet")
+    import copy
+    import json
+    import tempfile
+    import types
+    import kalibrointi_netti as kn
+    import kivi_netti as kv_
+    kansio = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tulokset_nettivideo3")
+    m = ns.Mittari(kansio, "oikea", runko=False)
+    an = types.SimpleNamespace(M={"oikea": m})
+    m.cam.kivi = {}
+    hp = ns.Heittopaa(an, "oikea")
+    tarkista("ilman lepo_px:aa Y-kerroin 1 (Hyvinkaa ennallaan)", hp._lepo_ky == 1.0 and abs(hp._lepo_d(3.0, 4.0) - 5.0) < 1e-9, str(hp._lepo_ky))
+    m.cam.kivi = {"lepo_px": 4.0}
+    hp = ns.Heittopaa(an, "oikea")
+    u0, v0 = m.maa_oikaistuun([0.0], [-297.5], m.kahva_z)
+    u1, v1 = m.maa_oikaistuun([0.0], [-287.5], m.kahva_z)
+    px_cm = float(np.hypot(u1[0] - u0[0], v1[0] - v0[0])) / 10.0
+    tarkista("lepo_px 4: Y-kerroin = px/cm * LEPO_CM / 4 (alle 1), X ennallaan", abs(hp._lepo_ky - min(1.0, px_cm * ns.LEPO_CM / 4.0)) < 1e-9 and hp._lepo_ky < 1.0
+             and abs(hp._lepo_d(5.0, 0.0) - 5.0) < 1e-9 and abs(hp._lepo_d(0.0, 10.0) - 10.0 * hp._lepo_ky) < 1e-9, f"{hp._lepo_ky:.3f} ({px_cm:.2f} px/cm)")
+    tarkista("lepo_px 4: Y-raja = 4 px (LEPO_CM vastaa 4 pikselia)", abs(ns.LEPO_CM / hp._lepo_ky * px_cm - 4.0) < 1e-6)
+    tila = copy.deepcopy((kn.ASETTELU, kn.PUOLET, kn.PERIAPISTEET, kn.PEITTEET))
+    try:
+        d = json.load(open(os.path.join(kansio, "kalibrointi_oikea.json")))
+        with tempfile.TemporaryDirectory() as tmp:
+            polku = os.path.join(tmp, "k.json")
+            json.dump(d, open(polku, "w"))
+            cam = kv_.Kamera("oikea", polku, os.path.join(kansio, "moodikuva_oikea.png"))
+            tarkista("kalibrointi ilman profiilia (Hyvinkaa): kiviasetukset tyhjat", cam.kivi == {}, str(cam.kivi))
+            d2 = dict(d, profiili="turku", kivi={"g_vmin": 99})
+            json.dump(d2, open(polku, "w"))
+            cam = kv_.Kamera("oikea", polku, os.path.join(kansio, "moodikuva_oikea.png"))
+            tarkista("Turun kalibrointi: kalibroinnin arvo voittaa (g_vmin 99), puuttuvat avaimet profiilista (lepo_px, merkki_vari)", cam.kivi.get("g_vmin") == 99
+                     and cam.kivi.get("lepo_px") == kn.ASETTELU_KIVI["turku"]["lepo_px"] and cam.kivi.get("merkki_vari") == kn.ASETTELU_KIVI["turku"]["merkki_vari"], str(cam.kivi))
+    finally:
+        kn.ASETTELU.clear()
+        kn.ASETTELU.update(tila[0])
+        for kohde, arvo in zip((kn.PUOLET, kn.PERIAPISTEET, kn.PEITTEET), tila[1:]):
+            kohde.clear()
+            kohde.update(arvo)
+
+
 def testaa_paneeli_pysyy():
     """Tietoikkuna (heiton paneeli) ei sulkeudu itsestaan: viimeisimman heiton paneeli pysyy viivojen vanhettua (viivat_s) seuraavaan heittoon asti; viivat vanhenevat kuten ennen."""
     print("piirto: tietoikkuna pysyy seuraavaan heittoon asti, viivat vanhenevat viivat_s:n kuluttua")
@@ -4560,7 +4681,7 @@ def testaa_aloitus():
 
 
 def main():
-    for t in (testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_aloitus, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_aikaperusta_kopioton, testaa_kalibroinnin_tarkistus, testaa_kalibroinnin_uskottavuus, testaa_viivat_napin_kautta, testaa_asettelu_pesista, testaa_videon_luku, testaa_hackin_tausta, testaa_painotettu_moodikuva, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_turku, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_paneeli_pysyy, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
+    for t in (testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_aloitus, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_aikaperusta_kopioton, testaa_kalibroinnin_tarkistus, testaa_kalibroinnin_uskottavuus, testaa_viivat_napin_kautta, testaa_asettelu_pesista, testaa_videon_luku, testaa_hackin_tausta, testaa_painotettu_moodikuva, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_turku, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_paneeli_pysyy, testaa_nopea_tahti, testaa_lepo_px, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
         t()
     print()
     if VIRHEITA:
