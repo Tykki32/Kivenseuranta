@@ -279,7 +279,11 @@ Selain aloittaa äänettömänä (selainten sääntö), ja äänen saa päälle 
 * **Viive:** analyysin oma viive (`NETTI_VIIVE`, oletus 10 s) ja noin 2–3 s videota, eli live-kohdassa yhteensä noin 12–13 s. Teksti soittimen alla kertoo sen, esim. `Live · viive noin 12 s (analyysi 10 s + video 2 s)`; kelattuna `0:45 uusimmasta`.
 * **Toteutus:** tallenteen ffmpeg-koodaus kirjoittaa samalla 1 s:n pätkät (HLS) kansioon `ulos/.hls`, joten erillistä koodausta ei ole eikä prosessorikuorma kasva. Pätkät poistetaan ajon lopussa (mp4 jää). Ajon aikana pätkät vievät
   levyä suunnilleen saman verran kuin tallenne. Koska pätkän alussa on oltava avainkuva, tallenne on noin 20 % suurempi kuin ennen. `NETTI_HLS=0` palauttaa vanhan kuvanäkymän (alla), jota käytetään myös, kun tallennetta ei tehdä (`NETTI_VIDEO=0`).
-* **Nopea ajo** (`NETTI_NOPEA=1`, tiedosto): video etenee oikealla nopeudella, ja analyysi etenee sitä nopeammin, joten video jää jälkeen uusimmasta kuvasta; **Live** hyppää uusimpaan.
+* **Nopea ajo** (`NETTI_NOPEA=1`, tiedosto; YouTube-tallenteella kiri): video etenee oikealla nopeudella, ja analyysi etenee sitä nopeammin, joten video jää jälkeen uusimmasta kuvasta; **Live** hyppää uusimpaan.
+  Videosoitin ei pysäytä YouTube-tallenteen kiriä (toisin kuin vanhan kuvanäkymän lisäviive).
+* **Ajon päätyttyä** (analyysi valmistui ennen kuin video on katsottu) soitin jatkaa samasta kohdasta **valmiista tallenteesta** (mp4, jossa on myös ääni), tekstissä `Valmis tallenne · 12:34 / 45:00`.
+  Seuraava ajo ei vaihdu kesken katselun: kun se on käynnissä, soittimen viereen tulee nappi **Uusi ajo**, ja loppuun katsottu tallenne vaihtuu käynnissä olevaan ajoon itsestään.
+  Toisto jatkuu myös seuraavan ajon käynnistyessä, koska analyysi avaa selainportin heti (tilarivillä `Analyysi käynnistyy` kalibroinnin ajan). Aloitus-nappi toimii vain käynnissä olevan ajon videossa.
 * **Aloitus** kelatussa kohdassa nollaa kellot siitä kohdasta, joka soittimessa näkyy.
 * Soitin on [hls.js](https://github.com/video-dev/hls.js) (tiedosto `web/hls.light.min.js`, Apache-2.0); Safari (iPhone) käyttää omaa HLS-tukeaan.
 
@@ -307,8 +311,8 @@ Säätö muuttaa vain sitä, mitä tämä selain näyttää; analyysi, tallenne 
 * **Vanha selain:** jos selain ei tue tarvittavia toimintoja (`fetch`-virta, `createImageBitmap`), kuva näytetään entiseen tapaan MJPEG-virtana (`/video.mjpg`) ilman viiveen säätöä.
 
 **Selainnäkymä ajojen välissä.** Valvonnan odotuksen aikana (ei uusia videoita, tai ajon päätyttyä ennen seuraavaa) sama sivu on silti auki: kuvaa ei ole, tilarivillä lukee *Ei analyysia käynnissä · valvonta odottaa uusia
-videoita*, ja loki, tiedostolista ja Pelaajatilasto toimivat. Kun uusi ajo alkaa, valvoja sulkee tämän sivun ja analyysi avaa saman portin itse; selain ottaa yhteyden uudelleen ilman päivitystä, ja kuva alkaa näkyä, kun
-analyysi on käynnistynyt (YouTube-videolla kalibroinnin jälkeen, 0,5–2 min; tänä aikana portti on kiinni). Kertaajossa (`NETTI_JATKUVA=0`) kontti sammuu ajon jälkeen, eikä sivua ole. Jos portti on valvojan
+videoita*, ja loki, tiedostolista ja Pelaajatilasto toimivat. Kun uusi ajo alkaa, valvoja sulkee tämän sivun ja analyysi avaa saman portin heti itse (portti on kiinni vain hetken); selain ottaa yhteyden uudelleen ilman päivitystä. Kalibroinnin ajan
+(tiedosto noin 1 min, YouTube-video 0,5–2 min) tilarivillä lukee *Analyysi käynnistyy*, ja loki ja tiedostot toimivat; kuva alkaa näkyä, kun analyysi on käynnistynyt. Kertaajossa (`NETTI_JATKUVA=0`) kontti sammuu ajon jälkeen, eikä sivua ole. Jos portti on valvojan
 käynnistyessä jo varattu, loki kertoo asiasta (`selainnakyma ajojen valissa ei kaynnistynyt`), mutta ajo ei kaadu.
 
 **Turvallisuus:** selainnäkymässä ei ole oletuksena kirjautumista, ja se näyttää tulostiedostot. Käytä sitä kotiverkossa äläkä avaa porttia internetiin. `NETTI_WEB_KAYTTAJA` ja `NETTI_WEB_SALASANA`
@@ -356,7 +360,7 @@ lukuoikeuden, ja vain tulostiedostoihin (`mp4`, `csv`, `json`, `txt`, `log` suor
 | `Permission denied` / tiedostot root-omisteisia | `PUID`/`PGID` eivät vastaa jakokansion omistajaa; Unraid: 99/100. Kontti vaihtaa vain kansioiden `ulos`, `video`, `kalibroinnit` omistajan, ei tiedostoja |
 | Kontti ei käynnisty, Docker kertoo `port is already allocated` | Palvelimen portti on jo toisella kontilla tai palvelulla: vaihda portin yhdistyksessä palvelimen puoli (Unraid: *Host Port*) |
 | Yhdellä katsojalla kuva nykii ja on paljon (jopa yli 30 s) muita jäljessä | Katsojan yhteys ei ehdi siirtää kuvaa (tyypillisesti internetin yli, Cloudflare tms. välissä). Päivitä uuteen versioon: hitaalle yhteydelle kuvia ohitetaan, joten viive pysyy noin 1–2 s:ssa (viivetekstissä `hidas yhteys: osa kuvista ohitetaan`). Tasaisempi kuva: kevennä kuvaa (`NETTI_WEB_LEVEYS=1280`, `NETTI_WEB_LAATU=60`). Tarkista myös katsojan lisäviive (viivetekstin sulkeissa, esim. `(10 + 30)`): se muistetaan selaimessa, ja −5 s -napit poistavat sen |
-| Selainnäkymä ei aukea | Ajo on juuri alkamassa (portti on kiinni, kunnes analyysi on käynnistynyt; YouTube-videolla kalibroinnin ajan 0,5–2 min; juuri päättyneellä lähetyksellä myös latauksen ajan, ks. loki `YouTube-lataus: …`), väärä portti osoitteessa, tai `host`-verkossa portti on varattu (loki: `Web-porttia … ei voitu avata` tai `selainnakyma ajojen valissa ei kaynnistynyt`) |
+| Selainnäkymä ei aukea | Ajo on juuri vaihtumassa (portti on kiinni muutaman sekunnin), väärä portti osoitteessa, tai `host`-verkossa portti on varattu (loki: `Web-porttia … ei voitu avata` tai `selainnakyma ajojen valissa ei kaynnistynyt`) |
 | Pelaajatilaston valitsimessa lukee `Ei heitto-CSV-tiedostoja` | Kansiossa `ulos` ei ole vielä heitto-CSV:tä (se syntyy ajon alussa ja täydentyy heitoittain), tai tiedosto ei ole `netti_live.py`:n heitto-CSV (otsikkorivillä on oltava mm. `vari`, `kivi_nro`, `liuku_T_cm`, `heitto_T_cm`, `nopeus_ennen_m_s`, `nopeus_jalkeen_m_s`) |
 | Pelaajatilasto: `tools/pelaajatilasto.py puuttuu` | Ohjelmakansio on päivitetty vain osittain (alikansio `tools/` jäi kopioimatta): kopioi koko `Netti_01_02` ja rakenna kuva uudelleen. Muu sivu toimii |
 | Pelaajatilaston huomautus `CSV:ssa ei ole merkistä laskettuja sarakkeita … vanha CSV` | CSV on tehty ohjelmaversiolla, joka ei vielä kirjannut maalimerkkiä (`liuku_merkista_cm`, `heitto_merkista_cm`): Liuku ja Heitto lasketaan silloin keskiviivasta (+ = heittäjän oikealle), ei merkistä. Uudella versiolla ajettu CSV sisältää sarakkeet |

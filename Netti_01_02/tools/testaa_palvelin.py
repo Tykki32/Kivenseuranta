@@ -2183,9 +2183,10 @@ def testaa_web_hls():
                 kirjoita(os.path.join(kansio, "live.m3u8"), "#EXTM3U\n#EXTINF:1.0,\ns000000.ts\n")
                 kirjoita(os.path.join(kansio, "s000000.ts"), b"\x47" * 188)
             kirjoita(os.path.join(kansio, "s000001.ts.tmp"), b"\x47" * 188)
-            w.hls_aseta(tunnus, kansio, 25.0)
+            w.hls_aseta(tunnus, kansio, 25.0, tallenne=os.path.join(t, "kivenseuranta_a.mp4"))
             tila = w.tila()
-            tarkista("tila.hls: soittolistan osoite ajon tunnuksella", tila["hls"] == dict(url=f"hls/{tunnus}/live.m3u8"), str(tila["hls"]))
+            tarkista("tila.hls: soittolistan osoite ajon tunnuksella ja valmiin tallenteen nimi (ajon jalkeen soitin jatkaa siita)",
+                     tila["hls"] == dict(url=f"hls/{tunnus}/live.m3u8", tallenne="kivenseuranta_a.mp4"), str(tila["hls"]))
             s, h, b = pyyda(p, f"/hls/{tunnus}/live.m3u8", metodi="HEAD")
             tarkista("HEAD soittolistaan ei laske katsojaksi", s == 200 and w.tila()["katsojia"] == 0)
             s, h, b = pyyda(p, f"/hls/{tunnus}/live.m3u8?id=sivu1")
@@ -2211,10 +2212,18 @@ def testaa_web_hls():
             s, h, b = pyyda(p, "/")
             tarkista("sivulla video-elementti, Live-nappi ja soitin (hls.js tai selaimen oma HLS)", s == 200 and b'id="video"' in b and b'id="hls-live"' in b and b"hlsKaynnista" in b
                      and b"liveSyncDuration" in b)
+            tarkista("ajon paatyttya soitin jatkaa valmiista tallenteesta (tiedostot/), uusi ajo ei vaihdu kesken katselun (Uusi ajo -nappi)",
+                     b"function vodKaynnista" in b and b'"tiedostot/"+encodeURIComponent(nimi)' in b and b"H.uusi=hlsNyt" in b and b"v.ended" in b)
+            tarkista("videosoitin ei ilmoita lisaviivetta (vanhan kuvanakyman muistettu lisaviive ei pysayta kiria)", b"document.hidden||(H&&(H.url||H.vod))?0:S.lisa" in b)
         finally:
             w.sulje()
         nl.hls_poista(kansio)
         tarkista("ajon lopussa HLS-kansio pois", not os.path.exists(kansio))
+    import inspect
+    m = inspect.getsource(nl.main)
+    tarkista("netti_live avaa selainportin heti (ennen kalibrointia ja laskentaprosesseja): edellisen ajon tallenteen toisto ei katkea",
+             m.index("nw.WebNaytto(") < m.index("youtube_tiedostoksi_tarvittaessa(") < m.index("kval.valitse(") < m.index("an.lampea()") and "valmistelu=True" in m
+             and m.count("nw.WebNaytto(") == 1)
 
 
 def cv2_kaappaus(polku):

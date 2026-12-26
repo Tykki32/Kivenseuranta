@@ -2431,6 +2431,17 @@ def main():
     ap.add_argument("--kello-loki", help="(testaus, vain --nopea) kirjoita kuvassa nakyvan kellon tila kerran sekunnissa CSV:hen: aika, kayva joukkue, kuluva aika, viimeisin heitto")
     a = ap.parse_args()
     asenna_sulkusignaali()
+    naytto = None
+    if a.web:
+        # selainportti auki heti (ennen kalibrointia, YouTube-latausta ja laskentaprosesseja; ne kestavat ~1-2 min): edellisen ajon katsoja jatkaa valmiin tallenteen toistoa
+        # (tiedostot/) ilman katkoa, ja loki nayttaa valmistelun etenemisen. Ajo alkaa nakya, kun analyysi on kaynnissa (tila ja Aloitus vaihdetaan alempana).
+        import netti_web as nw
+        loki_rivit = nw.asenna_lokipuskuri()               # konsolitulosteen kopio selaimen lokinakymaan (docker logs saa tulosteet kuten ennenkin)
+        ulos_polku = a.ulos or (None if a.ei_csv else a.csv)     # ("auto" = tyohakemistoon, kuten alempana)
+        naytto = nw.WebNaytto(a.web, os.path.dirname(os.path.abspath(ulos_polku)) if ulos_polku else None, a.web_leveys, a.web_fps, a.web_laatu, loki_rivit=loki_rivit,
+                              tila=lambda: dict(joutilas=True, valmistelu=True, otsikko="kalibrointi ja laskentaprosessit (noin 1-2 min)"))
+        naytto.kaynnissa = False
+        naytto._julkaise(nw.odotuskuva("Analyysi kaynnistyy"), laske=False)
     a.youtube_ladattu = None
     yt, ladattu = youtube_tiedostoksi_tarvittaessa(a, tulosta=None if not a.hiljaa else (lambda teksti: None))     # YouTube-video, jota OpenCV ei lue suoraan -> tiedosto (a.lahde)
     cv_saikeet, cv_selitys = cv_saikeet_valinta(a.cv_saikeet, bool(a.nopea and a.lahde))
@@ -2524,15 +2535,12 @@ def main():
     if hls_kansio is not None and (kirjoittaja is None or kirjoittaja.hls is None):
         hls_poista(hls_kansio)
         hls_tunnus, hls_kansio = None, None
-    if a.web:
-        import netti_web as nw
-        loki_rivit = nw.asenna_lokipuskuri()               # konsolitulosteen kopio selaimen lokinakymaan (docker logs saa tulosteet kuten ennenkin)
-        ulos_polku = a.ulos or a.csv
-        naytto = nw.WebNaytto(a.web, os.path.dirname(os.path.abspath(ulos_polku)) if ulos_polku else None, a.web_leveys, a.web_fps, a.web_laatu, loki_rivit=loki_rivit,
-                              tila=lambda: dict(lahde=a.lahde or a.youtube or a.url, otsikko=lahde.otsikko, live=bool(lahde.live), fps=lahde.fps, tallenne=a.ulos, viive_s=None if sim else a.viive))       # simulaatiossa kuva ei viivastu (perusviivetta ei ole)
-        naytto.aloitus_kaytossa = True                     # Aloitus-nappi (kellojen nollaus): analyysisilmukka lukee pyynnon (aloitus_tarkista)
+    if naytto is not None:
         if hls_kansio is not None:
-            naytto.hls_aseta(hls_tunnus, hls_kansio, lahde.fps)       # selaimen kelattava video tallenteen koodauksesta
+            naytto.hls_aseta(hls_tunnus, hls_kansio, lahde.fps, tallenne=a.ulos)      # selaimen kelattava video tallenteen koodauksesta; ajon jalkeen valmis tallenne
+        naytto.tila_fn = lambda: dict(lahde=a.lahde or a.youtube or a.url, otsikko=lahde.otsikko, live=bool(lahde.live), fps=lahde.fps, tallenne=a.ulos, viive_s=None if sim else a.viive)       # simulaatiossa kuva ei viivastu (perusviivetta ei ole)
+        naytto.aloitus_kaytossa = True                     # Aloitus-nappi (kellojen nollaus): analyysisilmukka lukee pyynnon (aloitus_tarkista)
+        naytto.kaynnissa = True
     else:
         naytto = None if a.ei_ikkunaa else Naytto(a.nayttotila, a.ikkuna_leveys)
     if not a.hiljaa:

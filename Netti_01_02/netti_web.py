@@ -147,14 +147,17 @@ async function paivita(){
   try{
     const t=await (await fetch("tila",{cache:"no-store"})).json();
     const kuva=$("kuva"),soitinEl=$("soitin"),ohjain=$("viiveohjain");
-    const hlsKaytossa=!t.joutilas&&t.hls&&!H.ei&&hlsTuki();
-    if(!hlsKaytossa){if(H.url)hlsPysayta();$("video").style.display="none";$("hlsrivi").hidden=true}
-    if(t.joutilas){soitinPysayta();soitinEl.style.display="none";ohjain.hidden=true;kuva.style.display="none";if(kuva.getAttribute("src"))kuva.removeAttribute("src")}
-    else if(hlsKaytossa){                                                   // kelattava video (HLS): tallenteen koodauksesta, kelattavissa ajon alkuun
+    const hlsNyt=!t.joutilas&&t.hls&&!H.ei&&hlsTuki()?t.hls:null;                                  // kaynnissa olevan ajon kelattava video (HLS)
+    if(H.url&&(!hlsNyt||hlsNyt.url!==H.url)){if(H.tallenne)vodKaynnista();else hlsPysayta()}         // katsottu ajo paattyi (palat poistettu): sama video valmiista tallenteesta samasta kohdasta
+    if(H.vod){H.uusi=hlsNyt;if(hlsNyt&&$("video").ended)hlsKaynnista(hlsNyt)}                        // tallenne katsottu loppuun: kaynnissa olevaan ajoon; muuten Uusi ajo -nappi
+    const video=!!(H.url||H.vod||hlsNyt);
+    if(!video){$("video").style.display="none";$("hlsrivi").hidden=true}
+    if(video){                                                                                       // videosoitin: kelattavissa ajon alkuun
       soitinPysayta();S.ac=null;soitinEl.style.display="none";ohjain.hidden=true;kuva.style.display="none";if(kuva.getAttribute("src"))kuva.removeAttribute("src");
-      $("video").style.display="";$("hlsrivi").hidden=false;S.yht=typeof t.viive_s==="number"?t.viive_s:null;
-      if(H.url!==t.hls.url)hlsKaynnista(t.hls.url);
+      $("video").style.display="";$("hlsrivi").hidden=false;
+      if(hlsNyt&&!H.vod){S.yht=typeof t.viive_s==="number"?t.viive_s:null;if(H.url!==hlsNyt.url)hlsKaynnista(hlsNyt)}
     }
+    else if(t.joutilas){soitinPysayta();soitinEl.style.display="none";ohjain.hidden=true;kuva.style.display="none";if(kuva.getAttribute("src"))kuva.removeAttribute("src")}
     else if(SOITIN_TUKI){                                                   // aikaleimattu syote: selain puskuroi ja toistaa tasaisesti, lisaviive vain nayttoon
       kuva.style.display="none";if(kuva.getAttribute("src"))kuva.removeAttribute("src");soitinEl.style.display="";ohjain.hidden=false;
       S.yht=typeof t.viive_s==="number"?t.viive_s:null;S.nopea=t.viive_s===null;S.max=t.lisaviive_max_s||30;S.pit=t.syote_s||40;S.lisa=Math.min(S.lisa,S.max);
@@ -164,7 +167,7 @@ async function paivita(){
     else{kuva.style.display="";if(t.alkoi!==edAlkoi||!kuva.getAttribute("src"))kuva.src="video.mjpg?"+Date.now()}       // varapolku: MJPEG ilman viiveensaatoa
     edAlkoi=t.alkoi;
     $("aloitusrivi").hidden=!!t.joutilas||!t.kaynnissa;
-    $("tila").innerHTML=t.joutilas?"<b>Ei analyysia käynnissä</b>"+(t.otsikko?" &middot; "+esc(t.otsikko):""):(t.kaynnissa?"<b>Ajo kaynnissa</b>":"<b>Ajo paattynyt</b>")+" &middot; kuvia "+t.kuvia+" &middot; katsojia "+t.katsojia+(t.viim_kuva_ika_s!=null?" &middot; viimeisin kuva "+t.viim_kuva_ika_s.toFixed(1)+" s sitten":"")+(t.kaynnissa&&t.viim_kuva_ika_s!=null&&t.viim_kuva_ika_s>30?" &middot; <b>kuva ei etene: katso loki (Jumivahti)</b>":"")+((t.otsikko||t.lahde)?" &middot; "+esc(t.otsikko||t.lahde):"");
+    $("tila").innerHTML=t.joutilas?(t.valmistelu?"<b>Analyysi käynnistyy</b>":"<b>Ei analyysia käynnissä</b>")+(t.otsikko?" &middot; "+esc(t.otsikko):""):(t.kaynnissa?"<b>Ajo kaynnissa</b>":"<b>Ajo paattynyt</b>")+" &middot; kuvia "+t.kuvia+" &middot; katsojia "+t.katsojia+(t.viim_kuva_ika_s!=null?" &middot; viimeisin kuva "+t.viim_kuva_ika_s.toFixed(1)+" s sitten":"")+(t.kaynnissa&&t.viim_kuva_ika_s!=null&&t.viim_kuva_ika_s>30?" &middot; <b>kuva ei etene: katso loki (Jumivahti)</b>":"")+((t.otsikko||t.lahde)?" &middot; "+esc(t.otsikko||t.lahde):"");
     document.title=t.otsikko?"Kivenseuranta: "+t.otsikko:"Kivenseuranta";
     if(t.kuva_leveys){$("kuva").style.maxWidth=t.kuva_leveys+"px";$("soitin").style.maxWidth=t.kuva_leveys+"px"}
     const l=$("loki"),alhaalla=l.scrollTop+l.clientHeight>=l.scrollHeight-30;
@@ -185,7 +188,7 @@ const SOITIN_TUKI=!!(window.fetch&&window.ReadableStream&&window.createImageBitm
 function soitinTunnus(){let t="";try{t=crypto.randomUUID().replace(/-/g,"")}catch(e){}if(!t)t=(Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2)+Date.now().toString(36)).replace(/[^A-Za-z0-9]/g,"");return t.slice(0,32)}
 const S={puskuri:[],tavut:0,L:null,P:null,tila:"toisto",lisa:0,max:30,pit:40,yht:null,nopea:false,id:soitinTunnus(),lahLisa:null,nayt:null,haettu:null,naytteet:[],kiri:false,ac:null,epoch:null,viimKehys:0,viimKuva:0,ohitettuT:-1e9,kuit:null,edT:0,edKehysT:null,silmukka:false};
 {const l=parseInt(tsMuisti("viive_lisa")||"0",10);if(isFinite(l))S.lisa=Math.max(0,Math.min(30,l))}
-function soitinLisaNyt(){return document.hidden?0:S.lisa}                                         // piilossa oleva valilehti ei katso: lisaviive 0 (kiri saa jatkua)
+function soitinLisaNyt(){return document.hidden||(H&&(H.url||H.vod))?0:S.lisa}                 // piilossa oleva valilehti ei katso, eika videosoitin (oma puskuri, koko historia) tarvitse lisaviivetta: 0 (kiri saa jatkua)
 function soitinLahetaLisa(pakko){const e=soitinLisaNyt();if(!pakko&&e===S.lahLisa)return;S.lahLisa=e;fetch("lisa?id="+S.id+"&s="+e,{cache:"no-store"}).catch(()=>{})}
 function soitinKuittaa(K){                                                                       // kuittaus: viimeisin perille tullut kuva (enintaan 5 / s; yksi kerrallaan; epaonnistunut yritetaan uudelleen)
   if(K!==S.kuit||K.pois||K.kesken||K.n===null||K.n===K.lah)return;
@@ -318,26 +321,39 @@ setInterval(soitinOhjain,250);
 // Tallenteen koodaus kirjoittaa 1 s:n palat (netti_live --hls); soittolista sisaltaa kaikki palat ajon alusta, joten videon voi kelata alkuun. Soitin pysyy noin 2 s uusimman palan
 // takana (liveSyncDuration) ja kirii hieman (enintaan 1,1x), jos jaa jalkeen liven lahella; kauemmas kelattua kohtaa ei siirreta. hls.js (MediaSource; iPhone: ManagedMediaSource),
 // muuten selaimen oma HLS (Safari); kumpaakaan ei ole: tavallinen kuva.
-const H={url:null,hls:null,natiivi:false,ei:false,ajastin:null};
+// Ajon paatyttya palat poistetaan: soitin jatkaa samasta kohdasta valmiista tallenteesta (mp4, sama aikajana), jota seuraava ajo / ajojen valin sivu tarjoaa. Uusi ajo ei vaihdu
+// kesken katselun (Uusi ajo -nappi); loppuun katsottu tallenne vaihtuu kaynnissa olevaan ajoon itsestaan.
+var H={url:null,tallenne:null,hls:null,natiivi:false,vod:false,uusi:null,lista:false,ei:false,ajastin:null};
 function hlsTuki(){const v=document.createElement("video");return !!(window.MediaSource||window.ManagedMediaSource)||!!v.canPlayType("application/vnd.apple.mpegurl")}
 function hlsKirjasto(){return new Promise((ok,ei)=>{if(window.Hls){ok();return}const s=document.createElement("script");s.src="hls.light.min.js";s.onload=()=>ok();s.onerror=()=>ei(new Error("hls.js"));document.head.appendChild(s)})}
 function hlsPysayta(){
   if(H.ajastin){clearTimeout(H.ajastin);H.ajastin=null}
   if(H.hls){H.hls.destroy();H.hls=null}
-  const v=$("video");if(H.natiivi){v.removeAttribute("src");v.load()}
-  H.natiivi=false;H.url=null;
+  const v=$("video");if(H.natiivi||H.vod){v.removeAttribute("src");v.load()}
+  H.natiivi=false;H.vod=false;H.url=null;H.uusi=null;
 }
-function hlsUudelleen(url){if(H.ajastin)return;H.ajastin=setTimeout(()=>{H.ajastin=null;if(H.url===url)hlsKaynnista(url)},3000)}      // esim. soittolistaa ei viela ole (ajo alkoi juuri)
-async function hlsKaynnista(url){
-  hlsPysayta();H.url=url;
+function hlsUudelleen(info){if(H.ajastin)return;H.ajastin=setTimeout(()=>{H.ajastin=null;if(H.url===info.url)hlsKaynnista(info)},3000)}      // esim. soittolistaa ei viela ole (ajo alkoi juuri)
+function vodKaynnista(){                                                                          // sama video valmiista tallenteesta samasta kohdasta (ja samassa toistotilassa)
+  const v=$("video"),t=v.currentTime,soi=!v.paused,nimi=H.tallenne;
+  hlsPysayta();H.vod=true;H.tallenne=nimi;
+  v.addEventListener("loadedmetadata",()=>{try{v.currentTime=Math.max(0,Math.min(t,(isFinite(v.duration)?v.duration:t)-0.05))}catch(e){}if(soi)v.play().catch(()=>{})},{once:true});
+  v.src="tiedostot/"+encodeURIComponent(nimi);
+}
+async function hlsKaynnista(info){
+  hlsPysayta();const url=info.url;H.url=url;H.tallenne=info.tallenne||null;H.lista=false;soitinLahetaLisa(true);      // (vanhan kuvanakyman lisaviive pois: kiri saa jatkua)
   const v=$("video"),osoite=url+"?id="+S.id;
   if(window.MediaSource||window.ManagedMediaSource){
     try{await hlsKirjasto()}catch(e){}
     if(H.url!==url)return;
     if(window.Hls&&Hls.isSupported()){
       const h=H.hls=new Hls({liveSyncDuration:2,maxLiveSyncPlaybackRate:1.1,backBufferLength:90,maxBufferLength:20});
-      h.on(Hls.Events.MANIFEST_PARSED,()=>{v.play().catch(()=>{})});
-      h.on(Hls.Events.ERROR,(e,d)=>{if(!d.fatal||H.hls!==h)return;if(d.type===Hls.ErrorTypes.MEDIA_ERROR){h.recoverMediaError();return}hlsUudelleen(url)});
+      h.on(Hls.Events.MANIFEST_PARSED,()=>{H.lista=true;v.play().catch(()=>{})});
+      h.on(Hls.Events.ERROR,(e,d)=>{
+        if(!d.fatal||H.hls!==h)return;
+        if(d.type===Hls.ErrorTypes.MEDIA_ERROR){h.recoverMediaError();return}
+        if(H.lista){if(!H.ajastin)H.ajastin=setTimeout(()=>{H.ajastin=null;if(H.hls===h)h.startLoad()},3000);return}     // yhteyskatko: lataus jatkuu samasta kohdasta (puskuri ja paikka sailyvat)
+        hlsUudelleen(info);
+      });
       h.loadSource(osoite);h.attachMedia(v);
       return;
     }
@@ -345,7 +361,7 @@ async function hlsKaynnista(url){
   if(v.canPlayType("application/vnd.apple.mpegurl")){H.natiivi=true;v.src=osoite;v.play().catch(()=>{});return}
   H.ei=true;H.url=null;                                                                             // ei HLS-tukea: seuraava paivitys nayttaa tavallisen kuvan
 }
-$("video").addEventListener("error",()=>{if(H.natiivi&&H.url)hlsUudelleen(H.url)});
+$("video").addEventListener("error",()=>{if(H.natiivi&&H.url)hlsUudelleen({url:H.url,tallenne:H.tallenne})});
 function hlsJalessa(){                                                                            // soittimen paikka uusimmasta palasta (s) tai null
   const v=$("video");
   if(H.hls){const l=H.hls.latency;return typeof l==="number"&&isFinite(l)&&l>0?l:null}
@@ -360,8 +376,16 @@ function hlsLive(){
 function hlsAika(s){s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=s%60;return (h?h+":"+String(m).padStart(2,"0"):m)+":"+String(x).padStart(2,"0")}
 function hlsOhjain(){
   if($("hlsrivi").hidden)return;
-  const f=x=>String(Math.round(x*10)/10).replace(".",","),j=hlsJalessa(),D=S.yht,v=$("video");
+  const f=x=>String(Math.round(x*10)/10).replace(".",","),j=H.vod?null:hlsJalessa(),D=S.yht,v=$("video"),nappi=$("hls-live");
   let h;
+  if(H.vod){
+    h="<b>Valmis tallenne</b> &middot; "+hlsAika(v.currentTime)+(isFinite(v.duration)?" / "+hlsAika(v.duration):"")+(H.uusi?" &middot; uusi ajo käynnissä":"");
+    if(v.paused&&!v.ended)h+=" &middot; tauko";
+    const el=$("hls-teksti");if(el.innerHTML!==h)el.innerHTML=h;
+    nappi.textContent="Uusi ajo";nappi.title="Siirry käynnissä olevaan ajoon";nappi.hidden=!H.uusi;nappi.disabled=false;
+    return;
+  }
+  nappi.textContent="Live";nappi.title="Hyppää uusimpaan kuvaan";nappi.hidden=false;
   if(j===null)h="Ladataan videota...";
   else if(j<6)h="<b>Live</b> &middot; viive noin "+(D!==null?f(D+j)+" s (analyysi "+f(D)+" s + video "+f(j)+" s)":f(j)+" s");
   else h="<b>"+hlsAika(j)+" uusimmasta</b> &middot; viive "+(D!==null?f(D+j):f(j))+" s";
@@ -369,7 +393,7 @@ function hlsOhjain(){
   const el=$("hls-teksti");if(el.innerHTML!==h)el.innerHTML=h;
   $("hls-live").disabled=j!==null&&j<4&&!v.paused;
 }
-$("hls-live").onclick=hlsLive;
+$("hls-live").onclick=()=>{if(H.vod){if(H.uusi)hlsKaynnista(H.uusi)}else hlsLive()};
 setInterval(hlsOhjain,250);
 let tsTulos=null;
 function tsMuisti(k,v){try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}}
@@ -440,6 +464,7 @@ async function tsKopioi(nappi){
 }
 async function aloitus(){
   if(!confirm("Aloitus: nollataanko kellot ja unohdetaan aiemmat kivet? Vain tästä hetkestä alkaen heitetyt kivet jäävät kuvaan, kelloon ja tulostiedostoon."))return;
+  if(H.vod){$("aloitus-teksti").textContent="Aloitus toimii käynnissä olevan ajon kuvassa: soitin näyttää valmista tallennetta.";return}
   const v=$("video"),hlsT=!$("hlsrivi").hidden&&H.url&&v.readyState>0?v.currentTime:null;        // kelattava video: soittimen aika (palvelin muuntaa video-ajaksi)
   const nakyva=hlsT===null&&$("soitin").style.display!=="none"&&S.nayt?S.nayt.t:null,teksti=$("aloitus-teksti"),nappi=$("aloitus");
   nappi.disabled=true;
@@ -1006,7 +1031,7 @@ class WebNaytto:
     def tila(self):
         h = self._hls
         t = dict(kaynnissa=self.kaynnissa, kuvia=self.n_nayt, katsojia=self._katsojat + self.hls_katsojia(), alkoi=self.alkoi, kuva_leveys=self.leveys,
-                 hls=dict(url=f"hls/{h['tunnus']}/{HLS_SOITTOLISTA}") if h is not None else None,
+                 hls=dict(url=f"hls/{h['tunnus']}/{HLS_SOITTOLISTA}", tallenne=h["tallenne"]) if h is not None else None,
                  viim_kuva_ika_s=None if self._viim_t is None else round(time.time() - self._viim_t, 2), syote_s=SYOTE_S, lisaviive_max_s=LISAVIIVE_MAX_S, syote_fps=self.fps, reaaliaika=self.reaaliaika_haluttu(), syote_pudotettu=self._syote_pudotettu,
                  syote_ohitettu_hidas=self.syote_ohitettu_hidas())
         if self.tila_fn is not None:
@@ -1017,11 +1042,12 @@ class WebNaytto:
         return t
 
     # ---- kelattava video (HLS) ----------------------------------------------------------------------------------------
-    def hls_aseta(self, tunnus, kansio, fps):
-        """Kelattava video kaytossa: ffmpeg kirjoittaa palat ja soittolistan kansioon (netti_live --hls); selain hakee ne osoitteesta hls/<tunnus>/."""
+    def hls_aseta(self, tunnus, kansio, fps, tallenne=None):
+        """Kelattava video kaytossa: ffmpeg kirjoittaa palat ja soittolistan kansioon (netti_live --hls); selain hakee ne osoitteesta hls/<tunnus>/. tallenne: saman videon mp4
+        ulos_kansiossa (nimi): kun ajo paattyy (palat poistetaan), selain jatkaa samasta kohdasta valmiista tallenteesta (tiedostot/<nimi>; seuraava ajo tai ajojen valin sivu tarjoaa sen)."""
         with self._lukko:
             self._hls_ajat = array.array("d")
-            self._hls = dict(tunnus=str(tunnus), kansio=os.path.abspath(kansio), fps=float(fps))
+            self._hls = dict(tunnus=str(tunnus), kansio=os.path.abspath(kansio), fps=float(fps), tallenne=os.path.basename(tallenne) if tallenne else None)
 
     def hls_kuva(self, aika):
         """Tallenteeseen kirjoitetun kuvan video-aika (kuvat jarjestyksessa: kuva n = soittimen aika n / fps)."""
