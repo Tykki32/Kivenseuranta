@@ -603,6 +603,9 @@ class Naytto:
             self._aseta_kokoruutu(not self.kokoruutu)
         return self._sulkeutunut()
 
+    def hls_kuva(self, aika):
+        """Tallenteeseen (ja HLS:aan) kirjoitetun kuvan video-aika: vain selainnakyma kayttaa (WebNaytto)."""
+
     def nayta_heti(self, kuva, aika=None):
         """Synkroninen: kuva ikkunaan heti (simulaatio, yksi saie); palauttaa True jos lopetus on pyydetty."""
         cv2.imshow(self.NIMI, kuva)
@@ -686,18 +689,77 @@ def valitse_kooderi(exe, pyynto="auto", preset="superfast"):
     return "mpeg4", ["-c:v", "mpeg4", "-q:v", "3"]
 
 
-class _FfmpegTiedosto:
-    """Tallennus ffmpeg-putkeen (raaka BGR stdin -> H.264 mp4): koodaus on erillisessa prosessissa, ei kuormita Pythonin saikeita, ja tiedosto valmistuu vaikka Python kaatuisi."""
+# Selaimen kelattava video (HLS): tallenteen koodaus kirjoittaa samalla HLS_PALA_S:n palat (ffmpegin tee: ei toista koodausta). Avainkuva joka palan alkuun (tallenne kasvaa vahan:
+# avainkuvavali 1 s eika libx264:n oletus ~8 s). Soittolista on tyyppia EVENT: kaikki palat jaavat, joten selain voi kelata ajon alkuun; ajon lopussa kansio poistetaan (tallenne jaa).
+HLS_PALA_S = 1.0                     # palan pituus (s): selaimen viive ~ 2-3 palaa uusimmasta kuvasta
+HLS_SOITTOLISTA = "live.m3u8"
+HLS_VANHA_S = 600.0                  # ajon alussa poistetaan HLS-juuren alikansiot, joihin ei ole kirjoitettu tahan aikaan (kaatuneen ajon jaanteet; kaynnissa oleva ajo kirjoittaa joka sekunti)
 
-    def __init__(self, exe, polku, fps, kooderi):
+
+def tee_lainaus(teksti):
+    """ffmpegin tee-mux -maarittelyn tiedostonimi lainattuna (av_get_token: ':' '|' '[' ']' ja kenoviiva tiedostonimessa; heittomerkki '\\'' )."""
+    return "'" + teksti.replace("'", "'\\''") + "'"
+
+
+def ffmpeg_komento(exe, polku, fps, koodaus, hls=False, hls_aani=None):
+    """Tallenteen ffmpeg-komento: raaka I420 stdin -> H.264 mp4 (faststart). hls: lisaksi HLS-palat ja soittolista tyohakemistoon (ffmpeg ajetaan HLS-kansiossa: suhteelliset nimet,
+    ei lainausongelmia kansion polussa); tallenne absoluuttisella polulla tee-mux:n ensimmaisena kohteena. HLS-kohteen virhe ei kaada tallennetta (onfail=ignore).
+    hls_aani = (paikallinen tiedosto, alku_s): aani myos HLS:aan (tallenteen aikajanalla kuten netti_aani.liita: kuva f <-> aani alku_s + f / fps). Tallenne pysyy aanettomana
+    (select=v; aani liitetaan siihen lopuksi kuten ennenkin). Aani tayteteen mykalla (apad) ja -shortest: kuva maaraa keston, lyhyt aani ei lyhenna tallennetta; ilman aaniraitaa (1:a:0?) pelkka kuva."""
+    cmd = [exe, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{RUUTU_W}x{RUUTU_H}", "-r", f"{fps:.4f}", "-i", "-"]     # I420: puolet BGR:n datasta putkessa
+    aani = hls and hls_aani is not None
+    if aani:
+        cmd += ["-vn", *(["-ss", f"{hls_aani[1]:.3f}"] if hls_aani[1] else []), "-i", os.path.abspath(str(hls_aani[0]))]
+    cmd += ([] if aani else ["-an"]) + [*koodaus, "-pix_fmt", "yuv420p"]
+    if not hls:
+        return cmd + ["-movflags", "+faststart", polku]
+    hls_asetukset = (f"f=hls:onfail=ignore:hls_time={HLS_PALA_S:g}:hls_list_size=0:hls_playlist_type=event:hls_flags=independent_segments+temp_file"
+                     ":hls_segment_filename=s%06d.ts")
+    cmd += ["-force_key_frames", f"expr:gte(t,n_forced*{HLS_PALA_S:g})", "-map", "0:v"]
+    if aani:
+        cmd += ["-map", "1:a:0?", "-c:a", "aac", "-b:a", "128k", "-af", "apad", "-shortest"]
+    return cmd + ["-f", "tee", f"[{'select=v:' if aani else ''}f=mp4:movflags=+faststart]{tee_lainaus(os.path.abspath(polku))}|[{hls_asetukset}]{HLS_SOITTOLISTA}"]
+
+
+def hls_valmistele(juuri):
+    """Tama ajon HLS-kansio juuri/<tunnus> (tunnus = selaimen osoitteen osa: eri ajojen palat eivat sekoitu valimuistissa). Vanhat alikansiot (HLS_VANHA_S) poistetaan; toisen
+    samaan juureen kirjoittavan ajon (toinen kontti) kansio jaa. Palauttaa (tunnus, kansio)."""
+    import secrets
+    import shutil
+    os.makedirs(juuri, exist_ok=True)
+    nyt = time.time()
+    for nimi in os.listdir(juuri):
+        p = os.path.join(juuri, nimi)
+        try:
+            if os.path.isdir(p) and not os.path.islink(p):
+                uusin = max([os.path.getmtime(p)] + [os.path.getmtime(os.path.join(p, x)) for x in os.listdir(p)])
+                if nyt - uusin > HLS_VANHA_S:
+                    shutil.rmtree(p, ignore_errors=True)
+        except OSError:
+            pass
+    tunnus = secrets.token_hex(6)
+    kansio = os.path.join(juuri, tunnus)
+    os.makedirs(kansio)
+    return tunnus, kansio
+
+
+def hls_poista(kansio):
+    import shutil
+    shutil.rmtree(kansio, ignore_errors=True)
+
+
+class _FfmpegTiedosto:
+    """Tallennus ffmpeg-putkeen (raaka BGR stdin -> H.264 mp4): koodaus on erillisessa prosessissa, ei kuormita Pythonin saikeita, ja tiedosto valmistuu vaikka Python kaatuisi.
+    hls_kansio: samasta koodauksesta myos selaimen HLS-palat (ffmpeg_komento)."""
+
+    def __init__(self, exe, polku, fps, kooderi, hls_kansio=None, hls_aani=None):
         nimi, koodaus = kooderi
         self.loki = tempfile.TemporaryFile()
-        cmd = [exe, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{RUUTU_W}x{RUUTU_H}", "-r", f"{fps:.4f}", "-i", "-",      # I420: puolet BGR:n datasta putkessa
-               "-an", *koodaus, "-pix_fmt", "yuv420p", "-movflags", "+faststart", polku]
-        lisa = {}
+        cmd = ffmpeg_komento(exe, polku, fps, koodaus, hls=hls_kansio is not None, hls_aani=hls_aani)
+        lisa = {"cwd": hls_kansio} if hls_kansio is not None else {}
         if os.name == "nt":                               # kuva odottaa kooderia (tallennusjono): matalaprioriteettinen kooderi nalkiintyisi ruuhkassa muiden saikeiden taakse ja viivastyttaisi kuvaa
             laitteisto = nimi.startswith("h264_")         # (prioriteettikaannos). Laitteistokooderi vie vain vahan prosessoria mutta tarvitsee nopean vuoronsa: yli normaalin; prosessorikooderi: normaali
-            lisa = dict(creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | (0x00008000 if laitteisto else 0))      # ABOVE_NORMAL_PRIORITY_CLASS
+            lisa["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0) | (0x00008000 if laitteisto else 0)      # ABOVE_NORMAL_PRIORITY_CLASS
         self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=self.loki, **lisa)
         self.nimi = f"ffmpeg ({nimi})"
 
@@ -733,9 +795,9 @@ class _CvTiedosto:
 class Kirjoittaja:
     """Tallennus tiedostoon omassa saikeessa (jono: tallenteesta ei puutu ruutuja, vaikka ikkuna tai analyysi hidastelisi; taynna oleva jono hidastaa piirtoa). koodekki:
     'auto' = ffmpeg (PATH tai imageio-ffmpeg): laitteistokooderi (NVENC / QSV / AMF, kokeillaan ensin) tai H.264 prosessorilla, muuten OpenCV mp4v; 'cpu' / 'h264' = vain
-    libx264; 'gpu' = laitteistokooderi (muuten libx264); muu = OpenCV:n fourcc (mp4v, avc1, MJPG ...)."""
+    libx264; 'gpu' = laitteistokooderi (muuten libx264); muu = OpenCV:n fourcc (mp4v, avc1, MJPG ...). hls_kansio: myos selaimen HLS-palat (vain ffmpegilla; self.hls = kansio tai None)."""
 
-    def __init__(self, polku, fps=30.0, koodekki="auto", ffmpeg=None, preset="superfast", aani=None, jono_koko=30):
+    def __init__(self, polku, fps=30.0, koodekki="auto", ffmpeg=None, preset="superfast", aani=None, jono_koko=30, hls_kansio=None):
         self.polku = polku
         self.n = 0
         self.kirjoitus_s = 0.0                            # tallennussaikeen ajankaytto (seinakello / CPU) kooderille syottoon: muunnos + putkeen kirjoitus
@@ -746,9 +808,15 @@ class Kirjoittaja:
         k = (koodekki or "auto").lower()
         ffmpeg_tila = k in ("auto", "gpu", "cpu", "h264", "x264", "libx264")
         exe = _etsi_ffmpeg(ffmpeg) if ffmpeg_tila else None
+        self.hls = hls_kansio if exe is not None else None
+        # HLS:n aani vain paikallisesta tiedostosta (lahdevideon oma aani / --aani POLKU): ffmpeg lukee sen koodauksen tahdissa. Verkko-osoite voisi jumittaa koko tallenteen, ja
+        # YouTube-aani valmistuu taustalatauksessa vasta myohemmin: niissa selaimen video on aaneton (tallenteeseen aani liitetaan lopuksi kuten ennenkin).
+        self.hls_aani = (aani.osoite, aani.alku_s or 0.0) if (self.hls is not None and aani is not None and aani.laji == "tiedosto") else None
         if exe is not None:
-            self.taustaosa = _FfmpegTiedosto(exe, polku, fps, valitse_kooderi(exe, "auto" if k in ("auto",) else ("gpu" if k == "gpu" else "cpu"), preset))
+            self.taustaosa = _FfmpegTiedosto(exe, polku, fps, valitse_kooderi(exe, "auto" if k in ("auto",) else ("gpu" if k == "gpu" else "cpu"), preset), hls_kansio, self.hls_aani)
         else:
+            if hls_kansio is not None:
+                print("Huom: selaimen kelattava video (HLS) vaatii ffmpegin; selaimessa nakyy tavallinen kuva.", file=sys.stderr)
             if ffmpeg_tila:
                 print("Huom: ffmpegia ei loytynyt, tallennus OpenCV:n mp4v-koodekilla (iso tiedosto, hitaampi). Vinkki: pip install imageio-ffmpeg (tai asenna ffmpeg) -> H.264, "
                       "pieni tiedosto ja laitteistokoodaus.", file=sys.stderr)
@@ -1225,6 +1293,8 @@ def aja_sim(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja):
         piirtaja.piirra(kuva, f_out, an)
         if kirjoittaja is not None:
             kirjoittaja.kirjoita(kuva)
+            if naytto is not None:
+                naytto.hls_kuva(f_out / lahde.fps)
         return not (naytto is not None and naytto.nayta_heti(kuva, f_out / lahde.fps))
 
     keskeytetty = False
@@ -1502,6 +1572,8 @@ def aja_reaaliaika(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja, vahti=
                     if kirjoittaja is not None:
                         t_a = time.perf_counter()
                         kirjoittaja.kirjoita(npi_kuva)                 # (blokkaa, kun tallennusjono on taynna: kooderi ei ehdi)
+                        if naytto is not None:
+                            naytto.hls_kuva(f / fps)                   # HLS-kuvan n video-aika (selaimen Aloitus kelatusta kohdasta)
                         tilasto["kirjoitus_odotus_s"] += time.perf_counter() - t_a
                         tilasto["kirj_s"], tilasto["kirj_cpu_s"], tilasto["kirj_n"] = kirjoittaja.kirjoitus_s, kirjoittaja.kirjoitus_cpu_s, float(kirjoittaja.n)
                     tilasto["piirretty"] += 1
@@ -2319,6 +2391,8 @@ def main():
                     "pienempi = kevyempi verkolle ja prosessorille (kuva pakataan vain, kun joku katsoo)")
     ap.add_argument("--web-fps", type=float, default=8.0, help="--web: selaimeen menevan kuvan enimmaistaajuus katsojaa kohden (kuvaa/s)")
     ap.add_argument("--web-laatu", type=int, default=75, help="--web: JPEG-laatu 10-100")
+    ap.add_argument("--hls", default=None, metavar="KANSIO", help="--web ja --ulos: selaimen kelattava video (HLS, 1 s:n palat tallenteen koodauksesta, ei lisakuormaa) taman kansion alle; "
+                    "ajon kansio poistetaan lopussa (tallenne jaa). Vaatii ffmpegin")
     ap.add_argument("--tila-tiedosto", help="kirjoita ajon perustiedot (lahde, live, fps, alkuaika) JSON-tiedostoon heti, kun lahde on avattu (netti_palvelin.py kayttaa tata)")
     ap.add_argument("--ei-kierretta", action="store_true", help="ei kierteen eika hog-hog-ajan mittausta")
     ap.add_argument("--nopea", action="store_true", help="simulaatio: tiedosto ajetaan niin nopeasti kuin ehtii (tulos ei riipu ajoituksesta)")
@@ -2444,7 +2518,12 @@ def main():
     geom = ng.Geometria(a.kansio)
     kello_paikka = tuple(int(x) for x in a.kello_paikka.split(",")) if a.kello_paikka else None
     piirtaja = npi.Piirtaja(geom, fps=lahde.fps, jalki_s=a.jalki, viivat_s=a.viivat, viive_s=a.viive, kello=not a.ei_kelloa, kello_paikka=kello_paikka)
-    kirjoittaja = Kirjoittaja(a.ulos, lahde.fps, a.koodekki, a.ffmpeg, a.x264_preset, valitse_aani(a, lahde) if a.ulos else None, jono_koko=kirjoitusjonon_koko(fyysinen_muisti_gt())) if a.ulos else None
+    hls_tunnus, hls_kansio = hls_valmistele(a.hls) if (a.hls and a.ulos and a.web) else (None, None)
+    kirjoittaja = Kirjoittaja(a.ulos, lahde.fps, a.koodekki, a.ffmpeg, a.x264_preset, valitse_aani(a, lahde) if a.ulos else None, jono_koko=kirjoitusjonon_koko(fyysinen_muisti_gt()),
+                              hls_kansio=hls_kansio) if a.ulos else None
+    if hls_kansio is not None and (kirjoittaja is None or kirjoittaja.hls is None):
+        hls_poista(hls_kansio)
+        hls_tunnus, hls_kansio = None, None
     if a.web:
         import netti_web as nw
         loki_rivit = nw.asenna_lokipuskuri()               # konsolitulosteen kopio selaimen lokinakymaan (docker logs saa tulosteet kuten ennenkin)
@@ -2452,6 +2531,8 @@ def main():
         naytto = nw.WebNaytto(a.web, os.path.dirname(os.path.abspath(ulos_polku)) if ulos_polku else None, a.web_leveys, a.web_fps, a.web_laatu, loki_rivit=loki_rivit,
                               tila=lambda: dict(lahde=a.lahde or a.youtube or a.url, otsikko=lahde.otsikko, live=bool(lahde.live), fps=lahde.fps, tallenne=a.ulos, viive_s=None if sim else a.viive))       # simulaatiossa kuva ei viivastu (perusviivetta ei ole)
         naytto.aloitus_kaytossa = True                     # Aloitus-nappi (kellojen nollaus): analyysisilmukka lukee pyynnon (aloitus_tarkista)
+        if hls_kansio is not None:
+            naytto.hls_aseta(hls_tunnus, hls_kansio, lahde.fps)       # selaimen kelattava video tallenteen koodauksesta
     else:
         naytto = None if a.ei_ikkunaa else Naytto(a.nayttotila, a.ikkuna_leveys)
     if not a.hiljaa:
@@ -2474,6 +2555,8 @@ def main():
         if naytto is not None:
             vahti.vaihe("selainnakyman / ikkunan sulku")
             naytto.sulje()
+        if hls_kansio is not None:
+            hls_poista(hls_kansio)                         # tallenne on valmis: HLS-palat pois
         vahti.sulje()
         if a.ulos and not a.hiljaa:
             print(f"kirjoitettu {a.ulos} ({kirjoittaja.n} ruutua)")

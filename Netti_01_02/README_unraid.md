@@ -84,6 +84,7 @@ Kaikki ovat valinnaisia. Tyhjä arvo tarkoittaa samaa kuin asettamatta jättämi
 | `NETTI_YT_FORMAATTI` | – | yt-dlp-formaattivalitsin, esim. `bestvideo[height<=1080][protocol=https][vcodec^=avc1]` |
 | `NETTI_EI_KIERRETTA`, `NETTI_EI_KELLOA`, `NETTI_HILJAA` | 0 | Ei kierteen mittausta / ei joukkueiden kelloa kuvassa / vähemmän tulostetta |
 | `NETTI_WEB_PORTTI` | 63884 | Selainnäkymän portti **kontin sisällä**; 0 = ei selainnäkymää. Jos portti on palvelimella varattu, vaihda portin yhdistyksessä vain palvelimen puoli (Unraid: *Host Port*, compose: `ports`-rivin vasen luku) ja jätä tämä ennalleen. Tämän muuttaminen on tarpeen vain, jos kontti ajetaan `host`-verkossa (silloin kontin portti on palvelimen portti) |
+| `NETTI_HLS` | 1 | Selaimen kelattava video (videosoitin, Live-nappi, ääni paikallisesta tiedostosta) tallenteen koodauksesta; vaatii tallenteen (`NETTI_VIDEO=1`). Tallenne kasvaa noin 20 %. 0 = vanha kuvanäkymä ([Selainnäkymä](#6-tulokset-ja-selainnäkymä)) |
 | `NETTI_WEB_LEVEYS`, `NETTI_WEB_FPS`, `NETTI_WEB_LAATU` | 1920, 8, 75 | Selaimeen menevän kuvan leveys (px), enimmäistaajuus katsojaa kohden ja JPEG-laatu. Oletus 1920 = analysoitu kuva sellaisenaan (sama resoluutio kuin lähdevideosta luettu, ei pienennystä); pienempi leveys (esim. 1280) keventää verkkoa ja prosessoria. Kuva pakataan vain, kun joku katsoo. Taajuus on kuvien enimmäismäärä sekunnissa myös viiveensäädön puskuriin ([Selainnäkymä](#6-tulokset-ja-selainnäkymä)): suurempi arvo (esim. 15) tekee liikkeestä tasaisemman mutta kuormittaa verkkoa ja prosessoria enemmän |
 | `NETTI_WEB_KAYTTAJA`, `NETTI_WEB_SALASANA` | – | Salasana selainnäkymään (HTTP Basic; kumpikin pakollinen) |
 | `NETTI_ODOTUS_S` | 60 | Valvonta: odotus ajojen välillä. Lähdettä, joka ei ole vielä saatavilla (lähetys ei ole alkanut), yritetään tällä välillä niin kauan, että se onnistuu (ei luovuteta) |
@@ -272,7 +273,17 @@ CSV päivittyy ajon aikana heiton valmistuttua. Ajon päätyttyä tai pysäytyks
 
 **Selainnäkymä** (`http://PALVELIN:63884`): kuva, viiveen säätö, viimeiset lokirivit, ajon tila ja lista tulostiedostoista. Mp4 toistuu selaimessa ja CSV latautuu. Kuva pakataan vain, kun joku katsoo, joten näkymä ei kuormita ajoa, kun kukaan ei seuraa.
 
-**Kuvan viiveen säätö selaimessa.** Kuvan alla on napit **−5 s**, **−1 s**, **+1 s** ja **+5 s** sekä teksti, esim. `Viive 15 s (10 + 5)`: kuvan kokonaisviive tuotannosta, suluissa analyysin oma viive (`NETTI_VIIVE`) ja selaimessa säädetty lisäviive.
+**Kelattava video (oletus, kun tallenne on päällä).** Selaimessa näkyy tavallinen videosoitin: videon voi pysäyttää ja kelata ajon alkuun asti, ja **Live**-nappi palaa uusimpaan kuvaan.
+Videossa on myös ääni, kun lähde on paikallinen videotiedosto (`/data/video`); suoraan YouTubesta ajetussa videossa selaimen video on äänetön (ääni ladataan taustalla ja liitetään vasta valmiiseen mp4:ään), ja live-virrassa ääntä ei ole.
+Selain aloittaa äänettömänä (selainten sääntö), ja äänen saa päälle soittimen kaiutinkuvakkeesta.
+* **Viive:** analyysin oma viive (`NETTI_VIIVE`, oletus 10 s) ja noin 2–3 s videota, eli live-kohdassa yhteensä noin 12–13 s. Teksti soittimen alla kertoo sen, esim. `Live · viive noin 12 s (analyysi 10 s + video 2 s)`; kelattuna `0:45 uusimmasta`.
+* **Toteutus:** tallenteen ffmpeg-koodaus kirjoittaa samalla 1 s:n pätkät (HLS) kansioon `ulos/.hls`, joten erillistä koodausta ei ole eikä prosessorikuorma kasva. Pätkät poistetaan ajon lopussa (mp4 jää). Ajon aikana pätkät vievät
+  levyä suunnilleen saman verran kuin tallenne. Koska pätkän alussa on oltava avainkuva, tallenne on noin 20 % suurempi kuin ennen. `NETTI_HLS=0` palauttaa vanhan kuvanäkymän (alla), jota käytetään myös, kun tallennetta ei tehdä (`NETTI_VIDEO=0`).
+* **Nopea ajo** (`NETTI_NOPEA=1`, tiedosto): video etenee oikealla nopeudella, ja analyysi etenee sitä nopeammin, joten video jää jälkeen uusimmasta kuvasta; **Live** hyppää uusimpaan.
+* **Aloitus** kelatussa kohdassa nollaa kellot siitä kohdasta, joka soittimessa näkyy.
+* Soitin on [hls.js](https://github.com/video-dev/hls.js) (tiedosto `web/hls.light.min.js`, Apache-2.0); Safari (iPhone) käyttää omaa HLS-tukeaan.
+
+**Kuvan viiveen säätö selaimessa** (vanha kuvanäkymä: `NETTI_HLS=0` tai ilman tallennetta). Kuvan alla on napit **−5 s**, **−1 s**, **+1 s** ja **+5 s** sekä teksti, esim. `Viive 15 s (10 + 5)`: kuvan kokonaisviive tuotannosta, suluissa analyysin oma viive (`NETTI_VIIVE`) ja selaimessa säädetty lisäviive.
 Säätö muuttaa vain sitä, mitä tämä selain näyttää; analyysi, tallenne ja CSV eivät muutu, ja jokaisella selaimella (puhelin, tietokone) voi olla oma lisäviive.
 * **Lisäviive 0 (oletus):** kuva seuraa tuotantoa kuten ennenkin, eli selain näyttää aina uusimman kuvan.
 * **Lisäviive yli 0:** selain toistaa kuvaa **normaalilla nopeudella ja tasaisesti** valitun viiveen päässä uusimmasta kuvasta. Palvelin lähettää kuvat aikaleimattuina, ja selain pitää ne puskurissa ja piirtää ne aikaleimojen mukaan, joten

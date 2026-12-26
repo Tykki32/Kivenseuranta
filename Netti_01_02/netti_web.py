@@ -10,6 +10,8 @@ netti_live.py --web PORTTI korvaa ikkunan (Naytto) talla: WebNaytto tarjoaa sama
   /lisa              ?id=<sivun tunnus>&s=<lisaviive s>: sivu ilmoittaa lisaviiveensa; > 0: kuvan pitaa edeta reaaliajassa (VOD-ajon kiri tauolle, ks. reaaliaika_haluttu)
   /kuittaus          ?k=<yhteyden kuittaustunnus>&n=<jarjestysnumero>: selain kuittaa perille tulleet syotteen kuvat (/syote?kuittaus=<tunnus>). Hidas yhteys: palvelin ohittaa yksittaisia
                      tuoreita kuvia, ettei viive kasva (myos kun valissa oleva valityspalvelin, esim. Cloudflare, puskuroi), ks. SyoteVuo
+  /hls/<tunnus>/live.m3u8, /hls/<tunnus>/sNNNNNN.ts   kelattava video (HLS, netti_live --hls): tallenteen koodauksesta 1 s:n palat, soittolista EVENT (kaikki palat ajon alusta);
+                     tunnus vaihtuu ajoittain. ?id=<sivun tunnus> soittolistan haussa: sivu lasketaan katsojaksi. /hls.light.min.js: soitinkirjasto (web/, hls.js)
   /kuva.jpg          tuorein kuva yksittaisena JPEG:na
   /tila              JSON: ajon tila, kuvien maara, katsojat
   /loki              viimeiset rivit konsolitulosteesta (teksti)
@@ -21,6 +23,7 @@ netti_live.py --web PORTTI korvaa ikkunan (Naytto) talla: WebNaytto tarjoaa sama
 
 Ei kirjautumista oletuksena: tarkoitettu kotiverkkoon. Salasana: ymparistomuuttujat NETTI_WEB_KAYTTAJA ja NETTI_WEB_SALASANA (HTTP Basic); ala avaa porttia internetiin.
 Vain standardikirjasto + OpenCV (JPEG-pakkaus)."""
+import array
 import base64
 import collections
 import hmac
@@ -68,6 +71,11 @@ SYOTE_HISTORIA_MIN_S = 2.0                                         # kuittaava s
 SYOTE_HISTORIA_OSUUS = 0.25                                        # hitaalle yhteydelle historiasta jaa kuvia valiin (muuten esim. 7 s:n historia veisi minuutin)
 SYOTE_KUITTAUS_ODOTUS_S = 10.0                                     # ellei ensimmaista kuittausta tule taman ajan kuluessa ensimmaisesta kuvasta, vuonohjaus pois (kuittaukset eivat kulje: syote kuten ilman niita)
 SYOTE_KUITTAUKSIA_MAX = 256                                        # samanaikaisten kuittaavien syoteyhteyksien enimmaismaara (muistin suoja; ylimenevat ilman vuonohjausta)
+HLS_SOITTOLISTA = "live.m3u8"                                       # netti_live.HLS_SOITTOLISTA
+HLS_NIMI_RE = re.compile(r"^(live\.m3u8|s\d{6,9}\.ts)$")            # HLS-kansiosta tarjottavat tiedostot (ffmpegin keskeneraiset .tmp-tiedostot eivat kelpaa)
+HLS_TUNNUS_RE = re.compile(r"^[0-9a-f]{6,32}$")
+HLS_KATSOJA_S = 10.0                                               # HLS-soitin lasketaan katsojaksi, jos se on hakenut soittolistan taman ajan sisalla (soitin hakee sen palan valein)
+HLS_JS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "hls.light.min.js")
 TIEDOSTO_PAATTEET = (".mp4", ".csv", ".json", ".txt", ".log")        # listalle vain tulostiedostot (ei piilotiedostoja eika tilapaisia, kuten latautuvaa aanta)
 SIVU = """<!doctype html>
 <html lang="fi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -98,7 +106,8 @@ table.ts{border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nu
 table.ts th{background:var(--laatikko);font-weight:600;text-align:center}table.ts td.n{text-align:right}
 .huom{background:var(--laatikko);border:1px solid var(--reuna);border-radius:8px;padding:8px 12px;margin:12px 0 0;color:var(--himmea);font-size:13px}.virhe{color:#c62828;margin:8px 0}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .virhe{color:#ff8a80}}
-canvas#soitin{display:block;width:100%;height:auto;margin:0 auto;background:#000;border-radius:8px}
+canvas#soitin,video#video{display:block;width:100%;height:auto;margin:0 auto;background:#000;border-radius:8px}
+#hls-teksti{color:var(--himmea);font-variant-numeric:tabular-nums}#hls-teksti b{color:var(--teksti)}
 .viive{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0 0}.viive[hidden]{display:none}.viive .nappi{padding:5px 11px;min-width:3.6em}
 #aloitus-teksti{color:var(--himmea);font-size:13px}
 #viive-teksti{color:var(--himmea);font-variant-numeric:tabular-nums;margin:0 6px}#viive-teksti b{color:var(--teksti)}
@@ -107,6 +116,8 @@ canvas#soitin{display:block;width:100%;height:auto;margin:0 auto;background:#000
 <div class="ylapalkki"><h1>Kivenseuranta</h1><button type="button" class="nappi" id="ts-avaa">Pelaajatilasto</button></div>
 <img id="kuva" alt="Seurannan kuva" style="display:none">
 <canvas id="soitin" style="display:none" aria-label="Seurannan kuva"></canvas>
+<video id="video" style="display:none" controls muted playsinline aria-label="Seurannan video"></video>
+<div class="viive" id="hlsrivi" hidden><button type="button" class="nappi" id="hls-live" title="Hyppää uusimpaan kuvaan">Live</button><span id="hls-teksti">Ladataan videota...</span></div>
 <div class="viive" id="viiveohjain" hidden><button type="button" class="nappi toinen" data-d="-5" aria-label="Viive 5 sekuntia lyhyemmäksi">&minus;5 s</button><button type="button" class="nappi toinen" data-d="-1" aria-label="Viive sekunti lyhyemmäksi">&minus;1 s</button>
 <span id="viive-teksti">Viive</span><button type="button" class="nappi toinen" data-d="1" aria-label="Viive sekunti pidemmäksi">+1 s</button><button type="button" class="nappi toinen" data-d="5" aria-label="Viive 5 sekuntia pidemmäksi">+5 s</button></div>
 <div class="viive" id="aloitusrivi" hidden><button type="button" class="nappi" id="aloitus" title="Nollaa kellot ja unohtaa tätä ennen heitetyt kivet (lähtee kuvassa nyt näkyvästä hetkestä)">Aloitus</button><span id="aloitus-teksti">nollaa kellot ja unohtaa aiemmat kivet</span></div>
@@ -136,7 +147,14 @@ async function paivita(){
   try{
     const t=await (await fetch("tila",{cache:"no-store"})).json();
     const kuva=$("kuva"),soitinEl=$("soitin"),ohjain=$("viiveohjain");
+    const hlsKaytossa=!t.joutilas&&t.hls&&!H.ei&&hlsTuki();
+    if(!hlsKaytossa){if(H.url)hlsPysayta();$("video").style.display="none";$("hlsrivi").hidden=true}
     if(t.joutilas){soitinPysayta();soitinEl.style.display="none";ohjain.hidden=true;kuva.style.display="none";if(kuva.getAttribute("src"))kuva.removeAttribute("src")}
+    else if(hlsKaytossa){                                                   // kelattava video (HLS): tallenteen koodauksesta, kelattavissa ajon alkuun
+      soitinPysayta();S.ac=null;soitinEl.style.display="none";ohjain.hidden=true;kuva.style.display="none";if(kuva.getAttribute("src"))kuva.removeAttribute("src");
+      $("video").style.display="";$("hlsrivi").hidden=false;S.yht=typeof t.viive_s==="number"?t.viive_s:null;
+      if(H.url!==t.hls.url)hlsKaynnista(t.hls.url);
+    }
     else if(SOITIN_TUKI){                                                   // aikaleimattu syote: selain puskuroi ja toistaa tasaisesti, lisaviive vain nayttoon
       kuva.style.display="none";if(kuva.getAttribute("src"))kuva.removeAttribute("src");soitinEl.style.display="";ohjain.hidden=false;
       S.yht=typeof t.viive_s==="number"?t.viive_s:null;S.nopea=t.viive_s===null;S.max=t.lisaviive_max_s||30;S.pit=t.syote_s||40;S.lisa=Math.min(S.lisa,S.max);
@@ -296,6 +314,63 @@ function soitinOhjain(){
 $("viiveohjain").addEventListener("click",e=>{const b=e.target.closest("button[data-d]");if(b&&!b.disabled)soitinLisa(+b.dataset.d)});
 document.addEventListener("visibilitychange",()=>{S.naytteet=[];S.kiri=false;soitinLahetaLisa()});          // piilossa kiri on voinut jatkua: tuotannon vauhti mitataan uudelleen
 setInterval(soitinOhjain,250);
+// ---- kelattava video (HLS) --------------------------------------------------------------------------------------------------------------------------------------------------------
+// Tallenteen koodaus kirjoittaa 1 s:n palat (netti_live --hls); soittolista sisaltaa kaikki palat ajon alusta, joten videon voi kelata alkuun. Soitin pysyy noin 2 s uusimman palan
+// takana (liveSyncDuration) ja kirii hieman (enintaan 1,1x), jos jaa jalkeen liven lahella; kauemmas kelattua kohtaa ei siirreta. hls.js (MediaSource; iPhone: ManagedMediaSource),
+// muuten selaimen oma HLS (Safari); kumpaakaan ei ole: tavallinen kuva.
+const H={url:null,hls:null,natiivi:false,ei:false,ajastin:null};
+function hlsTuki(){const v=document.createElement("video");return !!(window.MediaSource||window.ManagedMediaSource)||!!v.canPlayType("application/vnd.apple.mpegurl")}
+function hlsKirjasto(){return new Promise((ok,ei)=>{if(window.Hls){ok();return}const s=document.createElement("script");s.src="hls.light.min.js";s.onload=()=>ok();s.onerror=()=>ei(new Error("hls.js"));document.head.appendChild(s)})}
+function hlsPysayta(){
+  if(H.ajastin){clearTimeout(H.ajastin);H.ajastin=null}
+  if(H.hls){H.hls.destroy();H.hls=null}
+  const v=$("video");if(H.natiivi){v.removeAttribute("src");v.load()}
+  H.natiivi=false;H.url=null;
+}
+function hlsUudelleen(url){if(H.ajastin)return;H.ajastin=setTimeout(()=>{H.ajastin=null;if(H.url===url)hlsKaynnista(url)},3000)}      // esim. soittolistaa ei viela ole (ajo alkoi juuri)
+async function hlsKaynnista(url){
+  hlsPysayta();H.url=url;
+  const v=$("video"),osoite=url+"?id="+S.id;
+  if(window.MediaSource||window.ManagedMediaSource){
+    try{await hlsKirjasto()}catch(e){}
+    if(H.url!==url)return;
+    if(window.Hls&&Hls.isSupported()){
+      const h=H.hls=new Hls({liveSyncDuration:2,maxLiveSyncPlaybackRate:1.1,backBufferLength:90,maxBufferLength:20});
+      h.on(Hls.Events.MANIFEST_PARSED,()=>{v.play().catch(()=>{})});
+      h.on(Hls.Events.ERROR,(e,d)=>{if(!d.fatal||H.hls!==h)return;if(d.type===Hls.ErrorTypes.MEDIA_ERROR){h.recoverMediaError();return}hlsUudelleen(url)});
+      h.loadSource(osoite);h.attachMedia(v);
+      return;
+    }
+  }
+  if(v.canPlayType("application/vnd.apple.mpegurl")){H.natiivi=true;v.src=osoite;v.play().catch(()=>{});return}
+  H.ei=true;H.url=null;                                                                             // ei HLS-tukea: seuraava paivitys nayttaa tavallisen kuvan
+}
+$("video").addEventListener("error",()=>{if(H.natiivi&&H.url)hlsUudelleen(H.url)});
+function hlsJalessa(){                                                                            // soittimen paikka uusimmasta palasta (s) tai null
+  const v=$("video");
+  if(H.hls){const l=H.hls.latency;return typeof l==="number"&&isFinite(l)&&l>0?l:null}
+  const s=v.seekable;return s&&s.length&&v.readyState>0?Math.max(0,s.end(s.length-1)-v.currentTime):null;
+}
+function hlsLive(){
+  const v=$("video");let p=H.hls?H.hls.liveSyncPosition:null;
+  if(p==null){const s=v.seekable;if(s&&s.length)p=Math.max(s.start(0),s.end(s.length-1)-2)}
+  if(p!=null&&isFinite(p))v.currentTime=p;
+  v.play().catch(()=>{});
+}
+function hlsAika(s){s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=s%60;return (h?h+":"+String(m).padStart(2,"0"):m)+":"+String(x).padStart(2,"0")}
+function hlsOhjain(){
+  if($("hlsrivi").hidden)return;
+  const f=x=>String(Math.round(x*10)/10).replace(".",","),j=hlsJalessa(),D=S.yht,v=$("video");
+  let h;
+  if(j===null)h="Ladataan videota...";
+  else if(j<6)h="<b>Live</b> &middot; viive noin "+(D!==null?f(D+j)+" s (analyysi "+f(D)+" s + video "+f(j)+" s)":f(j)+" s");
+  else h="<b>"+hlsAika(j)+" uusimmasta</b> &middot; viive "+(D!==null?f(D+j):f(j))+" s";
+  if(v.paused&&j!==null)h+=" &middot; tauko";
+  const el=$("hls-teksti");if(el.innerHTML!==h)el.innerHTML=h;
+  $("hls-live").disabled=j!==null&&j<4&&!v.paused;
+}
+$("hls-live").onclick=hlsLive;
+setInterval(hlsOhjain,250);
 let tsTulos=null;
 function tsMuisti(k,v){try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}}
 function tsKysely(){return "tiedosto="+encodeURIComponent($("ts-tiedosto").value)+"&kel="+encodeURIComponent($("ts-kel").value.trim())+"&pun="+encodeURIComponent($("ts-pun").value.trim())+($("ts-ohita").checked?"&ohita=1":"")+"&hid="+encodeURIComponent($("ts-hid").value)}
@@ -365,12 +440,14 @@ async function tsKopioi(nappi){
 }
 async function aloitus(){
   if(!confirm("Aloitus: nollataanko kellot ja unohdetaan aiemmat kivet? Vain tästä hetkestä alkaen heitetyt kivet jäävät kuvaan, kelloon ja tulostiedostoon."))return;
-  const nakyva=$("soitin").style.display!=="none"&&S.nayt?S.nayt.t:null,teksti=$("aloitus-teksti"),nappi=$("aloitus");
+  const v=$("video"),hlsT=!$("hlsrivi").hidden&&H.url&&v.readyState>0?v.currentTime:null;        // kelattava video: soittimen aika (palvelin muuntaa video-ajaksi)
+  const nakyva=hlsT===null&&$("soitin").style.display!=="none"&&S.nayt?S.nayt.t:null,teksti=$("aloitus-teksti"),nappi=$("aloitus");
   nappi.disabled=true;
   try{
-    const r=await fetch("aloitus"+(nakyva!==null?"?t="+nakyva.toFixed(3):""),{method:"POST",cache:"no-store"}),d=await r.json().catch(()=>({}));
+    const kysely=hlsT!==null?"?hls="+hlsT.toFixed(3):nakyva!==null?"?t="+nakyva.toFixed(3):"";
+    const r=await fetch("aloitus"+kysely,{method:"POST",cache:"no-store"}),d=await r.json().catch(()=>({}));
     if(!r.ok){teksti.textContent=d.virhe||"Aloitus epäonnistui ("+r.status+")";return}
-    const odotus=nakyva!==null&&S.L!==null?Math.max(0,S.L-nakyva):null;          // kuva on piirretty jo puskurin loppuun asti: nollaus nakyy kuvassa vasta sen jalkeen
+    const odotus=hlsT!==null?hlsJalessa():nakyva!==null&&S.L!==null?Math.max(0,S.L-nakyva):null;   // kuva on piirretty jo puskurin (videon) loppuun asti: nollaus nakyy kuvassa vasta sen jalkeen
     teksti.textContent="Aloitettu "+new Date().toLocaleTimeString("fi-FI")+(odotus!==null&&odotus>1?": kellot nollautuvat kuvaan noin "+Math.round(odotus)+" s kuluttua":"");
   }catch(e){teksti.textContent="Aloitus epäonnistui: ei yhteyttä"}
   finally{nappi.disabled=false}
@@ -591,6 +668,9 @@ class WebNaytto:
         self._syote_ohitettu_hidas = 0                             # hitaille katsojille ohitetut kuvat yhteensa (/tila: syote_ohitettu_hidas)
         self._syote_aktiivinen_asti = 0.0
         self._syote_saie = None
+        self._hls = None                                           # kelattava video: dict(tunnus, kansio, fps) (netti_live --hls)
+        self._hls_ajat = array.array("d")                          # HLS-kuvan n (= tallenteen kuva n, aika n / fps soittimessa) video-aika (Aloitus kelatusta kohdasta)
+        self._hls_katsojat = {}                                    # sivun tunnus -> viimeisin soittolistan haku (monotonic)
         self._kayttaja = os.environ.get("NETTI_WEB_KAYTTAJA") or ""
         self._salasana = os.environ.get("NETTI_WEB_SALASANA") or ""
         try:
@@ -924,7 +1004,9 @@ class WebNaytto:
             return self._katsojat
 
     def tila(self):
-        t = dict(kaynnissa=self.kaynnissa, kuvia=self.n_nayt, katsojia=self._katsojat, alkoi=self.alkoi, kuva_leveys=self.leveys,
+        h = self._hls
+        t = dict(kaynnissa=self.kaynnissa, kuvia=self.n_nayt, katsojia=self._katsojat + self.hls_katsojia(), alkoi=self.alkoi, kuva_leveys=self.leveys,
+                 hls=dict(url=f"hls/{h['tunnus']}/{HLS_SOITTOLISTA}") if h is not None else None,
                  viim_kuva_ika_s=None if self._viim_t is None else round(time.time() - self._viim_t, 2), syote_s=SYOTE_S, lisaviive_max_s=LISAVIIVE_MAX_S, syote_fps=self.fps, reaaliaika=self.reaaliaika_haluttu(), syote_pudotettu=self._syote_pudotettu,
                  syote_ohitettu_hidas=self.syote_ohitettu_hidas())
         if self.tila_fn is not None:
@@ -933,6 +1015,47 @@ class WebNaytto:
             except Exception:
                 pass
         return t
+
+    # ---- kelattava video (HLS) ----------------------------------------------------------------------------------------
+    def hls_aseta(self, tunnus, kansio, fps):
+        """Kelattava video kaytossa: ffmpeg kirjoittaa palat ja soittolistan kansioon (netti_live --hls); selain hakee ne osoitteesta hls/<tunnus>/."""
+        with self._lukko:
+            self._hls_ajat = array.array("d")
+            self._hls = dict(tunnus=str(tunnus), kansio=os.path.abspath(kansio), fps=float(fps))
+
+    def hls_kuva(self, aika):
+        """Tallenteeseen kirjoitetun kuvan video-aika (kuvat jarjestyksessa: kuva n = soittimen aika n / fps)."""
+        if self._hls is not None:
+            self._hls_ajat.append(float(aika))
+
+    def hls_video_aika(self, s):
+        """Soittimen aika (s) -> kuvan video-aika (analyysin aikaperusta) tai None (ei kelattavaa videota / ei kuvia)."""
+        h, ajat = self._hls, self._hls_ajat
+        if h is None or not len(ajat) or not (s == s and abs(s) < 1e7):
+            return None
+        return ajat[max(0, min(len(ajat) - 1, int(round(s * h["fps"]))))]
+
+    def hls_tiedosto(self, tunnus, nimi):
+        """Tarjottavan HLS-tiedoston polku tai None (vaara tunnus: edellisen ajon osoite; vain soittolista ja valmiit palat)."""
+        h = self._hls
+        if h is None or tunnus != h["tunnus"] or not HLS_NIMI_RE.match(nimi or ""):
+            return None
+        p = os.path.join(h["kansio"], nimi)
+        return p if os.path.isfile(p) else None
+
+    def hls_katsoja(self, sivu):
+        nyt = time.monotonic()
+        with self._lukko:
+            self._hls_katsojat[sivu] = nyt
+            for k in [k for k, t in self._hls_katsojat.items() if nyt - t > HLS_KATSOJA_S]:
+                del self._hls_katsojat[k]
+            while len(self._hls_katsojat) > SYOTE_LISA_TUNNUKSIA_MAX:
+                del self._hls_katsojat[min(self._hls_katsojat, key=self._hls_katsojat.get)]
+
+    def hls_katsojia(self):
+        nyt = time.monotonic()
+        with self._lukko:
+            return sum(1 for t in self._hls_katsojat.values() if nyt - t <= HLS_KATSOJA_S)
 
     def tiedostot(self):
         """[{nimi, koko, muutettu}] uusin ensin: vain ulos_kansion suoraan alla olevat tavalliset tulostiedostot."""
@@ -1037,11 +1160,11 @@ class _Kasittelija(http.server.BaseHTTPRequestHandler):
             self.server.naytto.yhteys(self.connection, False)
 
     # ---- apurit ----------------------------------------------------------------------------------------------------
-    def _vastaa(self, koodi, sisalto, tyyppi, lisaotsakkeet=(), head=False):
+    def _vastaa(self, koodi, sisalto, tyyppi, lisaotsakkeet=(), head=False, valimuisti="no-store"):
         self.send_response(koodi)
         self.send_header("Content-Type", tyyppi)
         self.send_header("Content-Length", str(len(sisalto)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", valimuisti)
         for k, v in lisaotsakkeet:
             self.send_header(k, v)
         self.end_headers()
@@ -1092,6 +1215,10 @@ class _Kasittelija(http.server.BaseHTTPRequestHandler):
                 self._lisa(n, urllib.parse.urlsplit(self.path).query, head)
             elif polku == "/kuittaus":
                 self._kuittaus(n, urllib.parse.urlsplit(self.path).query, head)
+            elif polku.startswith("/hls/"):
+                self._hls(n, polku, urllib.parse.urlsplit(self.path).query, head)
+            elif polku == "/hls.light.min.js":
+                self._hls_js(head)
             elif polku == "/kuva.jpg":
                 jpeg, _ = n.jpeg()
                 if jpeg is None:
@@ -1308,6 +1435,11 @@ class _Kasittelija(http.server.BaseHTTPRequestHandler):
             t = float(q["t"]) if q.get("t") else None
         except ValueError:
             t = None
+        if q.get("hls"):                                               # kelattava video: soittimen aika -> kuvan video-aika
+            try:
+                t = n.hls_video_aika(float(q["hls"]))
+            except (ValueError, AttributeError):
+                t = None
         if t is not None and not (t == t and abs(t) < 1e7):
             t = None
         f = getattr(n, "aloitus", None)
@@ -1316,6 +1448,38 @@ class _Kasittelija(http.server.BaseHTTPRequestHandler):
             self._virhe_json(409, "Analyysia ei ole käynnissä")
             return
         self._json(dict(aika=round(aika, 2)))
+
+    def _hls(self, n, polku, kysely, head):
+        """Kelattavan videon soittolista tai pala (WebNaytto.hls_tiedosto). Soittolista: ei valimuistiin (paivittyy palan valein); pala ei muutu (tunnus on ajokohtainen)."""
+        osat = polku[len("/hls/"):].split("/")
+        p = n.hls_tiedosto(osat[0], osat[1]) if len(osat) == 2 and HLS_TUNNUS_RE.match(osat[0]) else None
+        if p is None:
+            self._teksti(404, "Ei löytynyt", head)
+            return
+        soittolista = osat[1] == HLS_SOITTOLISTA
+        if soittolista:
+            sivu = (urllib.parse.parse_qs(kysely).get("id") or [""])[0]
+            if SYOTE_TUNNUS_RE.match(sivu) and not head:
+                n.hls_katsoja(sivu)
+        try:
+            with open(p, "rb") as f:
+                data = f.read()
+        except OSError:
+            self._teksti(404, "Ei löytynyt", head)
+            return
+        if soittolista:
+            self._vastaa(200, data, "application/vnd.apple.mpegurl", head=head)
+        else:
+            self._vastaa(200, data, "video/mp2t", head=head, valimuisti="private, max-age=3600")
+
+    def _hls_js(self, head):
+        try:
+            with open(HLS_JS, "rb") as f:
+                data = f.read()
+        except OSError:
+            self._teksti(404, "Ei löytynyt", head)
+            return
+        self._vastaa(200, data, "text/javascript; charset=utf-8", head=head, valimuisti="private, max-age=86400")
 
     def _virhe_json(self, koodi, viesti, head=False):
         self._vastaa(koodi, json.dumps(dict(virhe=viesti), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", head=head)

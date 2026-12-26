@@ -128,6 +128,7 @@ class Asetukset:
         self.web_leveys = _luku(env, "NETTI_WEB_LEVEYS", 1920, int, 160, 1920)       # selaimeen menevan kuvan leveys: 1920 = analysoitu kuva sellaisenaan (ei pienennysta)
         self.web_fps = _luku(env, "NETTI_WEB_FPS", 8.0, float, 0.5, 30.0)
         self.web_laatu = _luku(env, "NETTI_WEB_LAATU", 75, int, 10, 100)
+        self.hls = _totuus(env, "NETTI_HLS", True)                 # selaimen kelattava video (HLS) tallenteen koodauksesta: palat kansioon <ulos>/.hls (poistetaan ajon lopussa)
         self.odotus_s = _luku(env, "NETTI_ODOTUS_S", 60.0, float, 1.0, 86400.0)
         self.vakaus_s = _luku(env, "NETTI_VAKAUS_S", 30.0, float, 0.0, 3600.0)       # valvonta: tiedoston on oltava muuttumatta tama aika (kopiointi kesken ei kelpaa)
         self.sulku_s = _luku(env, "NETTI_SULKU_S", 60.0, float, 1.0, 3600.0)
@@ -272,6 +273,8 @@ def rakenna_komento(a, laji, arvo, leima, tila_polku=None, muisti_gt=None, lisa=
         cmd += ["--web", str(a.web_portti), "--web-leveys", str(a.web_leveys), "--web-fps", f"{a.web_fps:g}", "--web-laatu", str(a.web_laatu)]
     if a.tallenna_video:
         cmd += ["--ulos", os.path.join(a.ulos_kansio, f"kivenseuranta_{nimi_osa}_{leima}.mp4"), "--koodekki", a.koodekki, "--x264-preset", a.preset, "--aani", a.aani]
+        if a.web_portti and a.hls:
+            cmd += ["--hls", os.path.join(a.ulos_kansio, ".hls")]
     if a.csv:
         cmd += ["--csv", os.path.join(a.ulos_kansio, f"heitot_{nimi_osa}_{leima}.csv")]
     else:

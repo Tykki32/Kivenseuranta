@@ -2102,9 +2102,134 @@ def testaa_joutilas():
         tarkista("main: NETTI_WEB_PORTTI=0 (selainnakyma pois) -> ei joutilassivua", len(kaapattu) == 2 and kaapattu[1][1] is None)
 
 
+def testaa_web_hls():
+    """Kelattava video (HLS): tallenteen koodaus tekee myos 1 s:n palat (ffmpegin tee), selain hakee ne hls/<tunnus>/; Aloitus kelatusta kohdasta soittimen ajalla."""
+    print("kelattava video (HLS): netti_palvelin --hls, netti_live ffmpeg-komento ja kansio, WebNaytto-reitit")
+    import netti_live as nl
+    with tempfile.TemporaryDirectory() as t:
+        kirjoita(os.path.join(t, "video", "a.mp4"))
+        env = dict(NETTI_DATA=t, NETTI_LAHDE="a.mp4")
+        a = np_.Asetukset(env)
+        c = np_.rakenna_komento(a, a.laji, a.arvo["kuvio"], "x")
+        tarkista("palvelin: --hls <ulos>/.hls, kun selain ja tallenne ovat kaytossa", c[c.index("--hls") + 1] == os.path.join(t, "ulos", ".hls"))
+        for lisa, nimi in ((dict(NETTI_HLS="0"), "NETTI_HLS=0"), (dict(NETTI_WEB_PORTTI="0"), "ei selainta"), (dict(NETTI_VIDEO="0"), "ei tallennetta")):
+            a2 = np_.Asetukset(dict(env, **lisa))
+            tarkista(f"palvelin: ei --hls ({nimi})", "--hls" not in np_.rakenna_komento(a2, a2.laji, a2.arvo["kuvio"], "x"))
+    c0 = nl.ffmpeg_komento("ffmpeg", "/x/k.mp4", 25.0, ["-c:v", "libx264"])
+    tarkista("ffmpeg ilman HLS:aa ennallaan (faststart, tallenne viimeisena)", c0[-3:] == ["-movflags", "+faststart", "/x/k.mp4"] and "tee" not in c0)
+    c1 = nl.ffmpeg_komento("ffmpeg", "/x/it's: a|b [c].mp4", 25.0, ["-c:v", "libx264"], hls=True)
+    c2 = nl.ffmpeg_komento("ffmpeg", "/x/k.mp4", 25.0, ["-c:v", "libx264"], hls=True, hls_aani=("/v/a.mp4", 12.5))
+    tarkista("ffmpeg HLS + aani: aani alku_s:sta, vain HLS:aan (tallenne select=v), apad + shortest", c2[c2.index("-ss") + 1:c2.index("-ss") + 4] == ["12.500", "-i", "/v/a.mp4"]
+             and "-an" not in c2 and "1:a:0?" in c2 and "apad" in c2 and "-shortest" in c2 and c2[-1].startswith("[select=v:f=mp4:"), " ".join(c2))
+    tarkista("ffmpeg ilman HLS:aa: aanta ei lueta (liitetaan lopuksi)", "-i" in c0 and c0.count("-i") == 1 and "-an" in c0)
+    tarkista("ffmpeg HLS:lla: avainkuva palan valein, tee: tallenne lainattuna + HLS-palat (virhe ei kaada tallennetta)",
+             c1[c1.index("-force_key_frames") + 1] == "expr:gte(t,n_forced*1)" and c1[c1.index("-f", c1.index("-force_key_frames")) + 1] == "tee"
+             and c1[-1].startswith("[f=mp4:movflags=+faststart]'/x/it'\\''s: a|b [c].mp4'|[f=hls:onfail=ignore:") and c1[-1].endswith("]live.m3u8"), c1[-1])
+    with tempfile.TemporaryDirectory() as t:
+        juuri = os.path.join(t, ".hls")
+        os.makedirs(os.path.join(juuri, "vanha"))
+        kirjoita(os.path.join(juuri, "vanha", "s000000.ts"), "x", time.time() - 3600)
+        os.utime(os.path.join(juuri, "vanha"), (time.time() - 3600, time.time() - 3600))
+        os.makedirs(os.path.join(juuri, "toinen"))
+        kirjoita(os.path.join(juuri, "toinen", "s000000.ts"), "x")
+        tunnus, kansio = nl.hls_valmistele(juuri)
+        tarkista("HLS-kansio: uusi ajokohtainen alikansio; vanha (kaatunut ajo) pois, tuore (toinen kontti) jaa",
+                 os.path.isdir(kansio) and os.path.basename(kansio) == tunnus and nw.HLS_TUNNUS_RE.match(tunnus) and not os.path.exists(os.path.join(juuri, "vanha"))
+                 and os.path.isdir(os.path.join(juuri, "toinen")), str(os.listdir(juuri)))
+        exe = nl._etsi_ffmpeg(None)
+        if exe is None:
+            print("  (ffmpeg puuttuu: HLS-koodausta ei testata)")
+        else:
+            polku = os.path.join(t, "it's: a|b [c].mp4")
+            k = nl.Kirjoittaja(polku, 25.0, "cpu", None, "ultrafast", hls_kansio=kansio)
+            tarkista("Kirjoittaja: HLS kaytossa ffmpegilla", k.hls == kansio)
+            kuva = np.zeros((1080, 1920, 3), np.uint8)
+            for i in range(70):
+                kuva[:] = (i * 3) % 255
+                k.kirjoita(kuva)
+            k.sulje()
+            cap = cv2_kaappaus(polku)
+            lista = open(os.path.join(kansio, "live.m3u8")).read()
+            palat = [x for x in os.listdir(kansio) if x.endswith(".ts")]
+            tarkista("tallenne ehja (70 kuvaa, erikoismerkit nimessa) ja HLS: EVENT-soittolista paattyy, 1 s:n palat",
+                     cap == 70 and "#EXT-X-PLAYLIST-TYPE:EVENT" in lista and "#EXT-X-ENDLIST" in lista and len(palat) >= 2
+                     and all(nw.HLS_NIMI_RE.match(x) for x in palat) and "#EXT-X-TARGETDURATION:1" in lista, f"{cap} kuvaa, palat {sorted(palat)}")
+            import netti_aani as na
+            lahde = os.path.join(t, "lahde.mp4")
+            subprocess.run([exe, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=8", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=8",
+                            "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", "-y", lahde], check=True)
+            k2_kansio = os.path.join(t, "hls2")
+            os.makedirs(k2_kansio)
+            polku2 = os.path.join(t, "aanella.mp4")
+            k = nl.Kirjoittaja(polku2, 25.0, "cpu", None, "ultrafast", aani=na.Aanilahde("tiedosto", lahde, 2.0), hls_kansio=k2_kansio)
+            tarkista("Kirjoittaja: paikallisen tiedoston aani myos HLS:aan (alku_s)", k.hls_aani == (lahde, 2.0), str(k.hls_aani))
+            for i in range(250):                                                   # 10 s kuvaa, aanta 6 s (8 - 2): apad tayttaa, kuva ei lyhene
+                kuva[:] = (i * 3) % 255
+                k.kirjoita(kuva)
+            k.sulje()
+            tyypit = subprocess.run([exe.replace("ffmpeg", "ffprobe") if os.path.basename(exe).startswith("ffmpeg") else "ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
+                                     "-of", "csv=p=0", os.path.join(k2_kansio, "s000000.ts")], capture_output=True, text=True).stdout.split()
+            n2 = cv2_kaappaus(polku2)
+            tarkista("HLS:ssa kuva ja aani; tallenteessa kaikki 250 kuvaa (aani liitetty lopuksi kuten ennenkin)", set(tyypit) == {"audio", "video"} and n2 == 250, f"{tyypit} {n2}")
+            k = nl.Kirjoittaja(os.path.join(t, "yt.mp4"), 25.0, "cpu", None, "ultrafast", aani=na.Aanilahde("verkko", "https://x.invalid/a.m4a"), hls_kansio=k2_kansio)
+            tarkista("verkkoaani ei HLS:aan (voisi jumittaa tallenteen)", k.hls_aani is None and k.hls == k2_kansio)
+            k.aani = None
+            k.sulje()
+        w = nw.WebNaytto(0, t, tila=lambda: dict(lahde="testi"))
+        try:
+            p = w.portti
+            tarkista("ilman HLS:aa tila.hls = None", w.tila()["hls"] is None)
+            if exe is None:
+                kirjoita(os.path.join(kansio, "live.m3u8"), "#EXTM3U\n#EXTINF:1.0,\ns000000.ts\n")
+                kirjoita(os.path.join(kansio, "s000000.ts"), b"\x47" * 188)
+            kirjoita(os.path.join(kansio, "s000001.ts.tmp"), b"\x47" * 188)
+            w.hls_aseta(tunnus, kansio, 25.0)
+            tila = w.tila()
+            tarkista("tila.hls: soittolistan osoite ajon tunnuksella", tila["hls"] == dict(url=f"hls/{tunnus}/live.m3u8"), str(tila["hls"]))
+            s, h, b = pyyda(p, f"/hls/{tunnus}/live.m3u8", metodi="HEAD")
+            tarkista("HEAD soittolistaan ei laske katsojaksi", s == 200 and w.tila()["katsojia"] == 0)
+            s, h, b = pyyda(p, f"/hls/{tunnus}/live.m3u8?id=sivu1")
+            tarkista("soittolista: HLS-tyyppi, ei valimuistiin; sivu lasketaan katsojaksi", s == 200 and b.startswith(b"#EXTM3U") and h["Content-Type"] == "application/vnd.apple.mpegurl"
+                     and h["Cache-Control"] == "no-store" and w.tila()["katsojia"] == 1, str((s, h.get("Content-Type"), w.tila()["katsojia"])))
+            pyyda(p, f"/hls/{tunnus}/live.m3u8?id=sivu1")
+            pyyda(p, f"/hls/{tunnus}/live.m3u8?id=sivu2")
+            tarkista("katsojat sivun tunnuksen mukaan (sama sivu kerran)", w.tila()["katsojia"] == 2)
+            s, h, b = pyyda(p, f"/hls/{tunnus}/s000000.ts")
+            tarkista("pala: MPEG-TS, valimuistiin kelpaa", s == 200 and h["Content-Type"] == "video/mp2t" and "max-age" in h["Cache-Control"] and b[:1] == b"\x47")
+            vaarat = [f"/hls/{'0' * 12}/live.m3u8", f"/hls/{tunnus}/s000001.ts.tmp", f"/hls/{tunnus}/..%2F..%2Fx", f"/hls/{tunnus}/../live.m3u8", f"/hls/{tunnus}/k.mp4", "/hls/../tila"]
+            tarkista("vaara tunnus (edellinen ajo), keskenerainen pala ja muut nimet: 404", all(pyyda(p, x)[0] == 404 for x in vaarat), str([pyyda(p, x)[0] for x in vaarat]))
+            s, h, b = pyyda(p, "/hls.light.min.js")
+            tarkista("soitinkirjasto (web/hls.light.min.js) tarjolla", s == 200 and "javascript" in h["Content-Type"] and b"Hls" in b[:400000])
+            w.aloitus_kaytossa = True
+            for i in range(100):
+                w.hls_kuva(30.0 + 0.04 * i + (0.5 if i >= 50 else 0.0))          # aukko kuvissa: video-aika ei ole soittimen aika + vakio
+            tarkista("soittimen aika -> kuvan video-aika (kuva n = n / fps)", abs(w.hls_video_aika(1.0) - 31.0) < 1e-9 and abs(w.hls_video_aika(3.0) - 33.5) < 1e-9
+                     and abs(w.hls_video_aika(99.0) - (30.0 + 0.04 * 99 + 0.5)) < 1e-9 and w.hls_video_aika(float("nan")) is None)
+            s, h, b = pyyda(p, "/aloitus?hls=2.4", metodi="POST")
+            tarkista("Aloitus kelatusta kohdasta: palvelin muuntaa soittimen ajan video-ajaksi", s == 200 and abs(json.loads(b)["aika"] - (30.0 + 0.04 * 60 + 0.5)) < 0.01
+                     and abs(w.ota_aloitus() - (30.0 + 0.04 * 60 + 0.5)) < 1e-9, b.decode())
+            s, h, b = pyyda(p, "/")
+            tarkista("sivulla video-elementti, Live-nappi ja soitin (hls.js tai selaimen oma HLS)", s == 200 and b'id="video"' in b and b'id="hls-live"' in b and b"hlsKaynnista" in b
+                     and b"liveSyncDuration" in b)
+        finally:
+            w.sulje()
+        nl.hls_poista(kansio)
+        tarkista("ajon lopussa HLS-kansio pois", not os.path.exists(kansio))
+
+
+def cv2_kaappaus(polku):
+    import cv2
+    cap = cv2.VideoCapture(polku)
+    n = 0
+    while cap.read()[0]:
+        n += 1
+    cap.release()
+    return n
+
+
 def main():
     for t in (testaa_ymparisto, testaa_asetukset, testaa_komento, testaa_tiedostot_ja_muisti, testaa_silmukka, testaa_linkkilista, testaa_odotuksen_ylivuoto, testaa_hiljainen_odotus, testaa_lapsiprosessi, testaa_web, testaa_netti_live_palvelinosat,
-              testaa_videon_nimi_palvelin, testaa_web_resoluutio, testaa_web_videon_nimi, testaa_web_syote, testaa_web_syote_kuittaus, testaa_web_syote_ei_hukkaa, testaa_web_lisaviive, testaa_web_tilasto, testaa_joutilas):
+              testaa_videon_nimi_palvelin, testaa_web_resoluutio, testaa_web_videon_nimi, testaa_web_syote, testaa_web_syote_kuittaus, testaa_web_syote_ei_hukkaa, testaa_web_lisaviive, testaa_web_tilasto, testaa_joutilas, testaa_web_hls):
         t()
     print()
     if VIRHEITA:
