@@ -318,8 +318,8 @@ $("viiveohjain").addEventListener("click",e=>{const b=e.target.closest("button[d
 document.addEventListener("visibilitychange",()=>{S.naytteet=[];S.kiri=false;soitinLahetaLisa()});          // piilossa kiri on voinut jatkua: tuotannon vauhti mitataan uudelleen
 setInterval(soitinOhjain,250);
 // ---- kelattava video (HLS) --------------------------------------------------------------------------------------------------------------------------------------------------------
-// Tallenteen koodaus kirjoittaa 1 s:n palat (netti_live --hls); soittolista sisaltaa kaikki palat ajon alusta, joten videon voi kelata alkuun. Soitin pysyy noin 2 s uusimman palan
-// takana (liveSyncDuration) ja kirii hieman (enintaan 1,1x), jos jaa jalkeen liven lahella; kauemmas kelattua kohtaa ei siirreta. hls.js (MediaSource; iPhone: ManagedMediaSource),
+// Tallenteen koodaus kirjoittaa 1 s:n palat (netti_live --hls); soittolista sisaltaa kaikki palat ajon alusta, joten videon voi kelata alkuun. Soitin aloittaa noin 2 s uusimman palan
+// takaa (liveSyncDuration) ja toistaa aina 1x: ei kiria (hls.js:n kiri vaihtoi nopeutta 1 <-> 1,1 palan valein, mika nakyi nykayksina). Katkon jalkeen viive jaa suuremmaksi; Live palauttaa. hls.js (MediaSource; iPhone: ManagedMediaSource),
 // muuten selaimen oma HLS (Safari); kumpaakaan ei ole: tavallinen kuva.
 // Ajon paatyttya palat poistetaan: soitin jatkaa samasta kohdasta valmiista tallenteesta (mp4, sama aikajana), jota seuraava ajo / ajojen valin sivu tarjoaa. Uusi ajo ei vaihdu
 // kesken katselun (Uusi ajo -nappi); loppuun katsottu tallenne vaihtuu kaynnissa olevaan ajoon itsestaan.
@@ -346,7 +346,7 @@ async function hlsKaynnista(info){
     try{await hlsKirjasto()}catch(e){}
     if(H.url!==url)return;
     if(window.Hls&&Hls.isSupported()){
-      const h=H.hls=new Hls({liveSyncDuration:2,maxLiveSyncPlaybackRate:1.1,backBufferLength:90,maxBufferLength:20});
+      const h=H.hls=new Hls({liveSyncDuration:2,maxLiveSyncPlaybackRate:1,backBufferLength:90,maxBufferLength:20});
       h.on(Hls.Events.MANIFEST_PARSED,()=>{H.lista=true;v.play().catch(()=>{})});
       h.on(Hls.Events.ERROR,(e,d)=>{
         if(!d.fatal||H.hls!==h)return;

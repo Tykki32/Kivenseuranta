@@ -2214,6 +2214,7 @@ def testaa_web_hls():
                      and b"liveSyncDuration" in b)
             tarkista("ajon paatyttya soitin jatkaa valmiista tallenteesta (tiedostot/), uusi ajo ei vaihdu kesken katselun (Uusi ajo -nappi)",
                      b"function vodKaynnista" in b and b'"tiedostot/"+encodeURIComponent(nimi)' in b and b"H.uusi=hlsNyt" in b and b"v.ended" in b)
+            tarkista("soitin toistaa aina 1x (ei hls.js:n kiria: nopeuden vaihto palan valein nykii)", b"maxLiveSyncPlaybackRate:1," in b and b"maxLiveSyncPlaybackRate:1.1" not in b)
             tarkista("videosoitin ei ilmoita lisaviivetta (vanhan kuvanakyman muistettu lisaviive ei pysayta kiria)", b"document.hidden||(H&&(H.url||H.vod))?0:S.lisa" in b)
         finally:
             w.sulje()
