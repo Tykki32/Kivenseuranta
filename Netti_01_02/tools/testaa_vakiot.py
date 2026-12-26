@@ -2377,23 +2377,20 @@ def testaa_viivat_ilman_tekstia():
 
 
 def testaa_nopea_tahti():
-    """Nopea tahti (Analyysi._nopea_tahti): seuraavan kiven haku hackista vahvistetun heiton aikana; edellinen katkaistaan vasta hog-viivan jalkeen; paattyneen heiton tilalle
-    viritetty odottaja ilman taukoa; tyhja odottaja poistetaan."""
-    print("nopea tahti: seuraava kivi hackista edellisen seurannan aikana (odottaja), katkaisu vasta hog-viivan jalkeen")
+    """Nopea tahti (Analyysi._nopea_tahti): seuraavan kiven haku hackista vahvistetun heiton aikana; molempia seurataan (edellista ei katkaista); paattyneen heiton tilalle
+    viritetty tai liikkeella oleva odottaja ilman taukoa; tyhja odottaja poistetaan."""
+    print("nopea tahti: seuraava kivi hackista edellisen seurannan aikana (odottaja), edellinen seurataan loppuun")
     import types
     luodut = []
 
     class Paa:
         def __init__(self, an, puoli):
-            self.an, self.puoli, self.tila, self.heitto, self.syy, self.Y, self.ohjelma = an, puoli, "IDLE", None, None, None, {}
+            self.an, self.puoli, self.tila, self.heitto, self.syy, self.ohjelma = an, puoli, "IDLE", None, None, {}
             luodut.append(self)
 
         def kasittele(self, f, ruutu, kopio=False):
             if f in self.ohjelma:
                 self.tila, self.heitto = self.ohjelma[f]
-
-        def viimeinen_Y(self):
-            return self.Y
 
         def _valmis(self, f, syy=""):
             self.syy, self.heitto.tila, self.tila, self.heitto = syy, "valmis", "IDLE", None
@@ -2405,7 +2402,7 @@ def testaa_nopea_tahti():
         an = types.SimpleNamespace(odottajat={}, heitot=[], tapahtumat=[])
         an._numeroi = lambda h: setattr(h, "kivi_nro", len(an.heitot) + 1)
         p = Paa(an, "oikea")
-        p.tila, p.heitto, p.Y = "LIIKKUU", heitto(1, "vahvistettu"), 300.0
+        p.tila, p.heitto = "LIIKKUU", heitto(1, "vahvistettu")
         an.heitot.append(p.heitto)
         an.paat = {"oikea": p}
         return an, p
@@ -2421,17 +2418,19 @@ def testaa_nopea_tahti():
         od.ohjelma = {2: ("ARMED", h2), 3: ("LIIKKUU", h2)}
         for f in (2, 3):
             ns.Analyysi._nopea_tahti(an, f, None)
-        tarkista("odottajan lahto ei katkaise edellista ennen vahvistusta", p.syy is None and an.paat["oikea"] is p)
+        tarkista("odottajan lahto ei vaikuta edelliseen", p.syy is None and an.paat["oikea"] is p)
         h2.tila = "vahvistettu"
-        p.Y = 600.0
-        ns.Analyysi._nopea_tahti(an, 4, None)
-        tarkista("uusi heitto vahvistettu, mutta edellinen ennen hog-viivaa + 1 m: ei katkaista; uusi heitto numeroidaan ja tulee piirtoon", p.syy is None and an.heitot == [p.heitto, h2]
-                 and h2.kivi_nro == 2, str((p.syy, [h.tunnus for h in an.heitot])))
-        p.Y = ns.NOPEA_KATKAISU_Y_CM + 1.0
         h1 = p.heitto
-        ns.Analyysi._nopea_tahti(an, 5, None)
-        tarkista("edellinen ohitti hog-viivan + 1 m: katkaistaan (syy 'uusi heitto'), odottajasta paan seuraaja", p.syy == "uusi heitto" and h1.tila == "valmis" and an.paat["oikea"] is od
-                 and not an.odottajat and an.heitot == [h1, h2], str((p.syy, an.paat["oikea"] is od, an.odottajat)))
+        for f in (4, 5, 6):
+            ns.Analyysi._nopea_tahti(an, f, None)
+        tarkista("uusi heitto vahvistettu: edellista ei katkaista (molempia seurataan); uusi heitto numeroidaan kerran ja tulee piirtoon", p.syy is None and h1.tila == "vahvistettu"
+                 and an.paat["oikea"] is p and an.odottajat.get("oikea") is od and an.heitot == [h1, h2] and h2.kivi_nro == 2, str((p.syy, [h.tunnus for h in an.heitot])))
+        p.tila, p.heitto, h1.tila = "IDLE", None, "valmis"                          # edellinen paattyi itse (kuvan reuna)
+        ns.Analyysi._nopea_tahti(an, 7, None)
+        tarkista("edellinen paattyi kuvan reunaan: liikkeella oleva odottaja jatkaa paan seuraajana", an.paat["oikea"] is od and not an.odottajat and an.heitot == [h1, h2]
+                 and any(t[0] == "nopea_tahti" for t in an.tapahtumat), str((an.paat["oikea"] is od, an.odottajat)))
+        ns.Analyysi._nopea_tahti(an, 8, None)
+        tarkista("uuden seuraajan vahvistetun heiton aikana luodaan uusi odottaja (kolmas kivi)", an.odottajat.get("oikea") is luodut[-1] and luodut[-1] not in (p, od))
         luodut.clear()
         an, p = analyysi()
         ns.Analyysi._nopea_tahti(an, 1, None)
@@ -2453,7 +2452,7 @@ def testaa_nopea_tahti():
 
 
 def testaa_lepo_px():
-    """Hallin kiviprofiili lepo_px: hackin vakaus- ja lahtorajojen Y-poikkeama skaalataan (kaukainen hack, jyrkka lyhentyminen); ilman profiilia ennallaan. Kalibroinnin
+    """Hallin kiviprofiili lepo_px: hackin vakausrajan (viritys) Y-poikkeama skaalataan (kaukainen hack, jyrkka lyhentyminen); ilman profiilia ennallaan. Kalibroinnin
     kiviasetuksista puuttuvat profiilin avaimet tulevat nykyisesta profiilista (kalibroinnin arvot voittavat)."""
     print("hackin vakausraja pikseleina (kiviprofiili lepo_px) ja kalibroinnista puuttuvat profiilin avaimet")
     import copy

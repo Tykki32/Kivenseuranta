@@ -14,7 +14,7 @@ Heiton tunnistus (Heittopaa): IDLE -> ARMED (kahva hack-alueella >= 0,5 s ja sii
 varusteet eivat tayta) -> VALMIS (kivi poistuu kuva-alalta). Hylatty yritys (heittaja kasittelee kiveä) palaa ARMED-tilaan. Vahvistus tulee vasta noin 1-2 s
 lahdon jalkeen, mutta lahtohetki (f_alku) ajoitetaan taaksepain: 5 s:n viiveella tulostettava kuva ei ole vielakaan ehtinyt lahtohetkeen.
 Nopea tahti (treeni, Analyysi._nopea_tahti): vahvistetun heiton seurannan aikana saman paan hack-aluetta tutkii toinen Heittopaa (odottaja), joten seuraava kivi viritetaan ja
-sen lahto tunnistetaan edellisen viela kulkiessa; edellisen seuranta katkaistaan, kun uusi heitto on vahvistettu ja edellinen kivi on ohittanut hog-viivan (NOPEA_KATKAISU_Y_CM).
+sen lahto tunnistetaan edellisen viela kulkiessa. Molempia kivia seurataan yhta aikaa (edellinen kuvan reunaan asti); odottajasta tulee paan seuraaja, kun edellinen paattyy.
 
 Heiton jalkeen (Analyysi): lopullinen viivaestimaatti (laske_viivat), kierteen mittaus (netti_kierre: kuvaleikkeet kerataan seurannan aikana, sovitus taustaprosessissa), hog-viivan
 ylitys heittopaassa (Heitto.ylitys_f) ja kaukopaassa (Saapuminen: kahvan variblobit toisen puoliskon kuvassa) -> hog-hog-aika ja kierrosmaara (Analyysi._paivita_kierre), kivien
@@ -188,7 +188,6 @@ HOG_HARHA_CM = ((590, +0.00), (600, +0.08), (610, +0.32), (620, +0.71), (630, +0
 HOG_IKKUNA_CM = 120.0            # hog-viivan kohdan paikallinen nopeus / suunta (laske_viivat: nopeus_hog1, suunta_hog1_deg): paikat taman matkan sisalla viivasta
 KIVIA_PAASSA = 8                 # numerointi alkaa alusta taman jalkeen (yhden joukkueen kivet / paa)
 NOPEA_TAHTI = True               # seuraavan kiven viritys ja lahto saman paan hackista jo edellisen heiton seurannan aikana (treeni: kivia nopeaan tahtiin; ennen raja ~10-13 s lahdosta)
-NOPEA_KATKAISU_Y_CM = HOG_KESKI_CM + 100.0      # ... edellisen kiven seuranta katkaistaan uuden heiton vahvistuessa vasta, kun se on ohittanut hog-viivan tamän verran (hog-ylitys -> kaukopaa, kierre)
 KAARTO_VARMA_1_CM = 4.0e-5       # vapaan lennon kaarevuus (1/cm), jonka yli kaarto ratkaisee kiertosuunnan jos kuvamittaus on epavarma
 KAARTO_VIHJE_1_CM = 2.5e-5       # ... ja jonka yli kaarto kertoo suunnan kun kuvamittausta ei ole
 KAARTO_RATA_Y_CM = 300.0         # kaukokaarto_rata: kaukopaan B-paikka enintaan taman verran T-viivasta (kaarto on ehtinyt kehittya) ...
@@ -1562,15 +1561,6 @@ class Heittopaa(_Seuranta):
             return False
         P = np.array(pts)
         return float(max(np.ptp(P[:, 0]), np.ptp(P[:, 1]))) < EI_ETENE_CM
-
-    def viimeinen_Y(self):
-        """Seurattavan kiven viimeisin mitattu Y (cm) tai None."""
-        h = self.heitto
-        for n in reversed(h.naytteet[-60:] if h is not None else []):
-            p = n.paikka()
-            if p is not None:
-                return float(p[1])
-        return None
 
     def _valmis(self, f, syy=""):
         h = self.heitto
@@ -3242,9 +3232,9 @@ class Analyysi:
 
     def _nopea_tahti(self, f, ruutu):
         """Seuraava kivi saman paan hackista edellisen heiton seurannan aikana (NOPEA_TAHTI). Kun paan heitto on vahvistettu, toinen Heittopaa (odottaja) tutkii hack-aluetta
-        (IDLE -> ARMED -> LIIKKUU kuten tavallisesti; liikkuva kivi on jo hack-alueen ulkopuolella). Uuden heiton vahvistuttua edellisen seuranta katkaistaan (syy "uusi heitto"),
-        kun sen kivi on ohittanut NOPEA_KATKAISU_Y_CM:n, ja odottajasta tulee paan seuraaja. Jos edellinen heitto paattyy ensin, viritetty tai liikkeella oleva odottaja jatkaa
-        paan seuraajana ilman 2 s:n taukoa; tyhja odottaja poistetaan (paa jatkaa kuten ennen)."""
+        (IDLE -> ARMED -> LIIKKUU kuten tavallisesti; liikkuva kivi on jo hack-alueen ulkopuolella). Molempia kivia seurataan yhta aikaa: uusi heitto vahvistuu Y -100 cm:ssa,
+        kun edellinen on jo yli 7 m:ssa, joten seurannat eivat sekoitu, ja edellisen rata saadaan kuvan reunaan asti. Kun edellinen paattyy (kuvan reuna, kivi hukassa), viritetty
+        tai liikkeella oleva odottaja jatkaa paan seuraajana ilman 2 s:n taukoa (seuraavalle kivelle tulee uusi odottaja); tyhja odottaja poistetaan (paa jatkaa kuten ennen)."""
         for puoli, hp in list(self.paat.items()):
             od = self.odottajat.get(puoli)
             h = hp.heitto
@@ -3255,8 +3245,7 @@ class Analyysi:
                 od = self.odottajat[puoli] = Heittopaa(self, puoli)
             od.kasittele(f, ruutu)
             uh = od.heitto
-            uusi_vahvistettu = uh is not None and uh.tila == "vahvistettu"
-            if uusi_vahvistettu and uh not in self.heitot:
+            if uh is not None and uh.tila == "vahvistettu" and uh not in self.heitot:
                 self._numeroi(uh)
                 self.heitot.append(uh)
             if not seuraa:                                                    # edellinen heitto paattyi itse
@@ -3264,13 +3253,6 @@ class Analyysi:
                 if od.tila != "IDLE":
                     self.paat[puoli] = od
                     self.tapahtumat.append(("nopea_tahti", uh.tunnus if uh is not None else None, f, f"{puoli}: seuraava kivi jo {od.tila}, kun edellinen heitto paattyi"))
-            elif uusi_vahvistettu:
-                Y = hp.viimeinen_Y()
-                if Y is not None and Y >= NOPEA_KATKAISU_Y_CM:
-                    self.tapahtumat.append(("nopea_tahti", uh.tunnus, f, f"{puoli}: heitto {h.tunnus} katkaistaan Y {Y:.0f} cm, uusi heitto {uh.tunnus} vahvistettu"))
-                    hp._valmis(f, "uusi heitto")
-                    del self.odottajat[puoli]
-                    self.paat[puoli] = od
 
     def ohita(self):
         """Ruutu nakyy tulosteessa mutta sita ei analysoida (analyysi myohassa): kopioruututesti ei saa verrata kahta eri ruutua."""
