@@ -10,7 +10,7 @@ netti_live.py --web PORTTI korvaa ikkunan (Naytto) talla: WebNaytto tarjoaa sama
   /lisa              ?id=<sivun tunnus>&s=<lisaviive s>: sivu ilmoittaa lisaviiveensa; > 0: kuvan pitaa edeta reaaliajassa (VOD-ajon kiri tauolle, ks. reaaliaika_haluttu)
   /kuittaus          ?k=<yhteyden kuittaustunnus>&n=<jarjestysnumero>: selain kuittaa perille tulleet syotteen kuvat (/syote?kuittaus=<tunnus>). Hidas yhteys: palvelin ohittaa yksittaisia
                      tuoreita kuvia, ettei viive kasva (myos kun valissa oleva valityspalvelin, esim. Cloudflare, puskuroi), ks. SyoteVuo
-  /hls/<tunnus>/live.m3u8, /hls/<tunnus>/sNNNNNN.ts   kelattava video (HLS, netti_live --hls): tallenteen koodauksesta 1 s:n palat, soittolista EVENT (kaikki palat ajon alusta);
+  /hls/<tunnus>/live.m3u8, /hls/<tunnus>/sNNNNNN.ts   kelattava video (HLS, netti_live --hls): tallenteen koodauksesta 2 s:n palat, soittolista EVENT (kaikki palat ajon alusta);
                      tunnus vaihtuu ajoittain. ?id=<sivun tunnus> soittolistan haussa: sivu lasketaan katsojaksi. /hls.light.min.js: soitinkirjasto (web/, hls.js)
   /kuva.jpg          tuorein kuva yksittaisena JPEG:na
   /tila              JSON: ajon tila, kuvien maara, katsojat
@@ -318,12 +318,12 @@ $("viiveohjain").addEventListener("click",e=>{const b=e.target.closest("button[d
 document.addEventListener("visibilitychange",()=>{S.naytteet=[];S.kiri=false;soitinLahetaLisa()});          // piilossa kiri on voinut jatkua: tuotannon vauhti mitataan uudelleen
 setInterval(soitinOhjain,250);
 // ---- kelattava video (HLS) --------------------------------------------------------------------------------------------------------------------------------------------------------
-// Tallenteen koodaus kirjoittaa 1 s:n palat (netti_live --hls); soittolista sisaltaa kaikki palat ajon alusta, joten videon voi kelata alkuun. Soitin aloittaa noin 2 s uusimman palan
-// takaa (liveSyncDuration) ja toistaa aina 1x: ei kiria (hls.js:n kiri vaihtoi nopeutta 1 <-> 1,1 palan valein, mika nakyi nykayksina). Katkon jalkeen viive jaa suuremmaksi; Live palauttaa. hls.js (MediaSource; iPhone: ManagedMediaSource),
+// Tallenteen koodaus kirjoittaa 2 s:n palat (netti_live --hls); soittolista sisaltaa kaikki palat ajon alusta, joten videon voi kelata alkuun. Soitin aloittaa 2 palaa uusimman palan
+// lopun takaa (liveSyncDuration: soittolistan paivitys palan valein ja palan lataus ehtivat ennen kuin pala tarvitaan) ja toistaa aina 1x: ei kiria (hls.js:n kiri vaihtoi nopeutta 1 <-> 1,1 palan valein, mika nakyi nykayksina). Katkon jalkeen viive jaa suuremmaksi; Live palauttaa. hls.js (MediaSource; iPhone: ManagedMediaSource),
 // muuten selaimen oma HLS (Safari); kumpaakaan ei ole: tavallinen kuva.
 // Ajon paatyttya palat poistetaan: soitin jatkaa samasta kohdasta valmiista tallenteesta (mp4, sama aikajana), jota seuraava ajo / ajojen valin sivu tarjoaa. Uusi ajo ei vaihdu
 // kesken katselun (Uusi ajo -nappi); loppuun katsottu tallenne vaihtuu kaynnissa olevaan ajoon itsestaan.
-var H={url:null,tallenne:null,hls:null,natiivi:false,vod:false,uusi:null,lista:false,ei:false,ajastin:null};
+var H={pala:2,url:null,tallenne:null,hls:null,natiivi:false,vod:false,uusi:null,lista:false,ei:false,ajastin:null};
 function hlsTuki(){const v=document.createElement("video");return !!(window.MediaSource||window.ManagedMediaSource)||!!v.canPlayType("application/vnd.apple.mpegurl")}
 function hlsKirjasto(){return new Promise((ok,ei)=>{if(window.Hls){ok();return}const s=document.createElement("script");s.src="hls.light.min.js";s.onload=()=>ok();s.onerror=()=>ei(new Error("hls.js"));document.head.appendChild(s)})}
 function hlsPysayta(){
@@ -340,13 +340,13 @@ function vodKaynnista(){                                                        
   v.src="tiedostot/"+encodeURIComponent(nimi);
 }
 async function hlsKaynnista(info){
-  hlsPysayta();const url=info.url;H.url=url;H.tallenne=info.tallenne||null;H.lista=false;soitinLahetaLisa(true);      // (vanhan kuvanakyman lisaviive pois: kiri saa jatkua)
+  hlsPysayta();const url=info.url;H.url=url;H.pala=info.pala_s||2;H.tallenne=info.tallenne||null;H.lista=false;soitinLahetaLisa(true);      // (vanhan kuvanakyman lisaviive pois: kiri saa jatkua)
   const v=$("video"),osoite=url+"?id="+S.id;
   if(window.MediaSource||window.ManagedMediaSource){
     try{await hlsKirjasto()}catch(e){}
     if(H.url!==url)return;
     if(window.Hls&&Hls.isSupported()){
-      const h=H.hls=new Hls({liveSyncDuration:2,maxLiveSyncPlaybackRate:1,backBufferLength:90,maxBufferLength:20});
+      const h=H.hls=new Hls({liveSyncDuration:2*H.pala,maxLiveSyncPlaybackRate:1,backBufferLength:90,maxBufferLength:30});
       h.on(Hls.Events.MANIFEST_PARSED,()=>{H.lista=true;v.play().catch(()=>{})});
       h.on(Hls.Events.ERROR,(e,d)=>{
         if(!d.fatal||H.hls!==h)return;
@@ -369,7 +369,7 @@ function hlsJalessa(){                                                          
 }
 function hlsLive(){
   const v=$("video");let p=H.hls?H.hls.liveSyncPosition:null;
-  if(p==null){const s=v.seekable;if(s&&s.length)p=Math.max(s.start(0),s.end(s.length-1)-2)}
+  if(p==null){const s=v.seekable;if(s&&s.length)p=Math.max(s.start(0),s.end(s.length-1)-2*H.pala)}
   if(p!=null&&isFinite(p))v.currentTime=p;
   v.play().catch(()=>{});
 }
@@ -387,11 +387,11 @@ function hlsOhjain(){
   }
   nappi.textContent="Live";nappi.title="Hyppää uusimpaan kuvaan";nappi.hidden=false;
   if(j===null)h="Ladataan videota...";
-  else if(j<6)h="<b>Live</b> &middot; viive noin "+(D!==null?f(D+j)+" s (analyysi "+f(D)+" s + video "+f(j)+" s)":f(j)+" s");
+  else if(j<3*H.pala+2)h="<b>Live</b> &middot; viive noin "+(D!==null?f(D+j)+" s (analyysi "+f(D)+" s + video "+f(j)+" s)":f(j)+" s");
   else h="<b>"+hlsAika(j)+" uusimmasta</b> &middot; viive "+(D!==null?f(D+j):f(j))+" s";
   if(v.paused&&j!==null)h+=" &middot; tauko";
   const el=$("hls-teksti");if(el.innerHTML!==h)el.innerHTML=h;
-  $("hls-live").disabled=j!==null&&j<4&&!v.paused;
+  $("hls-live").disabled=j!==null&&j<3*H.pala&&!v.paused;
 }
 $("hls-live").onclick=()=>{if(H.vod){if(H.uusi)hlsKaynnista(H.uusi)}else hlsLive()};
 setInterval(hlsOhjain,250);
@@ -1031,7 +1031,7 @@ class WebNaytto:
     def tila(self):
         h = self._hls
         t = dict(kaynnissa=self.kaynnissa, kuvia=self.n_nayt, katsojia=self._katsojat + self.hls_katsojia(), alkoi=self.alkoi, kuva_leveys=self.leveys,
-                 hls=dict(url=f"hls/{h['tunnus']}/{HLS_SOITTOLISTA}", tallenne=h["tallenne"]) if h is not None else None,
+                 hls=dict(url=f"hls/{h['tunnus']}/{HLS_SOITTOLISTA}", tallenne=h["tallenne"], pala_s=h["pala_s"]) if h is not None else None,
                  viim_kuva_ika_s=None if self._viim_t is None else round(time.time() - self._viim_t, 2), syote_s=SYOTE_S, lisaviive_max_s=LISAVIIVE_MAX_S, syote_fps=self.fps, reaaliaika=self.reaaliaika_haluttu(), syote_pudotettu=self._syote_pudotettu,
                  syote_ohitettu_hidas=self.syote_ohitettu_hidas())
         if self.tila_fn is not None:
@@ -1042,12 +1042,12 @@ class WebNaytto:
         return t
 
     # ---- kelattava video (HLS) ----------------------------------------------------------------------------------------
-    def hls_aseta(self, tunnus, kansio, fps, tallenne=None):
+    def hls_aseta(self, tunnus, kansio, fps, tallenne=None, pala_s=2.0):
         """Kelattava video kaytossa: ffmpeg kirjoittaa palat ja soittolistan kansioon (netti_live --hls); selain hakee ne osoitteesta hls/<tunnus>/. tallenne: saman videon mp4
         ulos_kansiossa (nimi): kun ajo paattyy (palat poistetaan), selain jatkaa samasta kohdasta valmiista tallenteesta (tiedostot/<nimi>; seuraava ajo tai ajojen valin sivu tarjoaa sen)."""
         with self._lukko:
             self._hls_ajat = array.array("d")
-            self._hls = dict(tunnus=str(tunnus), kansio=os.path.abspath(kansio), fps=float(fps), tallenne=os.path.basename(tallenne) if tallenne else None)
+            self._hls = dict(tunnus=str(tunnus), kansio=os.path.abspath(kansio), fps=float(fps), tallenne=os.path.basename(tallenne) if tallenne else None, pala_s=float(pala_s))
 
     def hls_kuva(self, aika):
         """Tallenteeseen kirjoitetun kuvan video-aika (kuvat jarjestyksessa: kuva n = soittimen aika n / fps)."""

@@ -2103,7 +2103,7 @@ def testaa_joutilas():
 
 
 def testaa_web_hls():
-    """Kelattava video (HLS): tallenteen koodaus tekee myos 1 s:n palat (ffmpegin tee), selain hakee ne hls/<tunnus>/; Aloitus kelatusta kohdasta soittimen ajalla."""
+    """Kelattava video (HLS): tallenteen koodaus tekee myos 2 s:n palat (ffmpegin tee), selain hakee ne hls/<tunnus>/; Aloitus kelatusta kohdasta soittimen ajalla."""
     print("kelattava video (HLS): netti_palvelin --hls, netti_live ffmpeg-komento ja kansio, WebNaytto-reitit")
     import netti_live as nl
     with tempfile.TemporaryDirectory() as t:
@@ -2123,7 +2123,7 @@ def testaa_web_hls():
              and "-an" not in c2 and "1:a:0?" in c2 and "apad" in c2 and "-shortest" in c2 and c2[-1].startswith("[select=v:f=mp4:"), " ".join(c2))
     tarkista("ffmpeg ilman HLS:aa: aanta ei lueta (liitetaan lopuksi)", "-i" in c0 and c0.count("-i") == 1 and "-an" in c0)
     tarkista("ffmpeg HLS:lla: avainkuva palan valein, tee: tallenne lainattuna + HLS-palat (virhe ei kaada tallennetta)",
-             c1[c1.index("-force_key_frames") + 1] == "expr:gte(t,n_forced*1)" and c1[c1.index("-f", c1.index("-force_key_frames")) + 1] == "tee"
+             c1[c1.index("-force_key_frames") + 1] == "expr:gte(t,n_forced*2)" and c1[c1.index("-f", c1.index("-force_key_frames")) + 1] == "tee"
              and c1[-1].startswith("[f=mp4:movflags=+faststart]'/x/it'\\''s: a|b [c].mp4'|[f=hls:onfail=ignore:") and c1[-1].endswith("]live.m3u8"), c1[-1])
     with tempfile.TemporaryDirectory() as t:
         juuri = os.path.join(t, ".hls")
@@ -2151,9 +2151,9 @@ def testaa_web_hls():
             cap = cv2_kaappaus(polku)
             lista = open(os.path.join(kansio, "live.m3u8")).read()
             palat = [x for x in os.listdir(kansio) if x.endswith(".ts")]
-            tarkista("tallenne ehja (70 kuvaa, erikoismerkit nimessa) ja HLS: EVENT-soittolista paattyy, 1 s:n palat",
+            tarkista("tallenne ehja (70 kuvaa, erikoismerkit nimessa) ja HLS: EVENT-soittolista paattyy, 2 s:n palat",
                      cap == 70 and "#EXT-X-PLAYLIST-TYPE:EVENT" in lista and "#EXT-X-ENDLIST" in lista and len(palat) >= 2
-                     and all(nw.HLS_NIMI_RE.match(x) for x in palat) and "#EXT-X-TARGETDURATION:1" in lista, f"{cap} kuvaa, palat {sorted(palat)}")
+                     and all(nw.HLS_NIMI_RE.match(x) for x in palat) and "#EXT-X-TARGETDURATION:2" in lista, f"{cap} kuvaa, palat {sorted(palat)}")
             import netti_aani as na
             lahde = os.path.join(t, "lahde.mp4")
             subprocess.run([exe, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=8", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=8",
@@ -2183,10 +2183,10 @@ def testaa_web_hls():
                 kirjoita(os.path.join(kansio, "live.m3u8"), "#EXTM3U\n#EXTINF:1.0,\ns000000.ts\n")
                 kirjoita(os.path.join(kansio, "s000000.ts"), b"\x47" * 188)
             kirjoita(os.path.join(kansio, "s000001.ts.tmp"), b"\x47" * 188)
-            w.hls_aseta(tunnus, kansio, 25.0, tallenne=os.path.join(t, "kivenseuranta_a.mp4"))
+            w.hls_aseta(tunnus, kansio, 25.0, tallenne=os.path.join(t, "kivenseuranta_a.mp4"), pala_s=2.0)
             tila = w.tila()
             tarkista("tila.hls: soittolistan osoite ajon tunnuksella ja valmiin tallenteen nimi (ajon jalkeen soitin jatkaa siita)",
-                     tila["hls"] == dict(url=f"hls/{tunnus}/live.m3u8", tallenne="kivenseuranta_a.mp4"), str(tila["hls"]))
+                     tila["hls"] == dict(url=f"hls/{tunnus}/live.m3u8", tallenne="kivenseuranta_a.mp4", pala_s=2.0), str(tila["hls"]))
             s, h, b = pyyda(p, f"/hls/{tunnus}/live.m3u8", metodi="HEAD")
             tarkista("HEAD soittolistaan ei laske katsojaksi", s == 200 and w.tila()["katsojia"] == 0)
             s, h, b = pyyda(p, f"/hls/{tunnus}/live.m3u8?id=sivu1")

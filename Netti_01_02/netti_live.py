@@ -690,8 +690,9 @@ def valitse_kooderi(exe, pyynto="auto", preset="superfast"):
 
 
 # Selaimen kelattava video (HLS): tallenteen koodaus kirjoittaa samalla HLS_PALA_S:n palat (ffmpegin tee: ei toista koodausta). Avainkuva joka palan alkuun (tallenne kasvaa vahan:
-# avainkuvavali 1 s eika libx264:n oletus ~8 s). Soittolista on tyyppia EVENT: kaikki palat jaavat, joten selain voi kelata ajon alkuun; ajon lopussa kansio poistetaan (tallenne jaa).
-HLS_PALA_S = 1.0                     # palan pituus (s): selaimen viive ~ 2-3 palaa uusimmasta kuvasta
+# avainkuvavali 2 s eika libx264:n oletus ~8 s). Soittolista on tyyppia EVENT: kaikki palat jaavat, joten selain voi kelata ajon alkuun; ajon lopussa kansio poistetaan (tallenne jaa).
+HLS_PALA_S = 2.0                     # palan pituus (s). Jokainen pyynto maksaa Cloudflare-tunnelin lapi 0,2-0,7 s riippumatta koosta (mitattu): 1 s:n palojen lataus oli vain vahan toistoa
+                                     # nopeampi, joten puskuri tyhjeni ajoittain (latauskuvake). 2 s: puolet pyynnoista; selain pysyy noin 2 palaa uusimman takana
 HLS_SOITTOLISTA = "live.m3u8"
 HLS_VANHA_S = 600.0                  # ajon alussa poistetaan HLS-juuren alikansiot, joihin ei ole kirjoitettu tahan aikaan (kaatuneen ajon jaanteet; kaynnissa oleva ajo kirjoittaa joka sekunti)
 
@@ -2391,7 +2392,7 @@ def main():
                     "pienempi = kevyempi verkolle ja prosessorille (kuva pakataan vain, kun joku katsoo)")
     ap.add_argument("--web-fps", type=float, default=8.0, help="--web: selaimeen menevan kuvan enimmaistaajuus katsojaa kohden (kuvaa/s)")
     ap.add_argument("--web-laatu", type=int, default=75, help="--web: JPEG-laatu 10-100")
-    ap.add_argument("--hls", default=None, metavar="KANSIO", help="--web ja --ulos: selaimen kelattava video (HLS, 1 s:n palat tallenteen koodauksesta, ei lisakuormaa) taman kansion alle; "
+    ap.add_argument("--hls", default=None, metavar="KANSIO", help="--web ja --ulos: selaimen kelattava video (HLS, 2 s:n palat tallenteen koodauksesta, ei lisakuormaa) taman kansion alle; "
                     "ajon kansio poistetaan lopussa (tallenne jaa). Vaatii ffmpegin")
     ap.add_argument("--tila-tiedosto", help="kirjoita ajon perustiedot (lahde, live, fps, alkuaika) JSON-tiedostoon heti, kun lahde on avattu (netti_palvelin.py kayttaa tata)")
     ap.add_argument("--ei-kierretta", action="store_true", help="ei kierteen eika hog-hog-ajan mittausta")
@@ -2537,7 +2538,7 @@ def main():
         hls_tunnus, hls_kansio = None, None
     if naytto is not None:
         if hls_kansio is not None:
-            naytto.hls_aseta(hls_tunnus, hls_kansio, lahde.fps, tallenne=a.ulos)      # selaimen kelattava video tallenteen koodauksesta; ajon jalkeen valmis tallenne
+            naytto.hls_aseta(hls_tunnus, hls_kansio, lahde.fps, tallenne=a.ulos, pala_s=HLS_PALA_S)      # selaimen kelattava video tallenteen koodauksesta; ajon jalkeen valmis tallenne
         naytto.tila_fn = lambda: dict(lahde=a.lahde or a.youtube or a.url, otsikko=lahde.otsikko, live=bool(lahde.live), fps=lahde.fps, tallenne=a.ulos, viive_s=None if sim else a.viive)       # simulaatiossa kuva ei viivastu (perusviivetta ei ole)
         naytto.aloitus_kaytossa = True                     # Aloitus-nappi (kellojen nollaus): analyysisilmukka lukee pyynnon (aloitus_tarkista)
         naytto.kaynnissa = True
