@@ -855,17 +855,35 @@ def _ffmpeg_koodaimet(exe):
 
 
 # laitteistokooderit (naytonohjain tekee pakkauksen: prosessori lahes vapaa); jokainen kokeillaan ennen kayttoa, koska laitteisto ja ffmpeg-versio vaihtelevat
+VAAPI_LAITE = "/dev/dri/renderD128"  # VA-API (Intelin / AMD:n integroitu naytonohjain Linuxissa; kontille --device=/dev/dri)
 LAITTEISTOKOODERIT = [
     ("h264_nvenc", ["-c:v", "h264_nvenc", "-preset", "p3", "-rc", "vbr", "-cq", "24", "-b:v", "0"]),
     ("h264_qsv", ["-c:v", "h264_qsv", "-global_quality", "24", "-preset", "veryfast"]),
+    # VA-API: myos vanhat Intelit (Sandy / Ivy Bridge, i965-ajuri), joita QSV ei tue. Kuva siirretaan naytonohjaimelle (hwupload, NV12); laite annetaan ennen syotetta (_koodaus_osiin)
+    ("h264_vaapi", ["-vaapi_device", VAAPI_LAITE, "-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi", "-rc_mode", "CQP", "-qp", "22"]),
     ("h264_amf", ["-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "22", "-qp_p", "24"]),
     ("h264_videotoolbox", ["-c:v", "h264_videotoolbox", "-q:v", "60"]),
 ]
 
 
+def _koodaus_osiin(koodaus):
+    """(ennen syotetta, syotteen jalkeen, pix_fmt): VA-API:n laite (-vaapi_device) annetaan ennen syotetta; naytonohjaimen pinnoille (hwupload) ei saa pyytaa -pix_fmt yuv420p:ta."""
+    koodaus = list(koodaus)
+    alku = []
+    if "-vaapi_device" in koodaus:
+        i = koodaus.index("-vaapi_device")
+        alku, koodaus = koodaus[i:i + 2], koodaus[:i] + koodaus[i + 2:]
+    pix = [] if any("hwupload" in str(x) for x in koodaus) else ["-pix_fmt", "yuv420p"]
+    return alku, koodaus, pix
+
+
 def _kokeile_kooderi(exe, args):
-    """Toimiiko kooderi taalla: lyhyt testikoodaus nollaan (ffmpeg paattyy virhekoodilla 0)."""
-    cmd = [exe, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", f"color=c=black:s={RUUTU_W}x{RUUTU_H}:r=30", "-frames:v", "6", *args, "-pix_fmt", "yuv420p", "-f", "null", "-"]
+    """Toimiiko kooderi taalla: lyhyt testikoodaus nollaan (ffmpeg paattyy virhekoodilla 0), avainkuvat pakotettuina kuten HLS-tallenteessa."""
+    if "-vaapi_device" in args and not os.path.exists(args[args.index("-vaapi_device") + 1]):
+        return False
+    alku, args, pix = _koodaus_osiin(args)
+    cmd = [exe, "-hide_banner", "-loglevel", "error", *alku, "-f", "lavfi", "-i", f"color=c=black:s={RUUTU_W}x{RUUTU_H}:r=30", "-frames:v", "6", *args, *pix,
+           "-force_key_frames", f"expr:gte(t,n_forced*{HLS_PALA_S:g})", "-f", "null", "-"]
     try:
         return subprocess.run(cmd, capture_output=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).returncode == 0
     except Exception:
@@ -904,11 +922,12 @@ def ffmpeg_komento(exe, polku, fps, koodaus, hls=False, hls_aani=None):
     ei lainausongelmia kansion polussa); tallenne absoluuttisella polulla tee-mux:n ensimmaisena kohteena. HLS-kohteen virhe ei kaada tallennetta (onfail=ignore).
     hls_aani = (paikallinen tiedosto, alku_s): aani myos HLS:aan (tallenteen aikajanalla kuten netti_aani.liita: kuva f <-> aani alku_s + f / fps). Tallenne pysyy aanettomana
     (select=v; aani liitetaan siihen lopuksi kuten ennenkin). Aani tayteteen mykalla (apad) ja -shortest: kuva maaraa keston, lyhyt aani ei lyhenna tallennetta; ilman aaniraitaa (1:a:0?) pelkka kuva."""
-    cmd = [exe, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{RUUTU_W}x{RUUTU_H}", "-r", f"{fps:.4f}", "-i", "-"]     # I420: puolet BGR:n datasta putkessa
+    alku, koodaus, pix = _koodaus_osiin(koodaus)
+    cmd = [exe, "-hide_banner", "-loglevel", "error", "-y", *alku, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{RUUTU_W}x{RUUTU_H}", "-r", f"{fps:.4f}", "-i", "-"]     # I420: puolet BGR:n datasta putkessa
     aani = hls and hls_aani is not None
     if aani:
         cmd += ["-vn", *(["-ss", f"{hls_aani[1]:.3f}"] if hls_aani[1] else []), "-i", os.path.abspath(str(hls_aani[0]))]
-    cmd += ([] if aani else ["-an"]) + [*koodaus, "-pix_fmt", "yuv420p"]
+    cmd += ([] if aani else ["-an"]) + [*koodaus, *pix]
     if not hls:
         return cmd + ["-movflags", "+faststart", polku]
     hls_asetukset = (f"f=hls:onfail=ignore:hls_time={HLS_PALA_S:g}:hls_list_size=0:hls_playlist_type=event:hls_flags=independent_segments+temp_file"

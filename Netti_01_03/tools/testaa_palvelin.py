@@ -2412,9 +2412,22 @@ def testaa_rinnakkain():
         tarkista("netti_live: --web-osoite valitetaan selainnakymalle", "osoite=a.web_osoite" in f.read())
 
 
+def testaa_vaapi_komento():
+    print("laitteistokoodaus VA-API (Intelin integroitu naytonohjain): komennon rakenne")
+    import netti_live as nl
+    va = dict(nl.LAITTEISTOKOODERIT).get("h264_vaapi")
+    tarkista("h264_vaapi kooderilistassa QSV:n jalkeen", va is not None and [n for n, _ in nl.LAITTEISTOKOODERIT].index("h264_vaapi") > [n for n, _ in nl.LAITTEISTOKOODERIT].index("h264_qsv"))
+    c = nl.ffmpeg_komento("ffmpeg", "/x/k.mp4", 30.0, va, hls=True)
+    tarkista("laite ennen syotetta, hwupload, ei -pix_fmt yuv420p:ta ulostuloon", c.index("-vaapi_device") < c.index("-i") and "format=nv12,hwupload" in c and c.count("-pix_fmt") == 1
+             and c[c.index("-pix_fmt") + 1] == "yuv420p" and c.index("-pix_fmt") < c.index("-i"), " ".join(c))
+    c0 = nl.ffmpeg_komento("ffmpeg", "/x/k.mp4", 30.0, ["-c:v", "libx264"])
+    tarkista("prosessorikoodaus ennallaan (-pix_fmt yuv420p ulostulolle)", c0.count("-pix_fmt") == 2 and "-vaapi_device" not in c0)
+    tarkista("ilman laitetta VA-API:a ei kokeilla (prosessorikoodaus)", not nl._kokeile_kooderi("ffmpeg", ["-vaapi_device", "/ei/laitetta", *va[2:]]))
+
+
 def main():
     for t in (testaa_ymparisto, testaa_asetukset, testaa_komento, testaa_tiedostot_ja_muisti, testaa_silmukka, testaa_linkkilista, testaa_odotuksen_ylivuoto, testaa_hiljainen_odotus, testaa_lapsiprosessi, testaa_web, testaa_netti_live_palvelinosat,
-              testaa_videon_nimi_palvelin, testaa_web_resoluutio, testaa_web_videon_nimi, testaa_web_syote, testaa_web_syote_kuittaus, testaa_web_syote_ei_hukkaa, testaa_web_lisaviive, testaa_web_tilasto, testaa_joutilas, testaa_web_hls, testaa_rinnakkain):
+              testaa_videon_nimi_palvelin, testaa_web_resoluutio, testaa_web_videon_nimi, testaa_web_syote, testaa_web_syote_kuittaus, testaa_web_syote_ei_hukkaa, testaa_web_lisaviive, testaa_web_tilasto, testaa_joutilas, testaa_web_hls, testaa_rinnakkain, testaa_vaapi_komento):
         t()
     print()
     if VIRHEITA:

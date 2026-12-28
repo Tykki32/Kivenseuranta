@@ -13,7 +13,10 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         python3 python3-venv ca-certificates tzdata tini ffmpeg libgomp1 \
         libopencv-core406t64 libopencv-imgproc406t64 \
+        i965-va-driver intel-media-va-driver vainfo \
  && rm -rf /var/lib/apt/lists/*
+# i965-va-driver / intel-media-va-driver: Intelin integroidun naytonohjaimen VA-API-ajurit tallenteen laitteistokoodaukseen (NETTI_KOODEKKI=auto ja kontille --device=/dev/dri;
+# i965 = vanhat Intelit Sandy Bridgesta Coffee Lakeen, iHD = Broadwellista alkaen). vainfo: docker exec kivenseuranta vainfo nayttaa, nakyyko naytonohjain kontissa.
 
 FROM perus AS rakennus
 RUN apt-get update \

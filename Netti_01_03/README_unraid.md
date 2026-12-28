@@ -343,8 +343,10 @@ lukuoikeuden, ja vain tulostiedostoihin (`mp4`, `csv`, `json`, `txt`, `log` suor
   Tallennusjono (3 s) on YUV-muodossa (0,28 Gt). Laskentaprosessit vievät yhteensä noin 1 Gt. Ohjelma lukee kontin muistirajan (`--memory`); tiedostolle ja YouTubelle 4–6 Gt riittää.
   Jos kontti kuolee äkillisesti ilman virheilmoitusta, syy on yleensä muisti.
 * **Levy.** Kuvallinen mp4 noin 1,5 Gt tunnissa (mitattu: 53 Mt / 130 s). Vanhoja tuloksia ei poisteta automaattisesti.
-* **GPU-koodaus (ei testattu).** Oletuksena kuva koodataan prosessorilla (`libx264 superfast`, noin 1–1,5 ydintä). `NETTI_KOODEKKI=auto` kokeilee laitteistokooderia: ffmpeg (6.1) sisältää
-  NVENC-, QSV- ja VAAPI-kooderit, mutta ne toimivat vain, jos ajurit ovat kontissa. **Nvidia:** Unraidin Nvidia-ajuriliitännäinen, kontin lisäparametri `--runtime=nvidia` ja muuttujat
+* **GPU-koodaus.** Oletuksena kuva koodataan prosessorilla (`libx264 superfast`, noin 1–1,5 ydintä; noin neljännes koko työstä). `NETTI_KOODEKKI=auto` kokeilee laitteistokooderia: ffmpeg (6.1) sisältää
+  NVENC-, QSV- ja VAAPI-kooderit, mutta ne toimivat vain, jos ajurit ovat kontissa. **Intelin integroitu näytönohjain (VA-API, myös vanhat kuten i7-3770K / HD 4000):** ajurit ovat kuvassa;
+  lisää kontille lisäparametri `--device=/dev/dri` (Unraid: *Extra Parameters*) ja muuttuja `NETTI_KOODEKKI=auto`. Tarkistus: `docker exec kivenseuranta vainfo` listaa `VAEntrypointEncSlice`
+  -rivin H.264:lle, ja ajon lokissa lukee `Tallennus: … (ffmpeg (h264_vaapi))`. Laitteistokooderin tallenne on samalla laatutasolla isompi kuin libx264:n. **Nvidia:** Unraidin Nvidia-ajuriliitännäinen, kontin lisäparametri `--runtime=nvidia` ja muuttujat
   `NVIDIA_VISIBLE_DEVICES=all`, `NVIDIA_DRIVER_CAPABILITIES=all`. **Intel (QSV):** laite `/dev/dri` kontille ja Intelin media-ajurit kuvaan (eivät ole mukana). Ohjelma kokeilee kooderin ennen
   käyttöä ja putoaa prosessorikoodaukseen, jos se ei toimi; lokista näkee valinnan (`Tallennus: … (ffmpeg (...))`).
 * **Rajaa kontin käyttö** Unraidissa lisäparametreilla (`--cpus=4 --memory=8g`) tai CPU pinningillä.
