@@ -333,7 +333,9 @@ lukuoikeuden, ja vain tulostiedostoihin (`mp4`, `csv`, `json`, `txt`, `log` suor
   analyysi `NETTI_NOPEA=1`-tilassa eteni noin 65 ruutua sekunnissa (2,2 × reaaliaika), ja reaaliaikainen tiedostoajo selainnäkymän kanssa pysyi kuvassa mukana alle 0,1 s viiveellä. Oman palvelimen
   riittävyyden voi mitata: `python /app/tools/mittaa_nopeus.py /data/video/peli.mp4 --alku 300 --loppu 360` (keskimääräisen ruudun ajan pitää olla alle 33 ms reaaliaikaan).
   Netti_01_03 vie noin 14 % vähemmän prosessoriaikaa kuin Netti_01_02 (mitattu: 150 s YouTube-tyyppinen ajo tallenteen ja selainvideon kanssa 265 → 229 prosessorisekuntia, tulokset samat):
-  videon purku yhdellä säikeellä (`--dekoodaus-saikeet`, oletus 1 reaaliaikaajossa) ja virran ruudut ilman ylimääräistä värimuunnosta. Kokonaistyöstä noin 28 % on tallenteen koodausta (ffmpeg),
+  videon purku yhdellä säikeellä (`--dekoodaus-saikeet`, oletus 1 reaaliaikaajossa) ja virran ruudut ilman ylimääräistä värimuunnosta. Lisäksi tarkka sovitus (C++) on noin 20 %
+  nopeampi ja kierteen, kahvan ja merkin maskit lasketaan vain kiven kohdalta: samassa ajossa vielä noin 6–10 % vähemmän (vuorottaiset mittaukset 241–256 → 226–230 prosessorisekuntia),
+  heittotiheässä pelissä enemmän. Tulokset bitilleen samat (Turku ja kolme Hyvinkään peliä). Kokonaistyöstä noin 28 % on tallenteen koodausta (ffmpeg),
   loput analyysia, purkua, piirtoa ja laskentaprosesseja; keskimäärin noin 1,5 ydintä reaaliaikaista ajoa kohden.
 * **Muisti.** Yksi ajo vie noin 3–3,5 Gt (Netti_01_02: YouTubella 7–8 Gt). Viivepuskuri (10 s viive + kirissä enintään 6 s etumatka) on YUV-muodossa: 0,1 Gt / s, enintään noin 1,5 Gt.
   YouTube / virta: esilatauspuskurissa on pakattu video sellaisenaan (ffmpeg kopioi virran, OpenCV purkaa sen vasta analyysin edellä): 30 s ≈ 10–40 Mt (ennen 2,8 Gt purettuina ruutuina).

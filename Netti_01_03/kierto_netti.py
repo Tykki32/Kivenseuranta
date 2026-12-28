@@ -108,10 +108,41 @@ class Malli:
         pts = np.array([[*(a0 + n * w / 2), z], [*(a1 + n * w / 2), z], [*(a1 - n * w / 2), z], [*(a0 - n * w / 2), z]])
         u, v = kv.kivimalli.project_3d(self.K, self.R, self.t, pts)
         q = np.column_stack([u - d["ox"], v - d["oy"]])
-        m = np.zeros((2 * W * SS, 2 * W * SS), np.uint8)
-        cv2.fillConvexPoly(m, np.round((q + 0.5) * SS * 16).astype(np.int32), 1, cv2.LINE_8, 4)
-        cov = cv2.resize(m.astype(np.float32), (2 * W, 2 * W), interpolation=cv2.INTER_AREA)
-        return cv2.GaussianBlur(cov, (0, 0), self.sigma)
+        return _peitto(np.round((q + 0.5) * SS * 16), self.sigma)
+
+
+def _peitto_koko(qs, sigma):
+    m = np.zeros((2 * W * SS, 2 * W * SS), np.uint8)
+    cv2.fillConvexPoly(m, qs.astype(np.int32), 1, cv2.LINE_8, 4)
+    cov = cv2.resize(m.astype(np.float32), (2 * W, 2 * W), interpolation=cv2.INTER_AREA)
+    return cv2.GaussianBlur(cov, (0, 0), sigma)
+
+
+def _peitto(qs, sigma):
+    """Monikulmion (karkipisteet qs: ylinaytteistetyt pikselit * 16) peitto sumennettuna 2W x 2W -leikkeessa. Lasketaan vain monikulmion rajauslaatikossa ja sumennuksen
+    ulottumalla taysilevyisella rivikaistalla (tulos bitilleen sama kuin koko leikkeesta laskettu _peitto_koko; ks. kahva_malli.peitto)."""
+    n = 2 * W
+    if not np.isfinite(qs).all() or np.abs(qs).max() > 1e7:
+        return _peitto_koko(qs, sigma)
+    qi = qs.astype(np.int32)
+    bx0 = max(0, (int(qi[:, 0].min()) >> 4) - 2) // SS
+    by0 = max(0, (int(qi[:, 1].min()) >> 4) - 2) // SS
+    bx1 = min(n - 1, ((int(qi[:, 0].max()) >> 4) + 3) // SS)
+    by1 = min(n - 1, ((int(qi[:, 1].max()) >> 4) + 3) // SS)
+    if bx1 < bx0 or by1 < by0:
+        return _peitto_koko(qs, sigma)
+    m = np.zeros(((by1 - by0 + 1) * SS, (bx1 - bx0 + 1) * SS), np.uint8)
+    cv2.fillConvexPoly(m, qi - np.array([bx0 * SS * 16, by0 * SS * 16], np.int32), 1, cv2.LINE_8, 4)
+    osa = cv2.resize(m.astype(np.float32), (bx1 - bx0 + 1, by1 - by0 + 1), interpolation=cv2.INTER_AREA)
+    R = (int(round(sigma * 8 + 1)) | 1) // 2
+    a, b = max(0, by0 - 2 * R), min(n - 1, by1 + 2 * R)
+    c = np.zeros((b - a + 1, n), np.float32)
+    c[by0 - a:by1 - a + 1, bx0:bx1 + 1] = osa
+    s = cv2.GaussianBlur(c, (0, 0), sigma)
+    out = np.zeros((n, n), np.float32)
+    ra, rb = max(0, by0 - R), min(n - 1, by1 + R)
+    out[ra:rb + 1] = s[ra - a:rb - a + 1]
+    return out
 
 
 def _g_paras(model, p, roi):

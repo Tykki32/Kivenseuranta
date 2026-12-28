@@ -57,13 +57,40 @@ def soikio_kuvaan(cam, X, Y, z0=Z0_CM, A=A_CM, B=B_CM):
     return np.column_stack([u, v])
 
 
-def peitto(poly, x0, y0, sigma=SIGMA_PX):
-    """Soikion peitto leikkeessa (alipikseli, SS-kertainen ylinaytteistus) sumennettuna."""
-    q = (poly - np.array([x0, y0]) + 0.5) * SS - 0.5
+def _peitto_koko(q, sigma):
     m = np.zeros((N * SS, N * SS), np.uint8)
     cv2.fillConvexPoly(m, np.round(q * 16).astype(np.int32), 255, cv2.LINE_8, 4)
     c = cv2.resize(m, (N, N), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
     return cv2.GaussianBlur(c, (0, 0), sigmaX=sigma, sigmaY=sigma)
+
+
+def peitto(poly, x0, y0, sigma=SIGMA_PX):
+    """Soikion peitto leikkeessa (alipikseli, SS-kertainen ylinaytteistus) sumennettuna.
+    Lasketaan vain siina osassa, johon soikio ja sumennus ulottuvat (tulos bitilleen sama kuin koko leikkeesta laskettu, _peitto_koko): fillConvexPoly piirtaa vain karkipisteiden
+    rajauslaatikkoon (+-2 px varaa), INTER_AREA-lohko riippuu vain omista pikseleistaan, ja sumennettava rivikaista on taysilevyinen (samat SIMD-kaistat) ja ulottuu 2 sateen
+    paahan, joten tulosriveilla ei kaytetta reunanheijastusta, jota koko kuvassa ei olisi."""
+    q = (poly - np.array([x0, y0]) + 0.5) * SS - 0.5
+    if not np.isfinite(q).all() or np.abs(q).max() > 1e6:
+        return _peitto_koko(q, sigma)
+    qi = np.round(q * 16).astype(np.int32)
+    bx0 = max(0, (int(qi[:, 0].min()) >> 4) - 2) // SS
+    by0 = max(0, (int(qi[:, 1].min()) >> 4) - 2) // SS
+    bx1 = min(N - 1, ((int(qi[:, 0].max()) >> 4) + 3) // SS)
+    by1 = min(N - 1, ((int(qi[:, 1].max()) >> 4) + 3) // SS)
+    if bx1 < bx0 or by1 < by0:
+        return _peitto_koko(q, sigma)
+    m = np.zeros(((by1 - by0 + 1) * SS, (bx1 - bx0 + 1) * SS), np.uint8)
+    cv2.fillConvexPoly(m, qi - np.array([bx0 * SS * 16, by0 * SS * 16], np.int32), 255, cv2.LINE_8, 4)
+    osa = cv2.resize(m, (bx1 - bx0 + 1, by1 - by0 + 1), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
+    R = (int(round(sigma * 8 + 1)) | 1) // 2                       # GaussianBlurin ytimen sade float-kuvalle (ksize = cvRound(8 sigma + 1) | 1)
+    a, b = max(0, by0 - 2 * R), min(N - 1, by1 + 2 * R)
+    c = np.zeros((b - a + 1, N), np.float32)
+    c[by0 - a:by1 - a + 1, bx0:bx1 + 1] = osa
+    s = cv2.GaussianBlur(c, (0, 0), sigmaX=sigma, sigmaY=sigma)
+    out = np.zeros((N, N), np.float32)
+    ra, rb = max(0, by0 - R), min(N - 1, by1 + R)
+    out[ra:rb + 1] = s[ra - a:rb - a + 1]
+    return out
 
 
 def leike(cam, frame, uv0):

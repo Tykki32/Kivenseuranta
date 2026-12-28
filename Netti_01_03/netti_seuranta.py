@@ -413,7 +413,8 @@ class Mittari:
         m = kv.kahva_maski(roi, vari, self.cam)
         if taustaero:
             sl = (slice(y0, y0 + roi.shape[0]), slice(x0, x0 + roi.shape[1]))
-            erot = np.max(np.abs(roi.astype(np.int16) - self.cam.mode[sl].astype(np.int16)), axis=2)
+            d = cv2.absdiff(roi, self.cam.mode[sl])
+            erot = cv2.max(cv2.max(d[..., 0], d[..., 1]), d[..., 2])                  # suurin kanavaero (sama kuin int16-erotuksen itseisarvon maksimi)
             m &= (erot > kv.FG_KYNNYS).astype(np.uint8)
         m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
         n, lab, st, cen = cv2.connectedComponentsWithStats(m)
