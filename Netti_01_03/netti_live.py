@@ -278,6 +278,8 @@ def valitse_aani(a, lahde):
     return na.Aanilahde("verkko", a.url) if a.url else None
 
 
+DEKOODAUS_SAIKEET_REAALIAIKA = 1   # FFmpegin dekoodaussaikeet reaaliaikaajossa: 1080p60 H.264 yhdella saikeella 3,2 ms / ruutu prosessoria, oletussaikeilla (4 ydinta) 3,9 ms (saikeiden
+                                   # synkronointi; monen ytimen palvelimella enemman), ja purettu kuva on bitilleen sama. Yksi saie ehtii ~300 ruutua / s, kirissa tarvitaan ~150.
 ANALYYSI_FPS_MAX = 40.0             # tata nopeammasta lahteesta (Turku: 60 fps) analysoidaan joka toinen ruutu: seurannan vakiot on viritetty 25-30 fps:lle (ruutumaarina) ja laskenta puolittuu
 
 
@@ -2622,7 +2624,9 @@ def main():
     ap.add_argument("--cv-saikeet", type=int, default=None, help="OpenCV:n rinnakkaisuus paaprosessissa: saikeiden enimmaismaara (cv2.setNumThreads; 0 tai 1 = ei rinnakkaisuutta, negatiivinen = OpenCV:n oma). "
                     "Oletus reaaliaikaajossa %d (paaprosessin monta saiettta kutsuu OpenCV:ta jo rinnakkain, joten OpenCV:n oma saiepooli vain kuluttaa prosessoria), simulaatiossa (--nopea) OpenCV:n oma. "
                     "Kaynnistysrivi kertoo toteutuksen ja saiemaaran" % CV_SAIKEET_OLETUS)
-    ap.add_argument("--dekoodaus-saikeet", type=int, default=None, help="videon dekoodauksen (FFmpeg) saikeiden enimmaismaara (CAP_PROP_N_THREADS). Oletus: FFmpegin oma (loogiset ytimet). Kokeile 2, jos 'natiivit' vievat monta ydinta")
+    ap.add_argument("--dekoodaus-saikeet", type=int, default=None, help="videon dekoodauksen (FFmpeg) saikeiden enimmaismaara (CAP_PROP_N_THREADS); 0 = FFmpegin oma (loogiset ytimet). "
+                    "Oletus: reaaliaikaajossa %d (dekoodaus kulkee omassa saikeessaan analyysin rinnalla; yksi saie vie vahiten prosessoria ja ehtii 1080p60:ssa ~5x reaaliaikaan), "
+                    "--nopea-ajossa FFmpegin oma" % DEKOODAUS_SAIKEET_REAALIAIKA)
     ap.add_argument("--etumatka", type=float, default=6.0, help="kiri: analyysi saa olla kuvaa edella viiveen lisaksi enintaan taman verran (s); sen jalkeen se odottaa kuvaa (viivepuskurin muisti: "
                     "yuv-puskurissa 0,1 Gt / s). Oletus 6 s")
     ap.add_argument("--max-myohassa", type=float, default=None, help="reaaliaika: ruutu ohitetaan (nakyy tulosteessa, mutta sita ei analysoida), jos analyysi on taman verran (s) myohassa. Oletus 0,8 s; kun --lataus on paalla "
@@ -2701,6 +2705,10 @@ def main():
     if not (a.youtube or a.lahde or a.url):
         ap.error("anna --youtube [TUNNUS], --lahde TIEDOSTO tai --url OSOITE")
     sim = bool(a.nopea and a.lahde)
+    if a.dekoodaus_saikeet is None:                    # reaaliaika: dekoodaus omassa saikeessaan (Esilataus) rinnakkain analyysin kanssa -> yksi FFmpeg-saie on prosessorille tehokkain
+        a.dekoodaus_saikeet = None if sim else DEKOODAUS_SAIKEET_REAALIAIKA
+    elif a.dekoodaus_saikeet <= 0:
+        a.dekoodaus_saikeet = None                     # FFmpegin oma (loogiset ytimet)
     if a.lahde and not a.ei_kalibrointitarkistusta and not a.hiljaa:
         kalibrointitarkistus(a.lahde, a.kansio)
     # laskentaprosessit kayntiin ENNEN lahteen avaamista: spawn-prosessien kaynnistys kestaa 5-15 s eika virta saa odottaa

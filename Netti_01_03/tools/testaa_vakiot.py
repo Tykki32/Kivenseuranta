@@ -3258,6 +3258,8 @@ def testaa_saiekuorma():
     lahde = inspect.getsource(nl.main)
     tarkista("--cv-saikeet asettaa OpenCV:n saiemaaran paaprosessissa ja --dekoodaus-saikeet menee lahteelle",
              "--cv-saikeet" in lahde and "cv_saikeet_valinta(a.cv_saikeet" in lahde and "cv2.setNumThreads(cv_saikeet)" in lahde and "--dekoodaus-saikeet" in lahde and "dekoodaus_saikeet=a.dekoodaus_saikeet" in lahde)
+    tarkista("--dekoodaus-saikeet: reaaliaikaajossa oletus DEKOODAUS_SAIKEET_REAALIAIKA (1: vahiten prosessoria), --nopea-ajossa FFmpegin oma, 0 = FFmpegin oma",
+             nl.DEKOODAUS_SAIKEET_REAALIAIKA == 1 and "None if sim else DEKOODAUS_SAIKEET_REAALIAIKA" in lahde and "a.dekoodaus_saikeet <= 0" in lahde)
     cv = nl.cv_saikeet_valinta
     tarkista("cv_saikeet_valinta: reaaliaikaajossa oletus 1 (monta Python-saiettaa kutsuu OpenCV:ta rinnakkain), simulaatiossa OpenCV:n oma, pyydetty voittaa, negatiivinen = OpenCV:n oma",
              cv(None, False)[0] == nl.CV_SAIKEET_OLETUS == 1 and cv(None, True)[0] is None and cv(3, False)[0] == 3 and cv(0, True)[0] == 0 and cv(-1, False)[0] is None and cv(2, True)[0] == 2,
