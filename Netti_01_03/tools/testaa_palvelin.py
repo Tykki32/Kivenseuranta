@@ -2420,6 +2420,36 @@ def testaa_rinnakkain():
         tarkista("netti_live: --web-osoite valitetaan selainnakymalle", "osoite=a.web_osoite" in f.read())
 
 
+def testaa_vapaa_muisti():
+    print("muistivahti: vapaa muisti (MemAvailable / kontin raja) keventaa viivepuskurin")
+    import tempfile
+    import netti_ymparisto as ny
+    import netti_live as nl
+    d = tempfile.mkdtemp()
+    with open(os.path.join(d, "meminfo"), "w") as f:
+        f.write("MemTotal: 16000000 kB\nMemAvailable:    3145728 kB\n")
+    for nimi, sis in (("max", str(4 * 2 ** 30)), ("cur", str(3 * 2 ** 30)), ("stat", "anon 1\ninactive_file 536870912\n")):
+        with open(os.path.join(d, nimi), "w") as f:
+            f.write(sis)
+    v = ny.vapaa_muisti_gt(os.path.join(d, "meminfo"), (os.path.join(d, "max"),), ((os.path.join(d, "cur"), os.path.join(d, "stat"), "inactive_file"),))
+    tarkista("kontin raja: 4 - (3 - 0,5 valimuistia) = 1,5 Gt (pienempi kuin koneen 3,0)", abs(v - 1.5) < 1e-9, v)
+    v = ny.vapaa_muisti_gt(os.path.join(d, "meminfo"), (os.path.join(d, "ei"),), ())
+    tarkista("ilman rajaa: koneen MemAvailable 3,0 Gt", abs(v - 3.0) < 1e-9, v)
+    pm = nl.puskurin_muoto
+    tarkista("bgr pysyy, kun muistia on (tai sita ei tiedeta)", pm("bgr", 10, 360, 420, None) == "bgr" and pm("bgr", 10, 360, 420, 5.0) == "bgr")
+    tarkista("vahan muistia: bgr -> yuv, hyvin vahan: jpeg", pm("bgr", 10, 360, 420, 2.0) == "yuv" and pm("bgr", 10, 360, 420, 1.0) == "jpeg" and pm("yuv", 10, 360, 420, 1.0) == "jpeg")
+    tarkista("jonon rajat ennallaan", pm("bgr", 400, 360, 420, 5.0) == "yuv" and pm("bgr", 500, 360, 420, 5.0) == "jpeg" and pm("yuv", 10, 360, 420, 2.0) == "yuv")
+    t = [0.0]
+    arvot = iter([5.0, 9.0, 2.0])
+    vm = nl.VapaaMuisti(lukija=lambda: next(arvot), kello=lambda: t[0], hiljaa=True)
+    a = vm.gt()
+    t[0] += 0.5
+    b = vm.gt()
+    t[0] += 0.6
+    c = vm.gt()
+    tarkista("vapaa muisti luetaan enintaan kerran sekunnissa", (a, b, c) == (5.0, 5.0, 9.0), (a, b, c))
+
+
 def rakenna_komento_oletus(np_, env, a):
     return np_.rakenna_komento(np_.Asetukset(dict(env, NETTI_LAHDE="Matarmaa osa 1 (2).mp4")), "tiedostot", a.arvo["kuvio"], "x")
 
@@ -2439,7 +2469,7 @@ def testaa_vaapi_komento():
 
 def main():
     for t in (testaa_ymparisto, testaa_asetukset, testaa_komento, testaa_tiedostot_ja_muisti, testaa_silmukka, testaa_linkkilista, testaa_odotuksen_ylivuoto, testaa_hiljainen_odotus, testaa_lapsiprosessi, testaa_web, testaa_netti_live_palvelinosat,
-              testaa_videon_nimi_palvelin, testaa_web_resoluutio, testaa_web_videon_nimi, testaa_web_syote, testaa_web_syote_kuittaus, testaa_web_syote_ei_hukkaa, testaa_web_lisaviive, testaa_web_tilasto, testaa_joutilas, testaa_web_hls, testaa_rinnakkain, testaa_vaapi_komento):
+              testaa_videon_nimi_palvelin, testaa_web_resoluutio, testaa_web_videon_nimi, testaa_web_syote, testaa_web_syote_kuittaus, testaa_web_syote_ei_hukkaa, testaa_web_lisaviive, testaa_web_tilasto, testaa_joutilas, testaa_web_hls, testaa_rinnakkain, testaa_vaapi_komento, testaa_vapaa_muisti):
         t()
     print()
     if VIRHEITA:

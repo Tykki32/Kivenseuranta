@@ -70,6 +70,50 @@ def cgroup_muisti_gt(polut=CGROUP_MUISTI):
     return None
 
 
+CGROUP_KAYTOSSA = (("/sys/fs/cgroup/memory.current", "/sys/fs/cgroup/memory.stat", "inactive_file"),
+                   ("/sys/fs/cgroup/memory/memory.usage_in_bytes", "/sys/fs/cgroup/memory/memory.stat", "total_inactive_file"))      # v2, v1
+
+
+def _meminfo_kt(avain, polku="/proc/meminfo"):
+    s = _lue(polku)
+    for rivi in (s or "").splitlines():
+        if rivi.startswith(avain + ":"):
+            try:
+                return int(rivi.split()[1])
+            except (IndexError, ValueError):
+                return None
+    return None
+
+
+def vapaa_muisti_gt(meminfo="/proc/meminfo", rajat=CGROUP_MUISTI, kaytossa=CGROUP_KAYTOSSA):
+    """Juuri nyt vapaana oleva muisti (Gt): koneen MemAvailable (kontissakin koko palvelimen luku: muut kontit ja ohjelmat mukana) ja, jos kontilla on muistiraja, raja - kontin
+    kaytto (ilman vapautettavaa tiedostovalimuistia); pienempi naista. None, jos kumpaakaan ei saada selville (Windows)."""
+    tulokset = []
+    kt = _meminfo_kt("MemAvailable", meminfo)
+    if kt is not None:
+        tulokset.append(kt / 2 ** 20)
+    raja = cgroup_muisti_gt(rajat)
+    if raja is not None:
+        for kaytto_polku, stat_polku, avain in kaytossa:
+            s = _lue(kaytto_polku)
+            if not s:
+                continue
+            try:
+                kaytto = int(s)
+            except ValueError:
+                continue
+            for rivi in (_lue(stat_polku) or "").splitlines():
+                osat = rivi.split()
+                if len(osat) == 2 and osat[0] == avain:
+                    try:
+                        kaytto -= int(osat[1])
+                    except ValueError:
+                        pass
+            tulokset.append(raja - max(0, kaytto) / 2 ** 30)
+            break
+    return min(tulokset) if tulokset else None
+
+
 def muisti_gt():
     """Kaytettavissa oleva fyysinen muisti (Gt): koneen muisti, korkeintaan kontin muistiraja; None, jos sita ei saada selville. Ymparistomuuttuja NETTI_MUISTI_GT (Gt) rajaa sita lisaa:
     rinnakkaisajossa (netti_palvelin, NETTI_RINNAKKAIN) jokainen analyysi saa siita oman osuutensa, jotta puskurit mitoitetaan sen mukaan."""

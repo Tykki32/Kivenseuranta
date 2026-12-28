@@ -1590,7 +1590,8 @@ def aja_reaaliaika(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja, vahti=
     if not a.hiljaa and piirtoa_tarvitaan:
         print(f"Viivepuskuri: {puskuri_muoto}" + (f" (--puskuri auto, muistia {muisti_gt:.0f} Gt)" if a.puskuri == "auto" and muisti_gt is not None else ""), flush=True)
     D_ruutua = int(round(a.viive * fps))             # analyysi on taman verran kuvan edella
-    bgr_raja, yuv_raja = puskuri_rajat(a.viive, fps, muisti_gt)       # muistin suoja: jonon kasvaessa (kone ei jaksa) uudet ruudut pakataan kevyemmin (bgr -> yuv -> jpeg)
+    bgr_raja, yuv_raja = puskuri_rajat(a.viive, fps, muisti_gt)
+    vapaa_muisti = VapaaMuisti(hiljaa=a.hiljaa)                         # muistin loppuessa (muut ajot / ohjelmat) puskuri kevennetaan jonon pituudesta riippumatta       # muistin suoja: jonon kasvaessa (kone ei jaksa) uudet ruudut pakataan kevyemmin (bgr -> yuv -> jpeg)
     kiri_raja_s = a.kiri if pitka_s > 0 else 0.0                       # kiri vain VOD-virrassa, jossa on pitka esilatauspuskuri (YouTube / --url)
     kiri_tila = kiri_raja_s > 0 and not lahde.live and not a.ei_tahdistusta
     kiri_jono_max = max(D_ruutua + int(KIRI_JONO_MARGINAALI_S * fps), min(D_ruutua + int(a.etumatka * fps), (bgr_raja if puskuri_muoto == "bgr" else yuv_raja) - int(fps)))     # analyysin etumatka kuvaan (ruutua)
@@ -1659,7 +1660,7 @@ def aja_reaaliaika(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja, vahti=
                     erapaiva = time.time()
                     myohassa = 0.0
                 if piirtoa_tarvitaan:
-                    jono.append((f, time.time(), pakkaus.submit(pakkaa, fr, puskurin_muoto(puskuri_muoto, len(jono), bgr_raja, yuv_raja)), erapaiva))
+                    jono.append((f, time.time(), pakkaus.submit(pakkaa, fr, puskurin_muoto(puskuri_muoto, len(jono), bgr_raja, yuv_raja, vapaa_muisti.gt())), erapaiva))
                 aloitus_tarkista(naytto, an, fps, kirjaaja)
                 if myohassa > max_myohassa and not an.toistettava:           # analyysi myohassa: ruutu nakyy tulosteessa, mutta sita ei analysoida (toistettavassa ajossa analysoidaan kaikki ruudut ja kuva odottaa)
                     tilasto["ohitettu"] += 1
@@ -2096,13 +2097,47 @@ def puskuri_rajat(viive, fps, muisti_gt):
     return bgr, yuv
 
 
-def puskurin_muoto(valittu, jonon_pituus, bgr_raja, yuv_raja):
-    """Seuraavan ruudun puskurimuoto: valittu (--puskuri), mutta jonon kasvaessa (kone ei jaksa) raskaampi muisti vaihtuu kevyempaan: bgr -> yuv (jono > bgr_raja), yuv -> jpeg (jono > yuv_raja)."""
-    if valittu == "bgr" and jonon_pituus <= bgr_raja:
+VAPAA_MUISTI_YUV_GT = 2.5             # koneen vapaa muisti (Gt) alle taman: viivepuskurin uudet ruudut bgr:n sijaan yuv:na (puolet muistista)
+VAPAA_MUISTI_JPEG_GT = 1.2            # ... ja alle taman jpeg:na (~0,3 Mt / ruutu; maksaa prosessoria, mutta kone ei jumiudu muistin loppuessa)
+VAPAA_MUISTI_LUKUVALI_S = 1.0
+
+
+def puskurin_muoto(valittu, jonon_pituus, bgr_raja, yuv_raja, vapaa_gt=None):
+    """Seuraavan ruudun puskurimuoto: valittu (--puskuri), mutta jonon kasvaessa (kone ei jaksa) raskaampi muisti vaihtuu kevyempaan: bgr -> yuv (jono > bgr_raja), yuv -> jpeg (jono > yuv_raja).
+    vapaa_gt: koneen (tai kontin) vapaa muisti nyt: vahissa muistissa kevyempi muoto jonon pituudesta riippumatta (muut ajot ja ohjelmat kayttavat samaa muistia)."""
+    if vapaa_gt is not None and vapaa_gt < VAPAA_MUISTI_JPEG_GT:
+        return "jpeg"
+    if valittu == "bgr" and jonon_pituus <= bgr_raja and (vapaa_gt is None or vapaa_gt >= VAPAA_MUISTI_YUV_GT):
         return "bgr"
     if valittu == "jpeg" or jonon_pituus > yuv_raja:
         return "jpeg"
     return "yuv"
+
+
+class VapaaMuisti:
+    """Koneen vapaa muisti (netti_ymparisto.vapaa_muisti_gt) enintaan kerran VAPAA_MUISTI_LUKUVALI_S:ssa (kutsutaan joka ruudulla); ilmoittaa lokiin, kun viivepuskuri kevennetaan."""
+
+    def __init__(self, lukija=None, kello=time.monotonic, hiljaa=False):
+        self.lukija = lukija or ny.vapaa_muisti_gt
+        self.kello, self.hiljaa = kello, hiljaa
+        self._t, self._arvo, self._ilmoitettu = None, None, None
+
+    def gt(self):
+        t = self.kello()
+        if self._t is None or t - self._t >= VAPAA_MUISTI_LUKUVALI_S:
+            self._t = t
+            try:
+                self._arvo = self.lukija()
+            except Exception:
+                self._arvo = None
+            taso = None if self._arvo is None or self._arvo >= VAPAA_MUISTI_YUV_GT else ("jpeg" if self._arvo < VAPAA_MUISTI_JPEG_GT else "yuv")
+            if taso != self._ilmoitettu and not self.hiljaa:
+                if taso is not None:
+                    print(f"Huom: koneen vapaa muisti vain {self._arvo:.1f} Gt: kuvan viivepuskuri pakataan kevyemmin ({taso}), jottei muisti lopu", file=sys.stderr, flush=True)
+                elif self._ilmoitettu is not None:
+                    print(f"Vapaata muistia taas {self._arvo:.1f} Gt: viivepuskuri normaali", file=sys.stderr, flush=True)
+                self._ilmoitettu = taso
+        return self._arvo
 
 
 NATIIVIT_VIHJE_YDINTA = 1.0                          # loppuyhteenvedon vihje --cv-saikeet / --dekoodaus-saikeet, kun natiivit saikeet vievat vahintaan nain monta ydinta
