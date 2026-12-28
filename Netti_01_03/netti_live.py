@@ -288,6 +288,104 @@ def harvennus(fps):
     return max(1, int(math.ceil(fps / ANALYYSI_FPS_MAX - 1e-9)))
 
 
+class PalaPuskuri:
+    """Tavupalojen FIFO-jono: ensin muistiin (enintaan muistiraja tavua), sen jalkeen levylle nimettomaan valiaikaistiedostoon (kansio; None = vain muisti). Jarjestys sailyy: kun levylla on
+    lukematonta dataa, uudet palat menevat levylle, ja luku ottaa ensin muistin (vanhimmat) ja sitten levyn. Levytiedosto tyhjennetaan, kun se on luettu loppuun. Ei lukitusta (kayttaja lukitsee)."""
+
+    def __init__(self, muistiraja, kansio=None):
+        self.muistiraja = int(muistiraja)
+        self.kansio = kansio
+        self._palat = collections.deque()
+        self.muisti = 0                                  # muistissa olevat tavut
+        self._levy = None                                # valiaikaistiedosto (luodaan tarvittaessa)
+        self._kirj = self._luettu = 0                    # levytiedostoon kirjoitettu / siita luettu (tavua)
+        self.levy_max = 0                                # suurin levylla ollut lukematon maara (tavua)
+        self.levyvirhe = None
+
+    @property
+    def levy(self):
+        return self._kirj - self._luettu
+
+    @property
+    def tavuja(self):
+        return self.muisti + self.levy
+
+    def __bool__(self):
+        return self.tavuja > 0
+
+    def _levylle(self, d):
+        if self._levy is None:
+            try:
+                self._levy = tempfile.TemporaryFile(prefix="kivenseuranta_puskuri_", dir=self.kansio)
+            except OSError as e:
+                self.levyvirhe, self.kansio = repr(e), None
+                return False
+        try:
+            self._levy.seek(self._kirj)
+            self._levy.write(d)
+        except (OSError, ValueError) as e:               # levy taynna tms.: loput muistiin (jarjestys sailyy: levylla oleva luetaan ennen niita, ks. ota)
+            self.levyvirhe, self.kansio = repr(e), None
+            return False
+        self._kirj += len(d)
+        self.levy_max = max(self.levy_max, self.levy)
+        return True
+
+    def lisaa(self, d):
+        if not d:
+            return
+        if self.kansio is not None and (self.levy > 0 or self.muisti + len(d) > self.muistiraja) and self._levylle(d):
+            return
+        if self.levy > 0:                                # levylle kirjoitus epaonnistui: muistiin levyn jalkeen (merkitaan, etta luku ottaa levyn ensin)
+            self._palat.append((True, d))
+        else:
+            self._palat.append((False, d))
+        self.muisti += len(d)
+
+    def ota(self, n):
+        """Enintaan n tavua jonon alusta (b"" = tyhja)."""
+        while self._palat and not self._palat[0][1]:
+            self._palat.popleft()
+        if self._palat and not (self._palat[0][0] and self.levy > 0):
+            jalkeen, d = self._palat.popleft()
+            if len(d) > n:
+                self._palat.appendleft((jalkeen, d[n:]))
+                d = d[:n]
+            self.muisti -= len(d)
+            return d
+        if self.levy > 0:
+            try:
+                self._levy.seek(self._luettu)
+                d = self._levy.read(min(n, self.levy))
+            except (OSError, ValueError) as e:           # lukuvirhe: levylla ollut osa menetetaan (virta jatkuu muistissa olevasta)
+                self.levyvirhe, self.kansio = repr(e), None
+                self._kirj = self._luettu = 0
+                return self.ota(n)
+            if not d:                                    # tiedosto lyheni (ei pitaisi tapahtua): sama kuin lukuvirhe
+                self._kirj = self._luettu = 0
+                return self.ota(n)
+            self._luettu += len(d)
+            if self.levy == 0:                           # luettu loppuun: tiedosto tyhjaksi (tila vapaaksi)
+                self._kirj = self._luettu = 0
+                try:
+                    self._levy.seek(0)
+                    self._levy.truncate(0)
+                except OSError:
+                    pass
+            return d
+        return b""
+
+    def tyhjenna(self):
+        self._palat.clear()
+        self.muisti = 0
+        if self._levy is not None:
+            try:
+                self._levy.close()
+            except OSError:
+                pass
+            self._levy = None
+        self._kirj = self._luettu = 0
+
+
 class PakattuVirta(io.BufferedIOBase):
     """Verkkovirran (YouTube / --url) esilatauspuskuri pakattuna: ffmpeg kopioi virran videon purkamatta (-c copy) Matroska-virraksi, lataussaie keraa sen muistiin enintaan raja_s sekuntia
     purun edelle, ja OpenCV purkaa sen tasta (cv2.VideoCapture(virta, CAP_FFMPEG, ...)). Purettu kuva on tavu tavulta sama kuin suoraan osoitteesta luettu (sama purkaja ja pakattu data), mutta
@@ -296,9 +394,12 @@ class PakattuVirta(io.BufferedIOBase):
 
     PALA = 256 * 1024
     TAVURAJA = 400 * 1024 * 1024                         # muistin suoja
+    MUISTIRAJA_LEVY = 64 * 1024 * 1024                   # levy_kansio annettu: muistissa enintaan tama, loput levylla (kiinniotto: live-virran jalkeen jaanyt osa)
+    LEVYRAJA = 8 * 1024 ** 3                             # levyn suoja
     ALKURAJA = 8 * 1024 * 1024                           # ennen ffmpegin ensimmaista videoaikaa (avauksen alkuanalyysi lukee enintaan ~5 Mt)
 
-    def __init__(self, exe, osoite, raja_s):
+    def __init__(self, exe, osoite, raja_s, levy_kansio=None, reaaliaika=False):
+        """levy_kansio: puskurin yli MUISTIRAJA_LEVY menevä osa levylle tahan kansioon (None = vain muisti, enintaan TAVURAJA). reaaliaika: (testaus) ffmpeg lukee lahteen 1x nopeudella (-re), kuten live-virran."""
         super().__init__()
         self.raja_s = float(raja_s)
         self.purettu_s = 0.0                             # Lahde: purettu (analyysiin luettu) videoaika virran alusta
@@ -306,11 +407,10 @@ class PakattuVirta(io.BufferedIOBase):
         self._ilmoitus = None                            # (out_time s, siihen mennessa luetut tavut)
         self._luettu = 0                                 # stdoutista luetut tavut yhteensa
         self.virheet = collections.deque(maxlen=6)       # ffmpegin virheilmoitukset (avaus epaonnistui: lokiin)
-        self._palat = collections.deque()
-        self._tavuja = 0
+        self._palat = PalaPuskuri(self.MUISTIRAJA_LEVY if levy_kansio else self.TAVURAJA, levy_kansio)
         self._loppu = False
         self._ehto = threading.Condition()
-        cmd = [exe, "-hide_banner", "-loglevel", "error", "-nostdin", "-nostats", "-i", osoite, "-map", "0:v:0", "-c", "copy", "-f", "matroska",
+        cmd = [exe, "-hide_banner", "-loglevel", "error", "-nostdin", "-nostats"] + (["-re"] if reaaliaika else []) + ["-i", osoite, "-map", "0:v:0", "-c", "copy", "-f", "matroska",
                "-progress", "pipe:2", "-stats_period", "0.5", "pipe:1"]
         self.p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         threading.Thread(target=self._lataa, name="pakattu-lataus", daemon=True).start()
@@ -325,13 +425,19 @@ class PakattuVirta(io.BufferedIOBase):
             t, n = self._ilmoitus
             self.ladattu_s = max(self.ladattu_s, t, t * self._luettu / n if n > 0 else t)
 
+    def muisti_mt(self):
+        return self._palat.muisti / 2 ** 20
+
+    def levy_mt(self):
+        return self._palat.levy / 2 ** 20
+
     def _taynna(self):
         if not self._palat:                              # tyhja puskuri ladataan aina (purkaja voi odottaa dataa: ei lukkiutumista avauksen alkuanalyysissa)
             return False
-        if self._tavuja >= self.TAVURAJA:
+        if self._palat.muisti >= self.TAVURAJA or self._palat.levy >= self.LEVYRAJA:
             return True
         if self.ladattu_s <= 0:                          # ffmpeg ei ole viela kertonut videoaikaa (ensimmainen ilmoitus 0,5 s:n paasta; N/A): rajataan tavuina
-            return self._tavuja >= self.ALKURAJA
+            return self._palat.tavuja >= self.ALKURAJA
         return self.puskuri_s() >= self.raja_s
 
     def _lataa(self):
@@ -347,8 +453,7 @@ class PakattuVirta(io.BufferedIOBase):
                     if not d:
                         self._loppu = True
                     else:
-                        self._palat.append(d)
-                        self._tavuja += len(d)
+                        self._palat.lisaa(d)
                         self._luettu += len(d)
                         self._paivita_ladattu()
                     self._ehto.notify_all()
@@ -394,11 +499,7 @@ class PakattuVirta(io.BufferedIOBase):
                 self._ehto.wait(0.2)
             if not self._palat:
                 return b""
-            d = self._palat.popleft()
-            if len(d) > size:
-                self._palat.appendleft(d[size:])
-                d = d[:size]
-            self._tavuja -= len(d)
+            d = self._palat.ota(size)
             self._ehto.notify_all()
             return d
 
@@ -408,8 +509,7 @@ class PakattuVirta(io.BufferedIOBase):
     def sulje(self):
         with self._ehto:
             self._loppu = True
-            self._palat.clear()
-            self._tavuja = 0
+            self._palat.tyhjenna()
             self._ehto.notify_all()
         try:
             self.p.kill()
@@ -420,12 +520,17 @@ class PakattuVirta(io.BufferedIOBase):
 
 class Lahde:
     """Ruutujen lahde (tiedosto / YouTube) yhtena iteraattorina (ruutunumero, BGR-ruutu 1920 x 1080). Live-virrassa katkon jalkeen yritetaan avata uudelleen.
-    pakattu_s > 0: verkkovirta luetaan pakattuun esilatauspuskuriin (PakattuVirta, enintaan pakattu_s sekuntia purun edelle); puskuri_s() = puskurissa oleva video (s)."""
+    pakattu_s > 0: verkkovirta luetaan pakattuun esilatauspuskuriin (PakattuVirta, enintaan pakattu_s sekuntia purun edelle); puskuri_s() = puskurissa oleva video (s).
+    kiinniotto_s > 0 (live-virta): puskuri saa kasvaa enintaan kiinniotto_s + KIINNIOTTO_VARA_S sekuntiin, kun analyysi tai kuva on jaljessa, ja yli PakattuVirta.MUISTIRAJA_LEVY menevä osa
+    on levylla (levy_kansio): virtaa luetaan koko ajan, joten jalkeen jaanyt osa ei katoa, vaikka live-lahetyksen palvelin ei sailyttaisi sita.
+    testi_live: (testaus) --url-lahde kuten live-virta: ffmpeg lukee sen 1x nopeudella (-re)."""
 
-    def __init__(self, tiedosto=None, youtube=None, alku_s=0.0, loppu_s=None, yt_formaatti=YT_FORMAATTI, url=None, dekoodaus_saikeet=None, pakattu_s=0.0, ffmpeg=None):
+    def __init__(self, tiedosto=None, youtube=None, alku_s=0.0, loppu_s=None, yt_formaatti=YT_FORMAATTI, url=None, dekoodaus_saikeet=None, pakattu_s=0.0, ffmpeg=None,
+                 kiinniotto_s=0.0, levy_kansio=None, testi_live=False):
         self.tiedosto, self.youtube, self.yt_formaatti, self.url = tiedosto, youtube, yt_formaatti, url
         self.dekoodaus_saikeet = dekoodaus_saikeet            # FFmpegin dekoodaussaikeiden maara (None = FFmpegin oma: loogiset ytimet)
         self.pakattu_s = float(pakattu_s or 0.0)
+        self.kiinniotto_s, self.levy_kansio, self.testi_live = float(kiinniotto_s or 0.0), levy_kansio, bool(testi_live and url)
         self.ffmpeg = ffmpeg
         self.virta = None                                     # PakattuVirta (verkkovirta pakattuun esilatauspuskuriin) tai None
         self.ruutuja = None                                   # tiedoston ruutumaara (lahteen ruutuina) tai None
@@ -455,7 +560,9 @@ class Lahde:
         if self.pakattu_s > 0:
             exe = _etsi_ffmpeg(self.ffmpeg)
             if exe is not None:
-                virta = PakattuVirta(exe, osoite, self.pakattu_s)
+                kiinni = self.live and self.kiinniotto_s > 0
+                virta = PakattuVirta(exe, osoite, max(self.pakattu_s, self.kiinniotto_s + KIINNIOTTO_VARA_S) if kiinni else self.pakattu_s,
+                                     levy_kansio=self.levy_kansio if kiinni else None, reaaliaika=self.testi_live)
                 try:
                     cap = cv2.VideoCapture(virta, cv2.CAP_FFMPEG, [cv2.CAP_PROP_N_THREADS, int(self.dekoodaus_saikeet)] if self.dekoodaus_saikeet else [])
                 except (TypeError, cv2.error) as e:                  # vanha OpenCV: ei virtalahdetta
@@ -498,6 +605,7 @@ class Lahde:
             osoite, self.live, self.otsikko = t["url"], t["live"], t["otsikko"]
             self.cap = self._avaa_virta(osoite)
         elif self.url:                                    # suora virran osoite (http / https / rtsp / m3u8): sama OpenCV-polku kuin YouTubessa
+            self.live = self.testi_live
             self.cap = self._avaa_virta(self.url)
         else:
             self.cap = self._avaa_cap(self.tiedosto, cv2.CAP_ANY)
@@ -530,7 +638,7 @@ class Lahde:
             if ok:
                 ok, fr = self.cap.read()
             if not ok:
-                if not self.live:
+                if not self.live or self.testi_live:
                     self.loppui = True
                     return
                 virheita += 1                             # live: katko -> uudelleenavaus, enintaan 5 yritysta
@@ -565,11 +673,15 @@ class Esilataus:
     syote ei riipu kuormasta). Purku takaisin BGR:ksi tehdaan omassa saikeessa PURKU_ENNAKKO ruutua etukateen, joten analyysisaie ei kuluta aikaansa siihen (~1,4 ms / ruutu).
     lahteen_puskuri: funktio, joka antaa lahteen oman (pakatun) esilatauspuskurin pituuden (s) (Lahde.puskuri_s: pakattu verkkovirta tai tiedosto): silloin purettuja ruutuja pidetaan vain
     n (BGR) eika pitka_s:n YUV-puskuria tarvita; pituus_s = lahteen puskuri + purettujen jono.
+    kello: funktio, jonka arvo tallennetaan kunkin ruudun lukuhetkella (k_luettu): analyysisaikeen vastapaineessa odottama aika yhteensa (s), jolloin ruudun myohastymisesta voidaan erottaa
+    aika, jonka se odotti kuvaa (kiinniotto: se ei ole analyysin myohastymista).
     Kaytto: for f, ruutu in Esilataus(...); t_luettu = viimeksi annetun ruudun lukuhetki (time.time()), pituus_s = puskurissa oleva video (s)."""
     PURKU_ENNAKKO = 4
 
-    def __init__(self, iteraattori, n=24, pitka_s=0.0, fps=30.0, lahteen_puskuri=None):
+    def __init__(self, iteraattori, n=24, pitka_s=0.0, fps=30.0, lahteen_puskuri=None, kello=None):
         self.it = iteraattori
+        self.kello = kello or (lambda: 0.0)
+        self.k_luettu = 0.0
         self.n = int(n)
         self.fps = float(fps)
         self.lahteen_puskuri = lahteen_puskuri
@@ -611,7 +723,7 @@ class Esilataus:
         try:
             for f, fr in self.it:
                 self.t_lahde, self.f_lahde = time.time(), f
-                x = (f, cv2.cvtColor(fr, cv2.COLOR_BGR2YUV_I420), True, time.time()) if self.pakattu else (f, fr, False, time.time())
+                x = (f, cv2.cvtColor(fr, cv2.COLOR_BGR2YUV_I420), True, time.time(), self.kello()) if self.pakattu else (f, fr, False, time.time(), self.kello())
                 if not self._laita(x):
                     return
         except Exception as e:                                # luku katkesi: annetaan poikkeus kuluttajalle
@@ -628,8 +740,8 @@ class Esilataus:
                 except queue.Empty:
                     continue
                 if x is not self._loppu:
-                    f, fr, _, t = x
-                    x = (f, cv2.cvtColor(fr, cv2.COLOR_YUV2BGR_I420), t)
+                    f, fr, _, t, k = x
+                    x = (f, cv2.cvtColor(fr, cv2.COLOR_YUV2BGR_I420), t, k)
                 if not self._laita(x, self._purettu) or x is self._loppu:
                     return
         except Exception as e:
@@ -642,7 +754,7 @@ class Esilataus:
     def __next__(self):
         if self._jono is None:                                # ei erillista saiettta
             f, fr = next(self.it)
-            self.t_luettu = time.time()
+            self.t_luettu, self.k_luettu = time.time(), self.kello()
             return f, fr
         x = (self._purettu if self._purettu is not None else self._jono).get()
         if x is self._loppu:
@@ -651,18 +763,18 @@ class Esilataus:
                 raise self._virhe[0]
             raise StopIteration
         if self._purettu is not None:
-            f, fr, self.t_luettu = x
+            f, fr, self.t_luettu, self.k_luettu = x
             return f, fr
-        f, fr, pakattu, self.t_luettu = x
+        f, fr, pakattu, self.t_luettu, self.k_luettu = x
         return f, fr
 
     def sulje(self):
         self._seis.set()
 
 
-def esilataus(iteraattori, n=24, pitka_s=0.0, fps=30.0, lahteen_puskuri=None):
+def esilataus(iteraattori, n=24, pitka_s=0.0, fps=30.0, lahteen_puskuri=None, kello=None):
     """Esilataus-iteraattori (ks. Esilataus)."""
-    return Esilataus(iteraattori, n, pitka_s, fps, lahteen_puskuri)
+    return Esilataus(iteraattori, n, pitka_s, fps, lahteen_puskuri, kello)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1567,7 +1679,7 @@ def aja_reaaliaika(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja, vahti=
     piirto_valmis = threading.Event()                # piirtosaie on antanut kaikki kuvat
     tilasto = dict(analysoitu=0, ohitettu=0, virheita=0, piirretty=0, myohassa_max=0.0, luku_s=0.0, luku_max=0.0, pysahdyksia=0, syota_s=0.0, syota_ms=[], viive_max=0.0, puskuri_max=0.0, analyysia_odotettu_s=0.0,
                   piirto_s=0.0, purku_odotus_s=0.0, kirjoitus_odotus_s=0.0, tallennus=(kirjoittaja.nimi if kirjoittaja is not None else None),      # piirtosaikeen ajankaytto: piirto, pakkauksen odotus, tallennusjonon odotus
-                  syota_cpu_s=0.0, piirto_cpu_s=0.0, kirj_s=0.0, kirj_cpu_s=0.0, kirj_n=0.0, kiri_ruutuja=0, kiri_odotus_s=0.0, video_s=0.0, ajo_s=0.0)       # saikeiden prosessoriaika (verrattuna seinakelloon: odottaako saie vai laskeeko se) ja tallennussaikeen syotto kooderille
+                  syota_cpu_s=0.0, piirto_cpu_s=0.0, kirj_s=0.0, kirj_cpu_s=0.0, kirj_n=0.0, kiri_ruutuja=0, kiri_odotus_s=0.0, video_s=0.0, ajo_s=0.0, kiinniotto_ruutuja=0, jaljessa_max=0.0)       # saikeiden prosessoriaika (verrattuna seinakelloon: odottaako saie vai laskeeko se) ja tallennussaikeen syotto kooderille
     jaettu = dict(puskuri_s=0.0, luettu_f=None, piirto_f=None, odottaa_n=0, esilataus=None)      # saikeiden valilla: esilatauspuskurin pituus (s, analyysi -> piirto); jumivahdin tilatiedot (viimeisin luettu / piirrettava ruutu jne.)
 
     def jumin_tila():
@@ -1595,7 +1707,14 @@ def aja_reaaliaika(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja, vahti=
     kiri_raja_s = a.kiri if pitka_s > 0 else 0.0                       # kiri vain VOD-virrassa, jossa on pitka esilatauspuskuri (YouTube / --url)
     kiri_tila = kiri_raja_s > 0 and not lahde.live and not a.ei_tahdistusta
     kiri_jono_max = max(D_ruutua + int(KIRI_JONO_MARGINAALI_S * fps), min(D_ruutua + int(a.etumatka * fps), (bgr_raja if puskuri_muoto == "bgr" else yuv_raja) - int(fps)))     # analyysin etumatka kuvaan (ruutua)
+    kiinniotto_s = float(getattr(a, "kiinniotto", 0.0) or 0.0) if (piirtoa_tarvitaan and not kiri_tila) else 0.0
+    kiinni_jono_max = D_ruutua + int(KIRI_JONO_MARGINAALI_S * fps) if kiinniotto_s > 0 else 0         # kiinniotto: viivepuskurissa enintaan viive + marginaali; sen yli analyysi (ja lahteen luku) odottaa kuvaa
+    vastapaine = dict(s=0.0)                                            # analyysisaikeen kuvaa odottama aika yhteensa (s); Esilataus merkitsee arvon kuhunkin ruutuun (myohastymisesta vahennetaan)
     aikataulu = KuvanAikataulu(fps, kiri_raja_s) if kiri_tila else None
+    if kiinniotto_s > 0 and not a.hiljaa:
+        print(f"Kiinniotto: kun kone ei ehdi, kuva ja analyysi jaavat jalkeen (enintaan {kiinniotto_s:.0f} s; --kiinniotto) ja ottavat sen kiinni kevyempina hetkina; jalkeen jaanyt video odottaa "
+              + ("pakattuna (muistissa enintaan %.0f Mt, loput levylla: %s)" % (PakattuVirta.MUISTIRAJA_LEVY / 2 ** 20, getattr(lahde, "levy_kansio", None) or tempfile.gettempdir())
+                 if lahde.live else "lahteessa") + ", ei purettuina ruutuina muistissa", flush=True)
     if kiri_tila and not a.hiljaa:
         print(f"Kiri: analyysi etenee ilman reaaliaikaan sidontaa (etumatka kuvaan enintaan {(kiri_jono_max - D_ruutua) / fps:.0f} s); kuva etenee 1x, mutta saa kiria kun esilatauspuskurissa on vahintaan {kiri_raja_s:.0f} s "
               "videota tai lahde loppui (--kiri 0 = pois)", flush=True)
@@ -1615,7 +1734,9 @@ def aja_reaaliaika(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja, vahti=
         it = None
         try:
             lahteen_puskuri = getattr(lahde, "puskuri_s", None)               # pakattu verkkovirta / tiedosto: esilatauspuskuri on lahteessa (ei purettuja ruutuja muistissa)
-            it = esilataus(lahde.ruudut(), a.esilataus, pitka_s, fps, lahteen_puskuri if (pitka_s > 0 and lahteen_puskuri is not None and lahteen_puskuri() is not None) else None)
+            it = esilataus(lahde.ruudut(), a.esilataus, pitka_s, fps, lahteen_puskuri if (pitka_s > 0 and lahteen_puskuri is not None and lahteen_puskuri() is not None) else None,
+                           kello=lambda: vastapaine["s"])
+            kiinni = dict(yli=False, t_ilm=0.0, ilmoitettu=False)       # kiinniotto: yli rajan (analyysi ohitetaan), viimeisin tilarivi, onko jalkeen jaamisesta ilmoitettu
             jaettu["esilataus"] = it
             while True:
                 t_luku0 = time.perf_counter()
@@ -1640,6 +1761,15 @@ def aja_reaaliaika(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja, vahti=
                 jaettu["luettu_f"] = f
                 jaettu["puskuri_s"] = it.pituus_s
                 tilasto["puskuri_max"] = max(tilasto["puskuri_max"], it.pituus_s)
+                if kiinni_jono_max:                                       # kiinniotto: kuva jaljessa -> analyysi ja lahteen luku odottavat sita; jalkeen jaanyt video odottaa lahteessa pakattuna
+                    t_vp = time.time()
+                    while len(jono) >= kiinni_jono_max and not (pysayta.is_set() or piirto_valmis.is_set()):
+                        an.keraa_taustatulokset()
+                        time.sleep(0.005)
+                        t = time.time()
+                        vastapaine["s"] += t - t_vp
+                        t_vp = t
+                        jaettu["puskuri_s"] = it.pituus_s
                 if kiri_tila:                                             # VOD-virta (kiri): analyysi ei odota reaaliaikaa vaan etenee niin nopeasti kuin ehtii; kuvan aikataulu on piirtosaikeella.
                     while piirtoa_tarvitaan and len(jono) >= kiri_jono_max and not (pysayta.is_set() or piirto_valmis.is_set()):
                         an.keraa_taustatulokset()                         # kuva voi odottaa valmista estimaattia / kierron tulosta (kiri_odotus_raja): keratään ne tassa, ei vasta seuraavan ruudun syotossa
@@ -1653,16 +1783,36 @@ def aja_reaaliaika(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja, vahti=
                     if odotus > 0:
                         time.sleep(odotus)
                     myohassa = -odotus
-                elif lahde.live:                                       # live: ruutu on myohassa sen verran kuin se on odottanut puskurissa
+                elif lahde.live:                                       # live: ruutu on myohassa sen verran kuin se on odottanut puskurissa (ei kuvan odottamista: kiinniotto)
                     erapaiva = it.t_luettu
-                    myohassa = max(0.0, time.time() - erapaiva)
+                    myohassa = max(0.0, time.time() - erapaiva - (vastapaine["s"] - it.k_luettu))
                 else:
                     erapaiva = time.time()
                     myohassa = 0.0
+                if kiinniotto_s > 0:
+                    jaljessa = it.pituus_s if lahde.live else (max(0.0, time.time() - erapaiva) if not a.ei_tahdistusta else 0.0)
+                    tilasto["jaljessa_max"] = max(tilasto["jaljessa_max"], jaljessa)
+                    if lahde.live:                                     # live: jalkeen jaanyt osa yli rajan -> analyysi ohitetaan (kuva ja tallenne jatkuvat), kunnes jaljessa ollaan alle KIINNIOTTO_PALUU * raja
+                        yli = jaljessa >= kiinniotto_s or (kiinni["yli"] and jaljessa >= KIINNIOTTO_PALUU * kiinniotto_s)
+                        if yli != kiinni["yli"] and not a.hiljaa:
+                            print(f"Kiinniotto: jaljessa {jaljessa:.0f} s, " + ("yli rajan (--kiinniotto): ruutuja ohitetaan analyysista, kunnes jaljessa alle %.0f s" % (KIINNIOTTO_PALUU * kiinniotto_s)
+                                                                             if yli else "analyysi jatkuu kaikilla ruuduilla"), file=sys.stderr, flush=True)
+                        kiinni["yli"] = yli
+                    if not a.hiljaa:
+                        nyt_k = time.time()
+                        if jaljessa >= KIINNIOTTO_ILMOITUS_S and nyt_k - kiinni["t_ilm"] >= TILARIVI_VALI_S:
+                            v = getattr(lahde, "virta", None)
+                            print(f"[{nyt_k - t_ajo:6.0f} s] kiinniotto: jaljessa {jaljessa:.0f} s (enimmillaan {tilasto['jaljessa_max']:.0f} s); jalkeen jaanyt video odottaa "
+                                  + (f"pakattuna: muistissa {v.muisti_mt():.0f} Mt, levylla {v.levy_mt():.0f} Mt" if v is not None else "lahteessa")
+                                  + f"; analyysi odottanut kuvaa yhteensa {vastapaine['s']:.0f} s", file=sys.stderr, flush=True)
+                            kiinni["t_ilm"], kiinni["ilmoitettu"] = nyt_k, True
+                        elif kiinni["ilmoitettu"] and jaljessa < KIINNIOTTO_KIINNI_S:
+                            print(f"[{nyt_k - t_ajo:6.0f} s] kiinniotto: saatiin kiinni (jaljessa enimmillaan {tilasto['jaljessa_max']:.0f} s)", file=sys.stderr, flush=True)
+                            kiinni["ilmoitettu"], kiinni["t_ilm"] = False, 0.0
                 if piirtoa_tarvitaan:
                     jono.append((f, time.time(), pakkaus.submit(pakkaa, fr, puskurin_muoto(puskuri_muoto, len(jono), bgr_raja, yuv_raja, vapaa_muisti.gt())), erapaiva))
                 aloitus_tarkista(naytto, an, fps, kirjaaja)
-                if myohassa > max_myohassa and not an.toistettava:           # analyysi myohassa: ruutu nakyy tulosteessa, mutta sita ei analysoida (toistettavassa ajossa analysoidaan kaikki ruudut ja kuva odottaa)
+                if (myohassa > max_myohassa or kiinni["yli"]) and not an.toistettava:     # analyysi myohassa: ruutu nakyy tulosteessa, mutta sita ei analysoida (toistettavassa ajossa analysoidaan kaikki ruudut ja kuva odottaa)
                     tilasto["ohitettu"] += 1
                     if a.debug_viive and not ohitus_kaynnissa:
                         print(f"  [debug] ohitus alkaa: ruutu {f} ({f / fps:.1f} s), myohassa {myohassa:.2f} s", flush=True)
@@ -1723,7 +1873,9 @@ def aja_reaaliaika(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja, vahti=
             while not pysayta.is_set():
                 nyt = time.time()
                 dt_silmukka, t_silmukka = nyt - t_silmukka, nyt
-                while jono and len(odottaa) < 6 and (kiri_tila or jono[0][1] + a.viive - nyt < 0.4):       # purku etukateen (rinnakkain)
+                kiinni_kiri = (bool(kiinni_jono_max) and len(jono) + len(odottaa) >= kiinni_jono_max - 2                 # kiinniotto: viivepuskuri taynna (analyysi odottaa kuvaa) -> kuva etenee niin nopeasti kuin ehtii
+                               and not (reaaliaika_haluttu is not None and reaaliaika_haluttu()))                           # (ei, kun selaimessa on lisaviive: kuva 1x kuten kirissa)
+                while jono and len(odottaa) < 6 and (kiri_tila or kiinni_kiri or jono[0][1] + a.viive - nyt < 0.4):       # purku etukateen (rinnakkain)
                     f, t_s, tulevaisuus, erapaiva_ruutu = jono.popleft()
                     odottaa.append((f, t_s + a.viive, purku.submit(pura, tulevaisuus), erapaiva_ruutu))
                 nayta, sprintti, aikataulu_ok, analyysi_ok = False, False, False, True
@@ -1742,6 +1894,8 @@ def aja_reaaliaika(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja, vahti=
                         erapaiva_nyt, sprintti = aikataulu.aika(f0, nyt, jaettu["puskuri_s"], odottaa[0][1], lopetettu.is_set(), reaaliaika=reaaliaika)
                     else:
                         erapaiva_nyt = odottaa[0][1]
+                        if kiinni_kiri and erapaiva_nyt > nyt:          # kiinniotto: analyysi on jo viiveen + marginaalin edella, joten kuvan ei tarvitse odottaa omaa aikaansa
+                            erapaiva_nyt, sprintti = nyt, True
                     aikataulu_ok = erapaiva_nyt <= nyt
                     analyysi_ok = not an.toistettava or lopetettu.is_set() or viim_f >= f0 + D_ruutua - 3          # toistettavassa ajossa kuva odottaa analyysia (piirrokset tulevat analyysista)
                     if analyysi_ok or viim_f != f_etenema:             # analyysi etenee (tai sita ei odoteta): odotuksen kello alkaa alusta
@@ -1764,7 +1918,7 @@ def aja_reaaliaika(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja, vahti=
                 if nayta:
                     f, erapaiva, tehtava, erapaiva_ruutu = odottaa.popleft()
                     if sprintti:
-                        tilasto["kiri_ruutuja"] += 1
+                        tilasto["kiri_ruutuja" if kiri_tila else "kiinniotto_ruutuja"] += 1
                     t_a = time.perf_counter()
                     kuva = tehtava.result()
                     tilasto["purku_odotus_s"] += time.perf_counter() - t_a
@@ -1865,6 +2019,11 @@ def aja_reaaliaika(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja, vahti=
             print(f"kiri (esilatauspuskuri >= {kiri_raja_s:.0f} s): kuva eteni etuajassa {tilasto['kiri_ruutuja']} / {tilasto['piirretty']} ruudulla ({100.0 * tilasto['kiri_ruutuja'] / max(tilasto['piirretty'], 1):.0f} %), muuten 1x; "
                   f"analyysi eteni {tilasto['video_s'] / tilasto['ajo_s']:.2f}x reaaliajasta (videota {tilasto['video_s']:.0f} s, ajoa {tilasto['ajo_s']:.0f} s)"
                   + (f"; kuva odotti lopullisia viivoja ja kierteen laskentaa {tilasto['kiri_odotus_s']:.1f} s" if tilasto["kiri_odotus_s"] > 0.05 else ""), flush=True)
+        if not a.hiljaa and kiinniotto_s > 0 and (tilasto["jaljessa_max"] >= 1.0 or vastapaine["s"] > 0.5):
+            v = getattr(lahde, "virta", None)
+            print(f"kiinniotto: jaljessa enimmillaan {tilasto['jaljessa_max']:.0f} s; analyysi odotti kuvaa {vastapaine['s']:.0f} s; kuva eteni etuajassa (kiinni) {tilasto['kiinniotto_ruutuja']} ruudulla"
+                  + (f"; pakattua videota levylla enimmillaan {v._palat.levy_max / 2 ** 20:.0f} Mt" if v is not None and v._palat.levy_max > 0 else "")
+                  + (f"; levypuskuri ei kaytossa ({v._palat.levyvirhe})" if v is not None and v._palat.levyvirhe else ""), flush=True)
         if not a.hiljaa:
             print("prosessorinkaytto koko ajon ajan: " + "; ".join(x for x in (kuorma_ajo.erittely(tuore=True), tyo_kuorma.teksti()) if x), flush=True)
             if kuorma_ajo.natiivit >= NATIIVIT_VIHJE_YDINTA:
@@ -1930,6 +2089,11 @@ def pura_ruutu(laji, data):
     return cv2.cvtColor(data, cv2.COLOR_YUV2BGR_I420)
 
 
+KIINNIOTTO_OLETUS_S = 300.0                          # --kiinniotto: kuva ja analyysi saavat jaada jalkeen enintaan taman verran (s); live-virrassa sen yli analyysi ohittaa ruutuja
+KIINNIOTTO_VARA_S = 60.0                              # live-virran pakattu puskuri saa kasvaa kiinniottorajan yli taman verran (ohitus ehtii alkaa ennen kuin virran luku pysahtyy)
+KIINNIOTTO_PALUU = 0.9                                # ohitus loppuu, kun jaljessa ollaan alle taman osuuden rajasta
+KIINNIOTTO_ILMOITUS_S = 5.0                           # kiinniotto-tilarivi lokiin (TILARIVI_VALI_S valein), kun jaljessa ollaan vahintaan taman verran (s)
+KIINNIOTTO_KIINNI_S = 2.0                             # ... ja "saatiin kiinni", kun jaljessa ollaan taas alle taman verran
 KIRI_JONO_MARGINAALI_S = 2.0                          # kiri: analyysi saa olla kuvaa edella vahintaan viive + tama (s) ennen kuin se jaa odottamaan kuvaa
 KIRI_VIIVAT_ODOTUS_S = 3.0                           # kiri: kuva odottaa lopullista viivaestimaattia enintaan taman ajan (s)
 KIRI_KIERRE_ODOTUS_S = 8.0                           # kiri: kuva odottaa heittopaan kierron laskentaa (tavallisesti 2-5 s) enintaan taman ajan (s), jotta Kierre-rivilla on alustava luku heti paneelin ilmestyessa
@@ -2687,6 +2851,14 @@ def main():
                     "--nopea-ajossa FFmpegin oma" % DEKOODAUS_SAIKEET_REAALIAIKA)
     ap.add_argument("--etumatka", type=float, default=6.0, help="kiri: analyysi saa olla kuvaa edella viiveen lisaksi enintaan taman verran (s); sen jalkeen se odottaa kuvaa (viivepuskurin muisti: "
                     "yuv-puskurissa 0,1 Gt / s). Oletus 6 s")
+    ap.add_argument("--kiinniotto", type=float, default=KIINNIOTTO_OLETUS_S, metavar="S",
+                    help="reaaliaika (live-virta, tiedosto, VOD ilman kiria): kun kone ei ehdi (kuva tai analyysi), kuva ja analyysi saavat jaada jalkeen enintaan taman verran (s) ja ottavat sen kiinni "
+                    "kevyempina hetkina; kaikki ruudut analysoidaan. Jalkeen jaanyt video odottaa pakattuna (live-virta: muistissa enintaan 64 Mt, loput levylla, ks. --kiinniotto-kansio; tiedosto ja VOD: "
+                    "lahteessa), joten muisti ei kasva. Live-virrassa rajan yli analyysi ohittaa ruutuja, kunnes jaljessa ollaan alle 90 %% rajasta. Oletus %.0f s, 0 = pois (viivepuskuri kasvaa muistissa)"
+                    % KIINNIOTTO_OLETUS_S)
+    ap.add_argument("--kiinniotto-kansio", default=None, metavar="KANSIO", help="kiinniotto: live-virran jalkeen jaanyt pakattu video tahan kansioon (nimeton valiaikaistiedosto, poistuu itsestaan). "
+                    "Oletus: tallenteen (--ulos) kansio, muuten jarjestelman valiaikaiskansio")
+    ap.add_argument("--testi-live", action="store_true", help="(testaus) --url-lahde kuten live-virta: ffmpeg lukee sen 1x nopeudella (-re), ei kiria eika toistettavaa ajoa")
     ap.add_argument("--max-myohassa", type=float, default=None, help="reaaliaika: ruutu ohitetaan (nakyy tulosteessa, mutta sita ei analysoida), jos analyysi on taman verran (s) myohassa. Oletus 0,8 s; kun --lataus on paalla "
                     "min(6, viive - 3) s: myohastyminen saa kasvaa ja kirii kiinni puskurin avulla (kuvan 'Viive'-rivi nayttaa sen)")
     ap.add_argument("--esilataus", type=int, default=24, help="reaaliaika: ruutuja luetaan erillisessa saikeessa enintaan taman verran analyysin edella (0 = pois; yksi ruutu on 6 Mt)")
@@ -2785,7 +2957,7 @@ def main():
               + ("" if "C++" in sovitin else f" ({ns.netti_fit_selitys()})"), flush=True)
     pakattu_s = a.lataus if (not sim and not a.purettu_esilataus and a.esilataus > 0 and (a.youtube or a.url or getattr(a, "youtube_ladattu", None))) else 0.0
     lahde = Lahde(tiedosto=a.lahde, youtube=a.youtube, alku_s=a.alku, loppu_s=a.loppu, yt_formaatti=a.yt_formaatti, url=a.url, dekoodaus_saikeet=a.dekoodaus_saikeet,
-                  pakattu_s=pakattu_s, ffmpeg=a.ffmpeg)
+                  pakattu_s=pakattu_s, ffmpeg=a.ffmpeg, kiinniotto_s=0.0 if sim else a.kiinniotto, levy_kansio=kiinniotto_kansio(a), testi_live=a.testi_live)
     an.fps = lahde.fps
     if ladattu and yt:
         lahde.otsikko = yt["otsikko"]                        # ladattu YouTube-video: nimi yt_dlp:lta kuten virrassa
@@ -2842,6 +3014,17 @@ def main():
             print(f"kirjoitettu {a.ulos} ({kirjoittaja.n} ruutua)")
     if ladattu:
         poista_lataus(ladattu, lahde.loppui and not a.yt_pida_lataus, a.hiljaa)
+
+
+def kiinniotto_kansio(a):
+    """Kiinnioton levypuskurin kansio: --kiinniotto-kansio, muuten tallenteen (--ulos) kansio, jos se on olemassa; None = jarjestelman valiaikaiskansio."""
+    if a.kiinniotto_kansio:
+        return a.kiinniotto_kansio
+    if a.ulos and a.ulos != "auto":
+        k = os.path.dirname(os.path.abspath(a.ulos))
+        if os.path.isdir(k):
+            return k
+    return None
 
 
 def poista_lataus(polku, poista, hiljaa=False):

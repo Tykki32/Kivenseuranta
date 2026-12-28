@@ -134,6 +134,7 @@ class Asetukset:
         self.loppu = _luku(env, "NETTI_LOPPU", None, float, 0.0)
         self.lataus = _luku(env, "NETTI_LATAUS", None, float, 0.0, 600.0)
         self.kiri = _luku(env, "NETTI_KIRI", None, float, 0.0, 600.0)
+        self.kiinniotto = _luku(env, "NETTI_KIINNIOTTO", None, float, 0.0, 3600.0)
         self.yt_formaatti = _teksti(env, "NETTI_YT_FORMAATTI")
         self.ei_kierretta = _totuus(env, "NETTI_EI_KIERRETTA", False)
         self.ei_kelloa = _totuus(env, "NETTI_EI_KELLOA", False)
@@ -321,6 +322,8 @@ def rakenna_komento(a, laji, arvo, leima, tila_polku=None, muisti_gt=None, lisa=
             cmd += ["--lataus", f"{lataus:g}"]
         if a.kiri is not None:
             cmd += ["--kiri", f"{a.kiri:g}"]
+    if a.kiinniotto is not None:
+        cmd += ["--kiinniotto", f"{a.kiinniotto:g}"]
     if a.yt_formaatti:
         cmd += ["--yt-formaatti", a.yt_formaatti]
     for lippu, paalla in (("--ei-kierretta", a.ei_kierretta), ("--ei-kelloa", a.ei_kelloa), ("--hiljaa", a.hiljaa)):

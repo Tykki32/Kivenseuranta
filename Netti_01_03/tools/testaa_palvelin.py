@@ -176,6 +176,10 @@ def testaa_komento():
         c = np_.rakenna_komento(a, a.laji, a.arvo, "x", None, 32.0, ["--debug-viive"])
         tarkista("YouTube: --youtube TUNNUS, ei --nopea, --kiri 0", lahde_komennosta(c) == ("--youtube", "hnTTLqHr5x8") and "--nopea" not in c and c[c.index("--kiri") + 1] == "0")
         tarkista("runsaasti muistia: netti_live:n oma --lataus-oletus", "--lataus" not in c)
+        tarkista("ei NETTI_KIINNIOTTO: netti_live:n oma oletus", "--kiinniotto" not in c)
+        a2 = np_.Asetukset(dict(env, NETTI_LAHDE="hnTTLqHr5x8", NETTI_KIINNIOTTO="120"))
+        c2 = np_.rakenna_komento(a2, a2.laji, a2.arvo, "x")
+        tarkista("NETTI_KIINNIOTTO=120 -> --kiinniotto 120", c2[c2.index("--kiinniotto") + 1] == "120")
         tarkista("ylimaaraiset valitsimet perassa (ensin ymparistomuuttujasta, sitten komentorivilta)", c[-3:] == ["--etumatka", "5", "--debug-viive"], str(c[-3:]))
         tarkista("yt-tunniste", np_.tunniste("youtube", "hnTTLqHr5x8") == "yt_hnTTLqHr5x8" and np_.tunniste("youtube", "https://www.youtube.com/watch?v=hnTTLqHr5x8&t=5") == "yt_hnTTLqHr5x8")
         tarkista("yt-tunniste kanavan live-osoitteesta puuttuu: 'yt'", np_.tunniste("youtube", "https://www.youtube.com/@kanava/live") == "yt")
@@ -2450,6 +2454,70 @@ def testaa_vapaa_muisti():
     tarkista("vapaa muisti luetaan enintaan kerran sekunnissa", (a, b, c) == (5.0, 5.0, 9.0), (a, b, c))
 
 
+def testaa_kiinniotto():
+    print("kiinniotto: pakattu puskuri levylle (jarjestys sailyy) ja vastapaineen odotus myohastymisesta pois")
+    import random
+    import tempfile
+    import netti_live as nl
+    random.seed(7)
+    for kansio in (tempfile.mkdtemp(), None):
+        p = nl.PalaPuskuri(1000, kansio)
+        data = os.urandom(100000)
+        i, ulos, muisti_max = 0, bytearray(), 0
+        while i < len(data) or p:
+            if i < len(data) and random.random() < 0.55:
+                n = random.randint(1, 700)
+                p.lisaa(data[i:i + n])
+                i += n
+            else:
+                ulos += p.ota(random.randint(1, 900))
+            muisti_max = max(muisti_max, p.muisti)
+        tarkista("palat samassa jarjestyksessa " + ("(levy)" if kansio else "(muisti)"), bytes(ulos) == data)
+        if kansio:
+            tarkista("muistissa enintaan raja + yksi pala, loput levylla", muisti_max <= 1700 and p.levy_max > 0, (muisti_max, p.levy_max))
+    p = nl.PalaPuskuri(10, tempfile.mkdtemp())
+    for c in b"abc":
+        p.lisaa(bytes([c]) * 8)
+
+    class Rikki:
+        def __init__(self, f):
+            self.f = f
+
+        def seek(self, x):
+            return self.f.seek(x)
+
+        def read(self, n):
+            return self.f.read(n)
+
+        def write(self, d):
+            raise OSError("levy taynna")
+
+        def truncate(self, n):
+            return self.f.truncate(n)
+
+        def close(self):
+            self.f.close()
+    p._levy = Rikki(p._levy)
+    p.lisaa(b"d" * 8)
+    p.lisaa(b"e" * 8)
+    ulos = b""
+    while p:
+        ulos += p.ota(5)
+    tarkista("levyn kirjoitusvirhe: loput muistiin, jarjestys sailyy", ulos == b"".join(bytes([c]) * 8 for c in b"abcde") and p.levyvirhe is not None)
+    kello = [0.0]
+    for n in (0, 4):
+        kello[0] = 0.0
+        e = nl.Esilataus(iter([(0, np.zeros((4, 4, 3), np.uint8)), (1, np.zeros((4, 4, 3), np.uint8))]), n, 0.0, 10.0, kello=lambda: kello[0])
+        next(e)
+        k0 = e.k_luettu
+        if n == 0:
+            kello[0] = 5.0
+        next(e)
+        tarkista(f"Esilataus (n={n}) merkitsee vastapaineen kellon lukuhetkelta ruutuun", k0 == 0.0 and e.k_luettu == (5.0 if n == 0 else 0.0), (k0, e.k_luettu))
+        e.sulje()
+    tarkista("oletus: kiinniotto 300 s", nl.KIINNIOTTO_OLETUS_S == 300.0)
+
+
 def rakenna_komento_oletus(np_, env, a):
     return np_.rakenna_komento(np_.Asetukset(dict(env, NETTI_LAHDE="Matarmaa osa 1 (2).mp4")), "tiedostot", a.arvo["kuvio"], "x")
 
@@ -2469,7 +2537,7 @@ def testaa_vaapi_komento():
 
 def main():
     for t in (testaa_ymparisto, testaa_asetukset, testaa_komento, testaa_tiedostot_ja_muisti, testaa_silmukka, testaa_linkkilista, testaa_odotuksen_ylivuoto, testaa_hiljainen_odotus, testaa_lapsiprosessi, testaa_web, testaa_netti_live_palvelinosat,
-              testaa_videon_nimi_palvelin, testaa_web_resoluutio, testaa_web_videon_nimi, testaa_web_syote, testaa_web_syote_kuittaus, testaa_web_syote_ei_hukkaa, testaa_web_lisaviive, testaa_web_tilasto, testaa_joutilas, testaa_web_hls, testaa_rinnakkain, testaa_vaapi_komento, testaa_vapaa_muisti):
+              testaa_videon_nimi_palvelin, testaa_web_resoluutio, testaa_web_videon_nimi, testaa_web_syote, testaa_web_syote_kuittaus, testaa_web_syote_ei_hukkaa, testaa_web_lisaviive, testaa_web_tilasto, testaa_joutilas, testaa_web_hls, testaa_rinnakkain, testaa_vaapi_komento, testaa_vapaa_muisti, testaa_kiinniotto):
         t()
     print()
     if VIRHEITA:
