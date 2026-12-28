@@ -71,7 +71,19 @@ def cgroup_muisti_gt(polut=CGROUP_MUISTI):
 
 
 def muisti_gt():
-    """Kaytettavissa oleva fyysinen muisti (Gt): koneen muisti, korkeintaan kontin muistiraja; None, jos sita ei saada selville."""
+    """Kaytettavissa oleva fyysinen muisti (Gt): koneen muisti, korkeintaan kontin muistiraja; None, jos sita ei saada selville. Ymparistomuuttuja NETTI_MUISTI_GT (Gt) rajaa sita lisaa:
+    rinnakkaisajossa (netti_palvelin, NETTI_RINNAKKAIN) jokainen analyysi saa siita oman osuutensa, jotta puskurit mitoitetaan sen mukaan."""
+    m = _muisti_gt()
+    try:
+        osuus = float((os.environ.get("NETTI_MUISTI_GT") or "").replace(",", "."))
+    except ValueError:
+        osuus = None
+    if osuus is not None and osuus > 0:
+        return min(m, osuus) if m is not None else osuus
+    return m
+
+
+def _muisti_gt():
     try:
         fyysinen = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2 ** 30
     except (AttributeError, ValueError, OSError):                 # Windows

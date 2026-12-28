@@ -2237,9 +2237,184 @@ def cv2_kaappaus(polku):
     return n
 
 
+def testaa_rinnakkain():
+    print("rinnakkaisajo (NETTI_RINNAKKAIN): paikat, sama lahde vain kerran, valityspalvelin ja valilehdet")
+    tarkista("NETTI_RINNAKKAIN: oletus 1, 3 kelpaa, 5 ja 0 eivat", np_.Asetukset({}).rinnakkain == 1 and np_.Asetukset(dict(NETTI_RINNAKKAIN="3")).rinnakkain == 3
+             and virheena(np_.Asetukset, dict(NETTI_RINNAKKAIN="5")) and virheena(np_.Asetukset, dict(NETTI_RINNAKKAIN="0")))
+    with tempfile.TemporaryDirectory() as t:
+        nyt = time.time()
+        v = os.path.join(t, "video")
+        nimet = [f"v{i}.mp4" for i in range(7)]
+        for n in nimet:
+            kirjoita(os.path.join(v, n), n, nyt - 100)
+        a = np_.Asetukset(dict(NETTI_DATA=t, NETTI_LAHDE=v, NETTI_JATKUVA="0", NETTI_RINNAKKAIN="3"))
+        tarkista("rinnakkaisajo kaytossa kansiolle, ei yksittaiselle videolle eika YouTubelle", np_.rinnakkain_kaytossa(a)
+                 and not np_.rinnakkain_kaytossa(np_.Asetukset(dict(NETTI_DATA=t, NETTI_LAHDE=os.path.join(v, "v1.mp4"), NETTI_RINNAKKAIN="3")))
+                 and not np_.rinnakkain_kaytossa(np_.Asetukset(dict(NETTI_DATA=t, NETTI_LAHDE="hnTTLqHr5x8", NETTI_RINNAKKAIN="3"))))
+        cmd = np_.rakenna_komento(a, "tiedostot", os.path.join(v, "v1.mp4"), "L", web=(39102, "127.0.0.1"))
+        i = cmd.index("--web")
+        tarkista("komento: analyysi kuuntelee sisaportissa 127.0.0.1:lla", cmd[i + 1] == "39102" and cmd[cmd.index("--web-osoite") + 1] == "127.0.0.1")
+        lukko = threading.Lock()
+        tila = dict(nyt=0, max=0, ajot=[], paikat=collections.defaultdict(set), cwd=set(), env=set(), portit=set())
+
+        def tehdas(paikka, tuloste, env, kesto=2.5, vika=()):                       # (aikaleimat ovat eri sekunneilta: ajot alkavat ~1 s valein)
+            def ajuri(cmd, env=None, cwd=None, _env=env):
+                with lukko:
+                    tila["nyt"] += 1
+                    tila["max"] = max(tila["max"], tila["nyt"])
+                    nimi = lahde_komennosta(cmd)[1].rsplit("/", 1)[1]
+                    tila["ajot"].append(nimi)
+                    tila["paikat"][paikka].add(nimi)
+                    tila["cwd"].add(cwd)
+                    tila["env"].add((_env or {}).get("NETTI_MUISTI_GT"))
+                    tila["portit"].add(cmd[cmd.index("--web") + 1])
+                tuloste.rivi(f"ajetaan {nimi}\n")
+                time.sleep(kesto)
+                with lukko:
+                    tila["nyt"] -= 1
+                return 7 if nimi in vika else 0
+            return ajuri
+
+        puskuri = io.StringIO()
+        with contextlib.redirect_stdout(puskuri):
+            rc = np_.palvele_rinnakkain(a, np_.Pysaytys(), tehdas, muisti_gt=12.0, valitys=False, porrastus_s=0.05)
+        loki = puskuri.getvalue()
+        tarkista("kertaajo: kaikki 7 videota kerran, paluukoodi 0", rc == 0 and sorted(tila["ajot"]) == nimet, f"{rc} {tila['ajot']}")
+        tarkista("enintaan 3 yhta aikaa ja 3 todella rinnakkain", tila["max"] == 3, str(tila["max"]))
+        tarkista("jokainen paikka ajoi jotain, omassa tyokansiossaan ja sisaportissaan", len(tila["paikat"]) == 3 and len(tila["cwd"]) == 3 and tila["portit"] == {"39101", "39102", "39103"},
+                 f"{dict(tila['paikat'])} {tila['cwd']} {tila['portit']}")
+        tarkista("analyysi saa muistista kolmanneksen (NETTI_MUISTI_GT)", tila["env"] == {"4.00"}, str(tila["env"]))
+        tarkista("loki: paikan numero lapsen riveilla ja palvelimen riveilla", "[2] ajetaan v" in loki and "[palvelin 3] kaynnistetaan:" in loki, loki[-300:])
+        leimat = re.findall(r"heitot_v[0-9]_([0-9_]+)\.csv", loki)
+        tarkista("tulostiedostojen aikaleimat eri ajoille eri", len(leimat) == 7 and len(set(leimat)) == 7, str(leimat))
+
+        # valvonta: valmis kirjataan yhteiseen muistiin, epaonnistuva yritetaan uudelleen (ei kahta yhta aikaa), sitten pysaytys
+        for k in tila:
+            tila[k] = 0 if isinstance(tila[k], int) else type(tila[k])() if not isinstance(tila[k], collections.defaultdict) else collections.defaultdict(set)
+        a = np_.Asetukset(dict(NETTI_DATA=t, NETTI_LAHDE=v, NETTI_RINNAKKAIN="2", NETTI_ODOTUS_S="1", NETTI_VAKAUS_S="0"))
+        ps = np_.Pysaytys()
+        def pysayta_kun_valmis():                                  # kaikki ajettu ja v3:n yritykset kaytetty (tai 25 s): sitten viela 1,5 s, ettei mitaan kaynnisty lisaa
+            odota(lambda: len(tila["ajot"]) >= len(nimet) - 1 + np_.YRITYKSIA_MAX, 25.0)
+            time.sleep(1.5)
+            ps.tapahtuma.set()
+        threading.Thread(target=pysayta_kun_valmis, daemon=True).start()
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = np_.palvele_rinnakkain(a, ps, lambda p_, t_, e_: tehdas(p_, t_, e_, 0.2, ("v3.mp4",)), valitys=False, porrastus_s=0.05)
+        k = np_.Kasitellyt(a.kasitellyt_polku)
+        muut = [n for n in nimet if n != "v3.mp4"]
+        tarkista("valvonta: muut videot kerran, valmiiksi kirjattuina", all(tila["ajot"].count(n) == 1 for n in muut) and all(k.data[np_.Kasitellyt.avain("tiedostot", os.path.join(v, n))]["tila"] == "ok" for n in muut),
+                 str(tila["ajot"]))
+        tarkista("valvonta: epaonnistuva v3 yritetaan uudelleen (yritysraja 3), ei rinnakkain itsensa kanssa", tila["ajot"].count("v3.mp4") == np_.YRITYKSIA_MAX
+                 and k.valmis("tiedostot", os.path.join(v, "v3.mp4")) and tila["max"] <= 2, f"{tila['ajot'].count('v3.mp4')} {tila['max']}")
+        tarkista("valvonta: pysaytys -> paluukoodi 0", rc == 0, str(rc))
+
+    # Paikat: varaus
+    with tempfile.TemporaryDirectory() as t:
+        pk = np_.Paikat(2, np_.Kasitellyt(os.path.join(t, "k.json")), 60.0, True, kello=lambda: 1000.0)
+        tarkista("Paikat: sama lahde ei kahdelle paikalle", pk.varaa(1, "x", "tiedostot", "/x.mp4") and not pk.varaa(2, "x", "tiedostot", "/x.mp4") and pk.kaynnissa() == {1: "x.mp4"})
+        pk.vapauta(1, "x", False, 1000.0)
+        tarkista("Paikat: epaonnistunut lahde vasta odotusajan jalkeen", not pk.varaa(2, "x", "tiedostot", "/x.mp4", nyt=1030.0) and pk.varaa(2, "x", "tiedostot", "/x.mp4", nyt=1061.0))
+        aj = pk.ajot()
+        tarkista("Paikat.ajot: valilehdet paikoittain", aj == [dict(n=1, kaynnissa=False, nimi=None), dict(n=2, kaynnissa=True, nimi="x.mp4")], str(aj))
+        l1, l2 = pk.leima(), pk.leima()
+        tarkista("Paikat.leima: perakkaiset aikaleimat eri", l1 != l2, f"{l1} {l2}")
+
+    # valityspalvelin: kaksi ajoa omissa sisaporteissaan, kolmas paikka tyhja -> ajojen valin sivu
+    with tempfile.TemporaryDirectory() as t:
+        kirjoita(os.path.join(t, "heitot_x.csv"), "abcdefghij")
+        w1 = nw.WebNaytto(0, t, osoite="127.0.0.1", tila=lambda: dict(otsikko="eka"))
+        w2 = nw.WebNaytto(0, t, osoite="127.0.0.1", tila=lambda: dict(otsikko="toka"))
+        j = nw.JoutilasSivu(vapaa_portti(), t, osoite="127.0.0.1")
+        j.kaynnista()
+        suljettu = vapaa_portti()
+        ajot = [dict(n=1, kaynnissa=True, nimi="eka"), dict(n=2, kaynnissa=True, nimi="toka"), dict(n=3, kaynnissa=False, nimi=None)]
+        vp = nw.Valityspalvelin(0, {1: w1.portti, 2: w2.portti, 3: suljettu}, j.avattu_portti, lambda: ajot, osoite="127.0.0.1")
+        p = vp.portti
+        try:
+            s1, _, b1 = pyyda(p, "/ajo/1/tila")
+            s2, _, b2 = pyyda(p, "/ajo/2/tila")
+            s3, _, b3 = pyyda(p, "/ajo/3/tila")
+            tarkista("/ajo/<n>/tila: oikean ajon tila, tyhja paikka -> ajojen valin sivu", s1 == s2 == s3 == 200 and json.loads(b1).get("otsikko") == "eka" and json.loads(b2).get("otsikko") == "toka"
+                     and json.loads(b3).get("joutilas") is True, f"{b1[:60]} {b3[:60]}")
+            s, h, b = pyyda(p, "/ajot.json")
+            tarkista("/ajot.json: paikat", s == 200 and json.loads(b) == dict(ajot=ajot))
+            s, h, b = pyyda(p, "/")
+            tarkista("etusivu: ajojen valin sivu valilehtineen", s == 200 and b'id="ajot"' in b and b'fetch("/ajot.json"' in b)
+            yht = socket.create_connection(("127.0.0.1", p), timeout=5)
+            yht.sendall(b"GET /ajo/1 HTTP/1.1\r\nHost: x\r\n\r\n")
+            vast = yht.recv(4096)
+            yht.close()
+            tarkista("/ajo/1 -> /ajo/1/ (suhteelliset osoitteet)", vast.startswith(b"HTTP/1.1 301") and b"Location: /ajo/1/" in vast, vast[:80].decode("latin-1"))
+            s, h, b = pyyda(p, "/ajo/1/tiedostot/heitot_x.csv", {"Range": "bytes=2-5"})
+            tarkista("lataus (Range) valityksen lapi", s == 206 and b == b"cdef", f"{s} {b!r}")
+            s, h, b = pyyda(p, "/ajo/2/", metodi="HEAD")
+            tarkista("HEAD valityksen lapi", s == 200 and b == b"" and "text/html" in h.get("Content-Type", ""))
+            s, h, b = pyyda(p, "/ajo/1/aloitus", metodi="POST")
+            tarkista("POST (Aloitus) valityksen lapi analyysille", s not in (405, 502, 503), str(s))
+            import http.client
+            c = http.client.HTTPConnection("127.0.0.1", p, timeout=5)
+            c.request("GET", "/ajo/1/tila")
+            x1 = c.getresponse().read()
+            c.request("GET", "/ajo/2/tila")
+            x2 = c.getresponse().read()
+            c.close()
+            tarkista("sama selainyhteys usealle pyynnolle (keep-alive)", json.loads(x1)["otsikko"] == "eka" and json.loads(x2)["otsikko"] == "toka")
+            kuva = np.zeros((1080, 1920, 3), np.uint8)
+            lopeta = threading.Event()
+            silmukka = threading.Thread(target=lambda: w1.paasilmukka(lopeta, lambda: False), daemon=True)
+            silmukka.start()
+            yht = socket.create_connection(("127.0.0.1", p), timeout=10)
+            yht.sendall(b"GET /ajo/1/video.mjpg HTTP/1.1\r\nHost: x\r\n\r\n")
+            data, t0 = b"", time.time()
+            while data.count(b"\xff\xd9") < 1 and time.time() - t0 < 8:
+                w1.anna(kuva.copy())
+                try:
+                    yht.settimeout(0.2)
+                    data += yht.recv(65536)
+                except socket.timeout:
+                    pass
+            tarkista("MJPEG-virta valityksen lapi", data.startswith(b"HTTP/1.1 200") and b"\xff\xd8" in data and w1._katsojat == 1, f"{len(data)} {w1._katsojat}")
+            yht.close()
+            tarkista("selaimen sulkema virta sulkee sisayhteyden (katsojat 0)", odota(lambda: w1._katsojat == 0, 5.0), str(w1._katsojat))
+            lopeta.set()
+            w2.sulje()
+            s, _, b = pyyda(p, "/ajo/2/tila")
+            tarkista("ajo paattyi (portti kiinni) -> paikan sivu on ajojen valin sivu", s == 200 and json.loads(b).get("joutilas") is True)
+        finally:
+            vp.sulje()
+            j.pysayta()
+            w1.sulje()
+            w2.sulje()
+        vanha = os.environ.get("NETTI_WEB_SALASANA")
+        os.environ["NETTI_WEB_SALASANA"] = "s"
+        try:
+            vp = nw.Valityspalvelin(0, {1: vapaa_portti()}, vapaa_portti(), lambda: [], osoite="127.0.0.1")
+            s, h, _ = pyyda(vp.portti, "/ajot.json")
+            s2, _, _ = pyyda(vp.portti, "/ajot.json", {"Authorization": "Basic " + base64.b64encode(b":s").decode()})
+            tarkista("salasana tarkistetaan valityspalvelimessa", s == 401 and s2 == 200, f"{s} {s2}")
+            vp.sulje()
+        finally:
+            if vanha is None:
+                os.environ.pop("NETTI_WEB_SALASANA", None)
+            else:
+                os.environ["NETTI_WEB_SALASANA"] = vanha
+    vanha = os.environ.get("NETTI_MUISTI_GT")
+    os.environ["NETTI_MUISTI_GT"] = "2,5"
+    try:
+        m = ny.muisti_gt()
+    finally:
+        if vanha is None:
+            os.environ.pop("NETTI_MUISTI_GT", None)
+        else:
+            os.environ["NETTI_MUISTI_GT"] = vanha
+    tarkista("NETTI_MUISTI_GT rajaa analyysin muistin", m is not None and abs(m - 2.5) < 1e-9, str(m))
+    with open(os.path.join(KOTI, "netti_live.py"), encoding="utf-8") as f:
+        tarkista("netti_live: --web-osoite valitetaan selainnakymalle", "osoite=a.web_osoite" in f.read())
+
+
 def main():
     for t in (testaa_ymparisto, testaa_asetukset, testaa_komento, testaa_tiedostot_ja_muisti, testaa_silmukka, testaa_linkkilista, testaa_odotuksen_ylivuoto, testaa_hiljainen_odotus, testaa_lapsiprosessi, testaa_web, testaa_netti_live_palvelinosat,
-              testaa_videon_nimi_palvelin, testaa_web_resoluutio, testaa_web_videon_nimi, testaa_web_syote, testaa_web_syote_kuittaus, testaa_web_syote_ei_hukkaa, testaa_web_lisaviive, testaa_web_tilasto, testaa_joutilas, testaa_web_hls):
+              testaa_videon_nimi_palvelin, testaa_web_resoluutio, testaa_web_videon_nimi, testaa_web_syote, testaa_web_syote_kuittaus, testaa_web_syote_ei_hukkaa, testaa_web_lisaviive, testaa_web_tilasto, testaa_joutilas, testaa_web_hls, testaa_rinnakkain):
         t()
     print()
     if VIRHEITA:

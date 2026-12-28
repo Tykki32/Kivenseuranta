@@ -2591,6 +2591,7 @@ def main():
     ap.add_argument("--kello-paikka", help="kellon laatikon vasen ylakulma kuvassa X,Y (pikselia); oletus: kuvan keskella mainosgrafiikan (Hyvinkaan Liikenne) alla")
     ap.add_argument("--ei-ikkunaa", action="store_true", help="ei ikkunaa (palvelin / testaus)")
     ap.add_argument("--web", type=int, default=0, metavar="PORTTI", help="palvelin: kuva, loki ja tulostiedostot selaimeen (http://palvelin:PORTTI) ikkunan sijaan; 0 = pois. Salasana: ymparistomuuttujat NETTI_WEB_KAYTTAJA ja NETTI_WEB_SALASANA")
+    ap.add_argument("--web-osoite", default="0.0.0.0", help="--web: osoite, jossa selainportti kuuntelee (rinnakkaisajossa netti_palvelin kayttaa 127.0.0.1:ta: selain nakee ajon palvelimen kautta)")
     ap.add_argument("--web-leveys", type=int, default=1920, help="--web: selaimeen menevan kuvan leveys (px); oletus 1920 = analysoitu kuva sellaisenaan (sama resoluutio kuin lahdevideosta luettu, ei pienennysta); "
                     "pienempi = kevyempi verkolle ja prosessorille (kuva pakataan vain, kun joku katsoo)")
     ap.add_argument("--web-fps", type=float, default=8.0, help="--web: selaimeen menevan kuvan enimmaistaajuus katsojaa kohden (kuvaa/s)")
@@ -2646,7 +2647,7 @@ def main():
         import netti_web as nw
         loki_rivit = nw.asenna_lokipuskuri()               # konsolitulosteen kopio selaimen lokinakymaan (docker logs saa tulosteet kuten ennenkin)
         ulos_polku = a.ulos or (None if a.ei_csv else a.csv)     # ("auto" = tyohakemistoon, kuten alempana)
-        naytto = nw.WebNaytto(a.web, os.path.dirname(os.path.abspath(ulos_polku)) if ulos_polku else None, a.web_leveys, a.web_fps, a.web_laatu, loki_rivit=loki_rivit,
+        naytto = nw.WebNaytto(a.web, os.path.dirname(os.path.abspath(ulos_polku)) if ulos_polku else None, a.web_leveys, a.web_fps, a.web_laatu, osoite=a.web_osoite, loki_rivit=loki_rivit,
                               tila=lambda: dict(joutilas=True, valmistelu=True, otsikko="kalibrointi ja laskentaprosessit (noin 1-2 min)"))
         naytto.kaynnissa = False
         naytto._julkaise(nw.odotuskuva("Analyysi kaynnistyy"), laske=False)
@@ -2758,7 +2759,7 @@ def main():
     else:
         naytto = None if a.ei_ikkunaa else Naytto(a.nayttotila, a.ikkuna_leveys)
     if not a.hiljaa:
-        print(f"Kuva tulee {a.viive:.0f} s viiveella. " + (f"Selainnakyma: http://<palvelin>:{naytto.portti}/ " if a.web else "Ikkuna: 'q' tai ESC (tai ikkunan sulkeminen) lopettaa, 'f' vaihtaa kokoruudun. " if naytto else "")
+        print(f"Kuva tulee {a.viive:.0f} s viiveella. " + ((f"Selainnakyma: http://<palvelin>:{naytto.portti}/ " if a.web_osoite != "127.0.0.1" else f"Selainnakyma: sisaportti {naytto.portti} (rinnakkaisajo: selaimessa palvelimen sivun valilehti) ") if a.web else "Ikkuna: 'q' tai ESC (tai ikkunan sulkeminen) lopettaa, 'f' vaihtaa kokoruudun. " if naytto else "")
               + (f"Tallennus: {a.ulos} ({kirjoittaja.nimi})" if kirjoittaja else "Ei tallennusta (lisaa --ulos)."), flush=True)
         print(f"Heittojen tiedot: {a.csv} (kivikohtaiset vakiot: {os.path.splitext(a.csv)[0]}_kivet.csv)" if a.csv else "Ei CSV-tallennusta (--ei-csv).", flush=True)
     kirjaaja = Kirjaaja(a.csv, a.hiljaa, lahde.fps, a.tapahtumat, a.radat)

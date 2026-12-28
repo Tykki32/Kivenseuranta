@@ -19,6 +19,10 @@ NETTI_JATKUVA=1 = valvonta: kun ajo paattyy (live-lahetys loppui, tai YouTube-la
 saatavilla, toistuva sama virhe kirjataan lokiin kokonaan vain ensimmaisella kerralla, sen jalkeen yhteenvetorivi kerran tunnissa (LapsenTuloste): loki ei kasva, vaikka lahetysta
 odotettaisiin paivia.
 
+NETTI_RINNAKKAIN=N (2-4; oletus 1) = kansion / linkkilistan valvonnassa enintaan N analyysia yhta aikaa: jonon seuraava lahde kaynnistyy heti, kun jokin paikka vapautuu (sama
+lahde ei kaynnisty kahdesti). Analyysit kuuntelevat omissa sisaporteissaan (127.0.0.1); selaimen portissa (NETTI_WEB_PORTTI) on valityspalvelin (netti_web.Valityspalvelin), jonka sivulla
+valilehdet valitsevat katsottavan analyysin (/ajo/<n>/). Kukin analyysi saa muistista oman osuutensa (NETTI_MUISTI_GT lapsiprosessille).
+
 SIGTERM / SIGINT (docker stop): lapsiprosessi saa saman signaalin ja viimeistelee tallenteen ja CSV:n; jos se ei ehdi NETTI_SULKU_S sekunnissa, se tapetaan.
 Vain standardikirjasto (+ netti_ymparisto.py)."""
 import argparse
@@ -47,6 +51,8 @@ NOPEA_EPAONNISTUMINEN_S = 120.0          # ajo, joka paattyy virheeseen nopeammi
 HILJAINEN_ILMOITUS_S = 3600.0
 YRITYKSIA_MAX = 3                        # tiedosto, jonka analyysi epaonnistuu nain monta kertaa, ohitetaan valvonnassa
 LINKKI_YRITYKSIA_MAX = 10                # linkkilistan rivi, jonka analyysi alkoi mutta paattyi virheeseen nain monta kertaa, jaa pois (nopeat epaonnistumiset eivat laske: ks. yllä)
+RINNAKKAIN_MAX = 4                       # NETTI_RINNAKKAIN: enintaan nain monta analyysia yhta aikaa
+SISAPORTTI_ALKU = 39100                  # rinnakkaisajo: ajojen valin sivu tassa, analyysipaikka n portissa SISAPORTTI_ALKU + n (127.0.0.1; selain nakee ne valityspalvelimen kautta)
 LISTALAJIT = ("youtube_lista", "url_lista")   # linkkilistan rivien lajit (youtube / url + "_lista"): ajetaan kerran, epaonnistuminen pidentaa odotusta rivikohtaisesti
 OTSIKKO_PAIKKA = "{otsikko}"             # tulostiedoston nimessa: netti_live.py korvaa sen YouTube-videon nimella (sama merkkijono kuin netti_live.OTSIKKO_PAIKKA; testi varmistaa)
 YOUTUBE_OSOITE = re.compile(r"youtube\.com|youtu\.be|youtube-nocookie\.com", re.IGNORECASE)
@@ -57,8 +63,13 @@ class AsetusVirhe(Exception):
     pass
 
 
+_LOKI = threading.local()                # rinnakkaisajon paikka (saikeen oma): lokirivit "[palvelin 2] ..."
+_TULOSTE_LUKKO = threading.Lock()
+
+
 def loki(*a):
-    print("[palvelin]", *a, flush=True)
+    paikka = getattr(_LOKI, "paikka", None)
+    _kirjoita_lokiin(" ".join(str(x) for x in (f"[palvelin {paikka}]" if paikka else "[palvelin]",) + a) + "\n")
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -125,6 +136,7 @@ class Asetukset:
         self.ei_kelloa = _totuus(env, "NETTI_EI_KELLOA", False)
         self.hiljaa = _totuus(env, "NETTI_HILJAA", False)
         self.web_portti = _luku(env, "NETTI_WEB_PORTTI", 63884, int, 0, 65535)
+        self.rinnakkain = _luku(env, "NETTI_RINNAKKAIN", 1, int, 1, RINNAKKAIN_MAX)  # analyysia yhta aikaa (kansion / linkkilistan valvonta)
         self.web_leveys = _luku(env, "NETTI_WEB_LEVEYS", 1920, int, 160, 1920)       # selaimeen menevan kuvan leveys: 1920 = analysoitu kuva sellaisenaan (ei pienennysta)
         self.web_fps = _luku(env, "NETTI_WEB_FPS", 8.0, float, 0.5, 30.0)
         self.web_laatu = _luku(env, "NETTI_WEB_LAATU", 75, int, 10, 100)
@@ -260,8 +272,9 @@ def valitse_lataus(muisti_gt):
     return 15.0 if muisti_gt >= 6.0 else 8.0
 
 
-def rakenna_komento(a, laji, arvo, leima, tila_polku=None, muisti_gt=None, lisa=()):
-    """netti_live.py:n komentorivi yhdelle ajolle. laji: youtube | url | tiedostot (tai linkkilistan rivi: youtube_lista | url_lista)."""
+def rakenna_komento(a, laji, arvo, leima, tila_polku=None, muisti_gt=None, lisa=(), web=None):
+    """netti_live.py:n komentorivi yhdelle ajolle. laji: youtube | url | tiedostot (tai linkkilistan rivi: youtube_lista | url_lista). web = (portti, osoite): rinnakkaisajon sisaportti
+    (selain nakee ajon valityspalvelimen kautta); oletus NETTI_WEB_PORTTI kaikista osoitteista."""
     if laji in LISTALAJIT:
         laji = laji[:-len("_lista")]
     tag = tunniste(laji, arvo)
@@ -270,7 +283,11 @@ def rakenna_komento(a, laji, arvo, leima, tila_polku=None, muisti_gt=None, lisa=
     # lahde yhtena argumenttina (--youtube=ARVO): erillisena argumenttina viivalla alkava arvo (noin 1,6 % YouTube-tunnuksista alkaa viivalla) tulkittaisiin valitsimeksi ja ajo epaonnistuisi
     cmd = [sys.executable, "-u", os.path.join(HERE, "netti_live.py"), f"{valitsin}={arvo}", "--ei-ikkunaa"]
     if a.web_portti:
-        cmd += ["--web", str(a.web_portti), "--web-leveys", str(a.web_leveys), "--web-fps", f"{a.web_fps:g}", "--web-laatu", str(a.web_laatu)]
+        if web is not None:
+            cmd += ["--web", str(web[0]), "--web-osoite", web[1]]
+        else:
+            cmd += ["--web", str(a.web_portti)]
+        cmd += ["--web-leveys", str(a.web_leveys), "--web-fps", f"{a.web_fps:g}", "--web-laatu", str(a.web_laatu)]
     if a.tallenna_video:
         cmd += ["--ulos", os.path.join(a.ulos_kansio, f"kivenseuranta_{nimi_osa}_{leima}.mp4"), "--koodekki", a.koodekki, "--x264-preset", a.preset, "--aani", a.aani]
         if a.web_portti and a.hls:
@@ -317,6 +334,7 @@ class Kasitellyt:
 
     def __init__(self, polku):
         self.polku = polku
+        self._lukko = threading.RLock()                        # rinnakkaisajossa usea saie kirjaa
         try:
             with open(polku, "r", encoding="utf-8") as f:
                 self.data = json.load(f)
@@ -358,6 +376,10 @@ class Kasitellyt:
     def kirjaa(self, laji, arvo, onnistui, nyt=None, odotus_s=60.0, nopea=False):
         """Kirjaa ajon tuloksen. Linkkilistan rivin epaonnistuminen asettaa seuraavan yrityksen ajan (odotus_s). nopea = linkki ei ollut saatavilla (ajo paattyi virheeseen alle
         NOPEA_EPAONNISTUMINEN_S:ssa): sita ei lasketa yrityksiin (ajastettua lahetysta odotetaan, kunnes se alkaa), vain ei_saatavilla-laskuriin."""
+        with self._lukko:
+            return self._kirjaa(laji, arvo, onnistui, nyt, odotus_s, nopea)
+
+    def _kirjaa(self, laji, arvo, onnistui, nyt, odotus_s, nopea):
         a = self.avain(laji, arvo)
         r = self.data.get(a, {})
         if laji == "tiedostot" and r.get("sormenjalki") != self._sormenjalki(laji, arvo):
@@ -377,6 +399,10 @@ class Kasitellyt:
         return r
 
     def tallenna(self):
+        with self._lukko:
+            self._tallenna()
+
+    def _tallenna(self):
         try:
             os.makedirs(os.path.dirname(self.polku), exist_ok=True)
             tmp = self.polku + ".tmp"
@@ -476,11 +502,19 @@ class LapsenTuloste:
 
 
 def _kirjoita_lokiin(teksti):
-    try:
-        sys.stdout.write(teksti)
-    except UnicodeEncodeError:
-        sys.stdout.write(teksti.encode("ascii", "replace").decode("ascii"))
-    sys.stdout.flush()
+    with _TULOSTE_LUKKO:                                        # rinnakkaisajo: rivit eivat sekoitu keskenaan
+        try:
+            sys.stdout.write(teksti)
+        except UnicodeEncodeError:
+            sys.stdout.write(teksti.encode("ascii", "replace").decode("ascii"))
+        sys.stdout.flush()
+
+
+def _etuliitteella(paikka):
+    """Rinnakkaisajon lapsen tuloste lokiin: jokainen rivi alkaa paikan numerolla ("[2] ...")."""
+    def kirjoita(teksti):
+        _kirjoita_lokiin("".join(f"[{paikka}] {r}" for r in teksti.splitlines(True)))
+    return kirjoita
 
 
 def _lue_tuloste(virta, tuloste):
@@ -604,7 +638,9 @@ def _lahteen_nimi(laji, arvo):
     return os.path.basename(arvo) if laji == "tiedostot" else str(arvo)[:100]
 
 
-def _palvele(a, pysaytys, ajuri, muisti_gt, kello, joutilas, tuloste):
+def _palvele(a, pysaytys, ajuri, muisti_gt, kello, joutilas, tuloste, paikka=None, paikat=None, web=None):
+    """paikka, paikat (Paikat), web: rinnakkaisajon analyysipaikka (palvele_rinnakkain): lahde ajetaan vain, jos paikat.varaa sen tälle paikalle (muut paikat eivat aja sita),
+    tilatiedosto ja tyokansio ovat paikan omat, kasitellyt ja odottavat lahteet yhteiset, selainportti web = (sisaportti, osoite)."""
     ajuri = ajuri or (lambda cmd, env=None, cwd=None: aja_lapsi(cmd, pysaytys, a.sulku_s, env, cwd, tuloste))
 
     def odota(sekuntia):
@@ -617,9 +653,11 @@ def _palvele(a, pysaytys, ajuri, muisti_gt, kello, joutilas, tuloste):
     if not ok:
         print(f"[palvelin] virhe: {syy}", file=sys.stderr, flush=True)
         return 2
-    tila_polku = os.path.join(a.tyo_kansio, "ajon_tila.json")
-    kasitellyt = Kasitellyt(a.kasitellyt_polku)
-    odottavat = {}                                                  # Kasitellyt.avain -> lahde, joka ei edellisella kerralla ollut saatavilla: dict(n, alku, ilmoitettu, tunniste)
+    tila_polku = os.path.join(a.tyo_kansio, "ajon_tila.json" if paikka is None else f"ajon_tila_{paikka}.json")
+    tyo = a.tyo_kansio if paikka is None else os.path.join(a.tyo_kansio, f"ajo_{paikka}")
+    os.makedirs(tyo, exist_ok=True)
+    kasitellyt = paikat.kasitellyt if paikat is not None else Kasitellyt(a.kasitellyt_polku)
+    odottavat = paikat.odottavat if paikat is not None else {}                                                  # Kasitellyt.avain -> lahde, joka ei edellisella kerralla ollut saatavilla: dict(n, alku, ilmoitettu, tunniste)
     paluu = 0
     viim_tyhja_ilmoitus = None
     huomautetut = set()                                             # linkkilistan jo ilmoitetut virheelliset rivit (ilmoitetaan kerran, ei joka kierroksella)
@@ -630,7 +668,7 @@ def _palvele(a, pysaytys, ajuri, muisti_gt, kello, joutilas, tuloste):
                 loki("ei analysoitavia videoita" + (f" (kansio {os.path.dirname(a.arvo['kuvio'])})" if a.laji == "tiedostot" else ""))
                 return paluu or 3
             nyt = time.monotonic()
-            if viim_tyhja_ilmoitus is None or nyt - viim_tyhja_ilmoitus > 1800:
+            if paikka in (None, 1) and (viim_tyhja_ilmoitus is None or nyt - viim_tyhja_ilmoitus > 1800):      # (rinnakkaisajossa vain ensimmainen paikka ilmoittaa)
                 loki(f"valvonta: ei uusia videoita, tarkistetaan {a.odotus_s:.0f} s valein" + (f" ({os.path.dirname(a.arvo['kuvio'])}" + (f", linkkilista {a.linkit_polku}" if a.linkit_polku and a.arvo["kokoelma"] else "") + ")" if a.laji == "tiedostot" else ""))
                 viim_tyhja_ilmoitus = nyt
             if odota(a.odotus_s):
@@ -640,89 +678,236 @@ def _palvele(a, pysaytys, ajuri, muisti_gt, kello, joutilas, tuloste):
         for laji, arvo in jono:
             if pysaytys.pyydetty():
                 return 0
-            leima = time.strftime("%Y%m%d_%H%M%S")
-            try:
-                os.remove(tila_polku)
-            except OSError:
-                pass
-            cmd = rakenna_komento(a, laji, arvo, leima, tila_polku, muisti_gt)
             avain = Kasitellyt.avain(laji, arvo)
-            w = odottavat.get(avain)
-            if w is None:
-                loki("kaynnistetaan: " + " ".join(shlex.quote(x) for x in cmd[1:]))
-            tuloste.aloita(hiljaa=w is not None)
-            if joutilas is not None:
-                joutilas.pysayta()                                  # analyysi avaa selainportin itse
-            t0 = time.monotonic()
-            rc = ajuri(cmd, env=None, cwd=a.tyo_kansio)
-            kesto = time.monotonic() - t0
-            pidossa = tuloste.lopeta()
-            if pysaytys.pyydetty():
-                tuloste.kirjoita(pidossa)
-                loki(f"pysaytetty (ajo paattyi koodiin {rc}, kesto {kesto:.0f} s)")
-                return 0
-            tila = lue_tila(tila_polku) or {}
-            paattyi = f"ajo paattyi{' (' + str(tila['otsikko'])[:120] + ')' if tila.get('otsikko') else ''}: koodi {rc}, kesto {kesto:.0f} s"
-            if rc != 0:
-                paluu = rc
-            nopea = a.jatkuva and laji != "tiedostot" and rc != 0 and kesto < NOPEA_EPAONNISTUMINEN_S
-            hiljaa = False                                          # toistuva sama 'ei saatavilla' -virhe: ei rivia joka yrityksesta
-            if nopea:
-                tunniste = _virheen_tunniste(tuloste.hanta)
+            if paikat is not None and not paikat.varaa(paikka, avain, laji, arvo, tila_polku, kello()):
+                continue                                            # toinen paikka ajaa sita, se on jo valmis tai sen uusi yritys on vasta myohemmin
+            tulos_ok = False
+            try:
+                leima = paikat.leima() if paikat is not None else time.strftime("%Y%m%d_%H%M%S")
+                try:
+                    os.remove(tila_polku)
+                except OSError:
+                    pass
+                cmd = rakenna_komento(a, laji, arvo, leima, tila_polku, muisti_gt, web=web)
+                w = odottavat.get(avain)
                 if w is None:
-                    odottavat[avain] = dict(n=1, alku=kello(), ilmoitettu=kello(), tunniste=tunniste)
-                    loki(paattyi)
-                    loki(f"lahde ei ole saatavilla (esim. ajastettu lahetys ei ole alkanut): yritetaan {a.odotus_s:.0f} s valein, kunnes se onnistuu; sama virhe kirjataan "
-                         f"lokiin seuraavan kerran {HILJAINEN_ILMOITUS_S / 3600:g} tunnin kuluttua")
-                else:
-                    w["n"] += 1
-                    if tunniste != w["tunniste"]:
-                        tuloste.kirjoita(pidossa)
-                        loki(paattyi + f" (lahde ei vielakaan saatavilla, {w['n']}. yritys; virhe muuttui)")
-                        w["tunniste"], w["ilmoitettu"] = tunniste, kello()
-                    elif kello() - w["ilmoitettu"] >= HILJAINEN_ILMOITUS_S - 1e-6:
-                        viim = tuloste.virherivi() or f"koodi {rc}"
-                        loki(f"{_lahteen_nimi(laji, arvo)}: ei vielakaan saatavilla ({w['n']} yritysta {time.strftime('%d.%m. %H:%M', time.localtime(w['alku']))} alkaen, "
-                             f"{a.odotus_s:.0f} s valein): {viim[:200]}")
-                        w["ilmoitettu"] = kello()
-                hiljaa = True
-            else:
-                hiljainen_kierros = False
-                tuloste.kirjoita(pidossa)
-                if odottavat.pop(avain, None) is not None:
-                    loki(f"lahde saatavilla {w['n'] + 1}. yrityksella")
-                loki(paattyi)
-            if not a.jatkuva:
-                continue
-            if laji in LISTALAJIT:                                  # linkkilistan rivi: ajetaan kerran; ei saatavilla -> yritetaan NETTI_ODOTUS_S valein loputtomiin, alkanut analyysi rajallinen maara
-                r = kasitellyt.kirjaa(laji, arvo, rc == 0, kello(), a.odotus_s, nopea=nopea)
-                if rc == 0:
-                    loki("linkki analysoitu: sita ei ajeta uudelleen (poista rivi tiedostosta kasitellyt.json, jos haluat ajaa sen uudelleen)")
-                elif r["yrityksia"] >= LINKKI_YRITYKSIA_MAX:
-                    loki(f"linkin analyysi alkoi mutta epaonnistui {r['yrityksia']} kertaa: ei yriteta enaa ({arvo[:80]})")
-                elif not hiljaa:
-                    loki(f"linkin analyysi epaonnistui (yritys {r['yrityksia']} / {LINKKI_YRITYKSIA_MAX}): uusi yritys {a.odotus_s:.0f} s kuluttua")
-                continue
-            if laji == "tiedostot":
-                r = kasitellyt.kirjaa(laji, arvo, rc == 0)
-                if rc != 0:
-                    loki(f"analyysi epaonnistui ({os.path.basename(arvo)}, yritys {r['yrityksia']} / {YRITYKSIA_MAX})" + ("; ohitetaan jatkossa" if r["yrityksia"] >= YRITYKSIA_MAX else ""))
-            elif rc == 0 and not tila.get("live", True):          # VOD valmis: ei toisteta (live-lahetys sen sijaan ajetaan uudelleen, kun seuraava alkaa)
-                kasitellyt.kirjaa(laji, arvo, True)
-            if laji != "tiedostot":
-                if rc == 0 and kasitellyt.valmis(laji, arvo):
-                    loki("lahde analysoitu kokonaan (ei live-lahetys): sita ei ajeta uudelleen")
-                    continue
-                if not hiljaa:
-                    loki(f"valvonta: uusi yritys {a.odotus_s:.0f} s kuluttua")
-                if odota(a.odotus_s):
+                    loki("kaynnistetaan: " + " ".join(shlex.quote(x) for x in cmd[1:]))
+                tuloste.aloita(hiljaa=w is not None)
+                if joutilas is not None:
+                    joutilas.pysayta()                                  # analyysi avaa selainportin itse
+                t0 = time.monotonic()
+                rc = ajuri(cmd, env=None, cwd=tyo)
+                tulos_ok = rc == 0
+                kesto = time.monotonic() - t0
+                pidossa = tuloste.lopeta()
+                if pysaytys.pyydetty():
+                    tuloste.kirjoita(pidossa)
+                    loki(f"pysaytetty (ajo paattyi koodiin {rc}, kesto {kesto:.0f} s)")
                     return 0
+                tila = lue_tila(tila_polku) or {}
+                paattyi = f"ajo paattyi{' (' + str(tila['otsikko'])[:120] + ')' if tila.get('otsikko') else ''}: koodi {rc}, kesto {kesto:.0f} s"
+                if rc != 0:
+                    paluu = rc
+                nopea = a.jatkuva and laji != "tiedostot" and rc != 0 and kesto < NOPEA_EPAONNISTUMINEN_S
+                hiljaa = False                                          # toistuva sama 'ei saatavilla' -virhe: ei rivia joka yrityksesta
+                if nopea:
+                    tunniste = _virheen_tunniste(tuloste.hanta)
+                    if w is None:
+                        odottavat[avain] = dict(n=1, alku=kello(), ilmoitettu=kello(), tunniste=tunniste)
+                        loki(paattyi)
+                        loki(f"lahde ei ole saatavilla (esim. ajastettu lahetys ei ole alkanut): yritetaan {a.odotus_s:.0f} s valein, kunnes se onnistuu; sama virhe kirjataan "
+                             f"lokiin seuraavan kerran {HILJAINEN_ILMOITUS_S / 3600:g} tunnin kuluttua")
+                    else:
+                        w["n"] += 1
+                        if tunniste != w["tunniste"]:
+                            tuloste.kirjoita(pidossa)
+                            loki(paattyi + f" (lahde ei vielakaan saatavilla, {w['n']}. yritys; virhe muuttui)")
+                            w["tunniste"], w["ilmoitettu"] = tunniste, kello()
+                        elif kello() - w["ilmoitettu"] >= HILJAINEN_ILMOITUS_S - 1e-6:
+                            viim = tuloste.virherivi() or f"koodi {rc}"
+                            loki(f"{_lahteen_nimi(laji, arvo)}: ei vielakaan saatavilla ({w['n']} yritysta {time.strftime('%d.%m. %H:%M', time.localtime(w['alku']))} alkaen, "
+                                 f"{a.odotus_s:.0f} s valein): {viim[:200]}")
+                            w["ilmoitettu"] = kello()
+                    hiljaa = True
+                else:
+                    hiljainen_kierros = False
+                    tuloste.kirjoita(pidossa)
+                    if odottavat.pop(avain, None) is not None:
+                        loki(f"lahde saatavilla {w['n'] + 1}. yrityksella")
+                    loki(paattyi)
+                if not a.jatkuva:
+                    continue
+                if laji in LISTALAJIT:                                  # linkkilistan rivi: ajetaan kerran; ei saatavilla -> yritetaan NETTI_ODOTUS_S valein loputtomiin, alkanut analyysi rajallinen maara
+                    r = kasitellyt.kirjaa(laji, arvo, rc == 0, kello(), a.odotus_s, nopea=nopea)
+                    if rc == 0:
+                        loki("linkki analysoitu: sita ei ajeta uudelleen (poista rivi tiedostosta kasitellyt.json, jos haluat ajaa sen uudelleen)")
+                    elif r["yrityksia"] >= LINKKI_YRITYKSIA_MAX:
+                        loki(f"linkin analyysi alkoi mutta epaonnistui {r['yrityksia']} kertaa: ei yriteta enaa ({arvo[:80]})")
+                    elif not hiljaa:
+                        loki(f"linkin analyysi epaonnistui (yritys {r['yrityksia']} / {LINKKI_YRITYKSIA_MAX}): uusi yritys {a.odotus_s:.0f} s kuluttua")
+                    continue
+                if laji == "tiedostot":
+                    r = kasitellyt.kirjaa(laji, arvo, rc == 0)
+                    if rc != 0:
+                        loki(f"analyysi epaonnistui ({os.path.basename(arvo)}, yritys {r['yrityksia']} / {YRITYKSIA_MAX})" + ("; ohitetaan jatkossa" if r["yrityksia"] >= YRITYKSIA_MAX else ""))
+                elif rc == 0 and not tila.get("live", True):          # VOD valmis: ei toisteta (live-lahetys sen sijaan ajetaan uudelleen, kun seuraava alkaa)
+                    kasitellyt.kirjaa(laji, arvo, True)
+                if laji != "tiedostot":
+                    if rc == 0 and kasitellyt.valmis(laji, arvo):
+                        loki("lahde analysoitu kokonaan (ei live-lahetys): sita ei ajeta uudelleen")
+                        continue
+                    if not hiljaa:
+                        loki(f"valvonta: uusi yritys {a.odotus_s:.0f} s kuluttua")
+                    if odota(a.odotus_s):
+                        return 0
+            finally:
+                if paikat is not None:
+                    paikat.vapauta(paikka, avain, tulos_ok, kello())
         if not hiljainen_kierros:
             viim_tyhja_ilmoitus = None
         if not a.jatkuva:
             return paluu
         if a.laji == "tiedostot" and odota(a.odotus_s):                 # YouTube / virta: odotus on jo tehty ylempana
             return 0
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# RINNAKKAISAJO (NETTI_RINNAKKAIN > 1)
+# ---------------------------------------------------------------------------------------------------------------------
+class Paikat:
+    """Rinnakkaisajon paikkojen yhteinen tila: mika lahde on kaynnissa missakin paikassa (sama lahde ei kaynnisty kahdesti), yhteinen kasitellyt-muisti ja ei saatavilla -lahteiden
+    ilmoituslaskurit. Valvonnassa epaonnistunut tiedosto yritetaan uudelleen vasta NETTI_ODOTUS_S:n kuluttua (perakkaisajossa: seuraavalla kierroksella); ilman valvontaa kukin lahde
+    ajetaan kerran."""
+
+    def __init__(self, n, kasitellyt, odotus_s, jatkuva, kello=time.time):
+        self.n, self.kasitellyt, self.odotus_s, self.jatkuva, self._kello = int(n), kasitellyt, float(odotus_s), bool(jatkuva), kello
+        self.odottavat = {}
+        self._lukko = threading.Lock()
+        self._kaynnissa = {}                                        # Kasitellyt.avain -> paikka
+        self._paikalla = {}                                         # paikka -> dict(nimi, alkoi, tila_polku)
+        self._paattyi = {}                                          # Kasitellyt.avain -> (aika, onnistui)
+        self._aloitetut = set()
+        self._viim_leima = None
+
+    def varaa(self, paikka, avain, laji, arvo, tila_polku=None, nyt=None):
+        """True, jos lahde varattiin paikalle (paikka ajaa sen); False, jos se on toisen paikan ajossa, jo valmis tai odottaa uutta yritysta."""
+        nyt = self._kello() if nyt is None else nyt
+        with self._lukko:
+            if avain in self._kaynnissa:
+                return False
+            if not self.jatkuva:
+                if avain in self._aloitetut:
+                    return False
+            else:
+                if self.kasitellyt.valmis(laji, arvo) or self.kasitellyt.odottaa(laji, arvo, nyt):
+                    return False                                    # toinen paikka ajoi sen taman kierroksen aikana
+                p = self._paattyi.get(avain)
+                if p is not None and not p[1] and nyt - p[0] < self.odotus_s - 1e-6:
+                    return False
+            self._kaynnissa[avain] = paikka
+            self._aloitetut.add(avain)
+            self._paikalla[paikka] = dict(nimi=_lahteen_nimi(laji, arvo), alkoi=nyt, tila_polku=tila_polku)
+            return True
+
+    def vapauta(self, paikka, avain, onnistui, nyt=None):
+        with self._lukko:
+            self._kaynnissa.pop(avain, None)
+            self._paikalla.pop(paikka, None)
+            self._paattyi[avain] = (self._kello() if nyt is None else nyt, bool(onnistui))
+
+    def kaynnissa(self):
+        """{paikka: lahteen nimi} kaynnissa olevista ajoista."""
+        with self._lukko:
+            return {k: v["nimi"] for k, v in self._paikalla.items()}
+
+    def ajot(self):
+        """Selaimen valilehdet (netti_web.Valityspalvelin /ajot.json): [dict(n, kaynnissa, nimi)] paikoittain; nimi = YouTube-videon nimi (ajon tilatiedostosta) tai lahde."""
+        with self._lukko:
+            paikalla = {k: dict(v) for k, v in self._paikalla.items()}
+        out = []
+        for i in range(1, self.n + 1):
+            r = paikalla.get(i)
+            nimi = None
+            if r is not None:
+                t = lue_tila(r["tila_polku"]) if r.get("tila_polku") else None
+                nimi = str((t or {}).get("otsikko") or r["nimi"])[:120]
+            out.append(dict(n=i, kaynnissa=r is not None, nimi=nimi))
+        return out
+
+    def leima(self):
+        """Aikaleima tulostiedostojen nimiin; eri paikoille aina eri (samalla sekunnilla kaynnistyvat ajot eivat kirjoita samaan tiedostoon)."""
+        while True:
+            with self._lukko:
+                leima = time.strftime("%Y%m%d_%H%M%S")
+                if leima != self._viim_leima:
+                    self._viim_leima = leima
+                    return leima
+            time.sleep(0.2)
+
+
+def rinnakkain_kaytossa(a):
+    """Rinnakkaisajo vain, kun lahteita voi olla useita (kansio, kuvio tai linkkilista); yksittainen video, YouTube-lahetys tai virta ajetaan yksinaan."""
+    return a.rinnakkain > 1 and a.laji == "tiedostot" and a.arvo.get("kokoelma", False)
+
+
+def palvele_rinnakkain(a, pysaytys, ajuri_tehdas=None, muisti_gt=None, kello=time.time, valitys=True, porrastus_s=2.0):
+    """Enintaan a.rinnakkain analyysia yhta aikaa: jokainen paikka ajaa omaa ajosilmukkaansa (_palvele) omassa saikeessaan ja varaa lahteensa yhteisesta jonosta (Paikat). Selaimen portissa
+    on valityspalvelin (valitys=True ja NETTI_WEB_PORTTI): analyysi n nakyy osoitteessa /ajo/<n>/, ajojen valin sivu (tiedostot, pelaajatilasto) silloin, kun paikalla ei ole ajoa.
+    ajuri_tehdas(paikka, tuloste, env) -> ajuri (testit); oletus aja_lapsi. Palauttaa paluukoodin kuten palvele."""
+    n = int(a.rinnakkain)
+    ok, syy = valmistele_kansiot(a)
+    if not ok:
+        print(f"[palvelin] virhe: {syy}", file=sys.stderr, flush=True)
+        return 2
+    paikat = Paikat(n, Kasitellyt(a.kasitellyt_polku), a.odotus_s, a.jatkuva, kello)
+    osuus = None if muisti_gt is None else muisti_gt / n
+    sisaportit = {i: SISAPORTTI_ALKU + i for i in range(1, n + 1)}
+    palvelin = joutilas = None
+    loki(f"rinnakkaisajo: enintaan {n} analyysia yhta aikaa" + (f", kullekin muistia {osuus:.1f} Gt" if osuus else "")
+         + (f"; selain: portti {a.web_portti}, analyysi n osoitteessa /ajo/<n>/" if a.web_portti and valitys else ""))
+    if a.web_portti and valitys:
+        import netti_web as nw
+        joutilas = nw.JoutilasSivu(SISAPORTTI_ALKU, a.ulos_kansio, loki_rivit=nw.asenna_lokipuskuri(), osoite="127.0.0.1", loki=loki)
+        joutilas.kaynnista()
+        palvelin = nw.Valityspalvelin(a.web_portti, sisaportit, SISAPORTTI_ALKU, paikat.ajot)
+    tulokset = {}
+
+    def saie(i):
+        _LOKI.paikka = i
+        tuloste = LapsenTuloste(kirjoita=_etuliitteella(i))
+        env = dict(os.environ, NETTI_MUISTI_GT=f"{osuus:.2f}") if osuus else None
+        if ajuri_tehdas is not None:
+            ajuri = ajuri_tehdas(i, tuloste, env)
+        else:
+            def ajuri(cmd, env=None, cwd=None, _env=env, _tuloste=tuloste):             # lapsi saa paikan muistiosuuden (NETTI_MUISTI_GT)
+                return aja_lapsi(cmd, pysaytys, a.sulku_s, _env, cwd, _tuloste)
+        try:
+            tulokset[i] = _palvele(a, pysaytys, ajuri, osuus, kello, None, tuloste, paikka=i, paikat=paikat,
+                                   web=(sisaportit[i], "127.0.0.1") if a.web_portti else None)
+        except Exception as e:
+            loki(f"virhe: {e!r}")
+            tulokset[i] = 1
+
+    saikeet = []
+    try:
+        for i in range(1, n + 1):
+            if i > 1 and pysaytys.nuku(porrastus_s):                # porrastus: ensimmaiset ajot eivat kalibroi ja kaynnista laskentaprosesseja samalla hetkella
+                break
+            t = threading.Thread(target=saie, args=(i,), name=f"paikka{i}", daemon=True)
+            t.start()
+            saikeet.append(t)
+        for t in saikeet:
+            while t.is_alive():
+                t.join(0.5)                                         # (lyhyin valein: signaalinkasittelija toimii paasaikeessa)
+    finally:
+        if palvelin is not None:
+            palvelin.sulje()
+        if joutilas is not None:
+            joutilas.pysayta()
+    koodit = [tulokset.get(i, 0) for i in range(1, len(saikeet) + 1)]
+    if koodit and all(k == 3 for k in koodit):
+        return 3
+    return next((k for k in koodit if k not in (0, 3)), 0)
 
 
 def main(argv=None):
@@ -745,6 +930,14 @@ def main(argv=None):
     a.lisa = list(a.lisa) + list(lisa)
     pysaytys = Pysaytys()
     pysaytys.asenna()
+    if a.rinnakkain > 1 and not rinnakkain_kaytossa(a):
+        loki(f"NETTI_RINNAKKAIN={a.rinnakkain}: rinnakkaisajo vain kansion / kuvion / linkkilistan valvonnassa; tama lahde ajetaan yksinaan")
+    if rinnakkain_kaytossa(a):
+        try:
+            return palvele_rinnakkain(a, pysaytys, muisti_gt=muisti)
+        except Exception as e:
+            loki(f"virhe: {e!r}")
+            raise
     joutilas = None
     if a.web_portti:                                               # selainnakyma ajojen valissakin: tiedostolista ja tyokalut (pelaajatilasto); loki nayttaa taman palvelimen rivit
         import netti_web as nw

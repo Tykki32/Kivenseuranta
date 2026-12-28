@@ -33,6 +33,7 @@ import json
 import mimetypes
 import os
 import re
+import select
 import socket
 import struct
 import sys
@@ -111,9 +112,11 @@ canvas#soitin,video#video{display:block;width:100%;height:auto;margin:0 auto;bac
 .viive{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0 0}.viive[hidden]{display:none}.viive .nappi{padding:5px 11px;min-width:3.6em}
 #aloitus-teksti{color:var(--himmea);font-size:13px}
 #viive-teksti{color:var(--himmea);font-variant-numeric:tabular-nums;margin:0 6px}#viive-teksti b{color:var(--teksti)}
+.ajot{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}.ajot[hidden]{display:none}.ajot .nappi{padding:5px 12px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:560px){#viive-teksti{order:-1;flex:1 0 100%;margin:0}}
 </style></head><body><main>
 <div class="ylapalkki"><h1>Kivenseuranta</h1><button type="button" class="nappi" id="ts-avaa">Pelaajatilasto</button></div>
+<nav class="ajot" id="ajot" aria-label="Rinnakkaiset analyysit" hidden></nav>
 <img id="kuva" alt="Seurannan kuva" style="display:none">
 <canvas id="soitin" style="display:none" aria-label="Seurannan kuva"></canvas>
 <video id="video" style="display:none" controls muted playsinline aria-label="Seurannan video"></video>
@@ -482,7 +485,19 @@ $("ts-avaa").onclick=tsAvaa;$("ts-sulje").onclick=tsSulje;$("ts-laske").onclick=
 $("tilasto").addEventListener("click",e=>{if(e.target===$("tilasto"))tsSulje()});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("tilasto").hidden)tsSulje()});
 for(const id of ["ts-kel","ts-pun"])$(id).addEventListener("keydown",e=>{if(e.key==="Enter"&&!$("ts-laske").disabled)tsLaske()});
-paivita();setInterval(paivita,3000);
+const AJO=(p=>p[1]==="ajo"&&/^[0-9]+$/.test(p[2]||"")?p[2]:null)(location.pathname.split("/"));   // rinnakkaisajo (netti_palvelin NETTI_RINNAKKAIN): taman sivun ajo (/ajo/<n>/), etusivulla null
+async function ajot(){
+  try{
+    const r=await fetch("/ajot.json",{cache:"no-store"});
+    if(!r.ok){$("ajot").hidden=true;return}                                              // yksi analyysi kerrallaan (ajo palvelee itse): ei valintaa
+    const a=(await r.json()).ajot||[];
+    if(!AJO){const k=a.find(x=>x.kaynnissa);if(k){location.replace("/ajo/"+k.n+"/");return}}  // etusivu: ensimmaiseen kaynnissa olevaan analyysiin
+    $("ajot").innerHTML=a.map(x=>{const oma=String(x.n)===AJO;return '<a class="nappi'+(oma?'':' toinen')+'" href="/ajo/'+x.n+'/"'+(oma?' aria-current="page"':'')+' title="'+esc(x.nimi||"")+'">'+x.n+': '+esc(x.kaynnissa?(x.nimi||"analyysi"):"vapaa")+'</a>'}).join("");
+    $("ajot").hidden=false;
+  }catch(e){}
+  setTimeout(ajot,5000);
+}
+paivita();setInterval(paivita,3000);ajot();
 </script></body></html>
 """
 
@@ -1262,7 +1277,7 @@ class _Kasittelija(http.server.BaseHTTPRequestHandler):
             elif polku in ("/tilasto", "/tilasto.csv"):
                 self._tilasto(n, polku, urllib.parse.urlsplit(self.path).query, head)
             elif polku in ("/tiedostot", "/tiedostot/"):
-                self._tiedostolista(n, head)
+                self._tiedostolista(n, head, polku.endswith("/"))
             elif polku.startswith("/tiedostot/"):
                 self._tiedosto(n, urllib.parse.unquote(polku[len("/tiedostot/"):]), head)
             else:
@@ -1531,9 +1546,11 @@ class _Kasittelija(http.server.BaseHTTPRequestHandler):
         except RuntimeError as e:
             self._virhe_json(503, str(e), head)
 
-    def _tiedostolista(self, n, head):
-        rivit = "".join(f'<li><a href="{urllib.parse.quote(t["nimi"])}">{html.escape(t["nimi"])}</a> <span>{t["koko"] / 1e6:.1f} Mt</span></li>' for t in n.tiedostot())
-        sivu = f'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tiedostot</title><h1>Tiedostot</h1><ul>{rivit or "<li>Ei tiedostoja</li>"}</ul><p><a href="/">Takaisin</a></p>'
+    def _tiedostolista(self, n, head, kauttaviiva=True):
+        etu = "" if kauttaviiva else "tiedostot/"                       # suhteelliset linkit: sivu toimii myos rinnakkaisajon osoitteessa /ajo/<n>/tiedostot/
+        takaisin = "../" if kauttaviiva else "./"
+        rivit = "".join(f'<li><a href="{etu}{urllib.parse.quote(t["nimi"])}">{html.escape(t["nimi"])}</a> <span>{t["koko"] / 1e6:.1f} Mt</span></li>' for t in n.tiedostot())
+        sivu = f'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tiedostot</title><h1>Tiedostot</h1><ul>{rivit or "<li>Ei tiedostoja</li>"}</ul><p><a href="{takaisin}">Takaisin</a></p>'
         self._vastaa(200, sivu.encode("utf-8"), "text/html; charset=utf-8", head=head)
 
     def _tiedosto(self, n, nimi, head):
@@ -1624,3 +1641,192 @@ class JoutilasSivu:
     @property
     def avattu_portti(self):
         return None if self._naytto is None else self._naytto.portti
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# RINNAKKAISAJON VALITYSPALVELIN (netti_palvelin, NETTI_RINNAKKAIN > 1)
+# ---------------------------------------------------------------------------------------------------------------------
+VALITYS_PYYNTO_OHITA = {"connection", "keep-alive", "proxy-connection", "proxy-authorization", "te", "trailer", "upgrade", "host", "transfer-encoding"}   # hop-by-hop: ei valiteta
+VALITYS_YHTEYS_S = 3.0                       # sisaportin yhteydenoton aikaraja (s): kiinni oleva portti vastaa heti (ei ajoa kaynnissa -> ajojen valin sivu)
+VALITYS_OTSAKE_S = 60.0                      # vastauksen otsakkeiden aikaraja (s); itse vastaus (kuvasyote, MJPEG, HLS, lataus) saa kestaa rajattomasti
+VALITYS_OTSAKE_MAX = 65536
+AJO_POLKU_RE = re.compile(r"^/ajo/([0-9]{1,2})(/.*)?$")
+
+
+class Valityspalvelin:
+    """Rinnakkaisajon selainnakyma: yksi portti selaimelle (ja Cloudflare-tunnelille), analyysit omissa sisaporteissaan (127.0.0.1, netti_live.py --web-osoite).
+      /ajo/<n>/...   analyysipaikan n ajo: pyynto valitetaan sen portille ilman etuliitetta (sivun osoitteet ovat suhteellisia, joten sama sivu toimii sellaisenaan). Jos paikalla ei ole
+                     ajoa kaynnissa (portti kiinni), pyynto menee ajojen valin sivulle (joutilas_portti: sama sivu, tiedostot ja pelaajatilasto).
+      /ajot.json     paikat ja niiden ajot (sivun valilehdet): {"ajot": [{"n", "kaynnissa", "nimi"}]}
+      muut           ajojen valin sivu; etusivun skripti siirtyy ensimmaiseen kaynnissa olevaan ajoon.
+    Vastaukset valitetaan tavu tavulta (kuvasyote, MJPEG, HLS ja Range-lataukset sellaisenaan); kun selain sulkee yhteyden, sisayhteys suljetaan heti (katsojalaskuri ja kirin tauko pysyvat oikein).
+    Salasana (NETTI_WEB_KAYTTAJA / NETTI_WEB_SALASANA) tarkistetaan taalla ja analyysissa."""
+
+    def __init__(self, portti, sisaportit, joutilas_portti, ajot, osoite="0.0.0.0"):
+        self.sisaportit = {int(k): int(v) for k, v in dict(sisaportit).items()}
+        self.joutilas_portti = int(joutilas_portti)
+        self.ajot = ajot
+        self._kayttaja = os.environ.get("NETTI_WEB_KAYTTAJA") or ""
+        self._salasana = os.environ.get("NETTI_WEB_SALASANA") or ""
+        try:
+            self.palvelin = http.server.ThreadingHTTPServer((osoite, int(portti)), _ValitysKasittelija)
+        except OSError as e:
+            raise SystemExit(f"Web-porttia {portti} ei voitu avata ({e}): onko portti jo kaytossa?")
+        self.palvelin.daemon_threads = True
+        self.palvelin.valitys = self
+        self.portti = self.palvelin.server_address[1]
+        self._saie = threading.Thread(target=self.palvelin.serve_forever, kwargs=dict(poll_interval=0.2), name="valitys", daemon=True)
+        self._saie.start()
+
+    tunnistettu = WebNaytto.tunnistettu
+
+    def sulje(self):
+        try:
+            self.palvelin.shutdown()
+            self.palvelin.server_close()
+        except Exception:
+            pass
+
+
+class _ValitysKasittelija(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "Kivenseuranta"
+    sys_version = ""
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self._kasittele("GET")
+
+    def do_HEAD(self):
+        self._kasittele("HEAD")
+
+    def do_POST(self):
+        self._kasittele("POST")
+
+    def _vastaa(self, koodi, sisalto, tyyppi, lisaotsakkeet=(), metodi="GET"):
+        self.send_response(koodi)
+        self.send_header("Content-Type", tyyppi)
+        self.send_header("Content-Length", str(len(sisalto)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in lisaotsakkeet:
+            self.send_header(k, v)
+        self.end_headers()
+        if metodi != "HEAD":
+            self.wfile.write(sisalto)
+
+    def _kasittele(self, metodi):
+        v = self.server.valitys
+        self._runko = None
+        if not v.tunnistettu(self.headers.get("Authorization")):
+            self._lue_runko()
+            self._vastaa(401, b"Kirjaudu", "text/plain; charset=utf-8", [("WWW-Authenticate", 'Basic realm="Kivenseuranta", charset="UTF-8"')], metodi)
+            return
+        osat = urllib.parse.urlsplit(self.path)
+        kysely = "?" + osat.query if osat.query else ""
+        try:
+            if osat.path == "/ajot.json":
+                self._lue_runko()
+                self._vastaa(200, json.dumps(dict(ajot=v.ajot()), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", metodi=metodi)
+                return
+            m = AJO_POLKU_RE.match(osat.path)
+            if m:
+                n = int(m.group(1))
+                if n not in v.sisaportit:
+                    self._lue_runko()
+                    self._vastaa(404, "Ei tällaista analyysipaikkaa".encode("utf-8"), "text/plain; charset=utf-8", metodi=metodi)
+                    return
+                if m.group(2) is None:                                 # /ajo/2 -> /ajo/2/ (suhteelliset osoitteet)
+                    self._lue_runko()
+                    self._vastaa(301, b"", "text/plain; charset=utf-8", [("Location", f"/ajo/{n}/{kysely}")], metodi)
+                    return
+                if self._valita(v.sisaportit[n], metodi, m.group(2) + kysely):
+                    return
+                self._valita(v.joutilas_portti, metodi, m.group(2) + kysely, varalla=True)       # paikalla ei ajoa kaynnissa: ajojen valin sivu
+                return
+            self._valita(v.joutilas_portti, metodi, osat.path + kysely, varalla=True)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, socket.timeout):
+            self.close_connection = True
+        except Exception as e:
+            self.close_connection = True
+            print(f"web (valitys): pyynto {osat.path} epaonnistui: {e!r}", file=sys.stderr, flush=True)
+
+    def _lue_runko(self):
+        if self._runko is None:
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            self._runko = self.rfile.read(n) if n > 0 else b""
+        return self._runko
+
+    def _valita(self, portti, metodi, kohde, varalla=False):
+        """Pyynto sisaportille ja vastaus selaimelle sellaisenaan. False: portti kiinni (ei ajoa) eika varalla; varalla: kiinni oleva portti -> 503."""
+        runko = self._lue_runko()
+        try:
+            ylos = socket.create_connection(("127.0.0.1", portti), timeout=VALITYS_YHTEYS_S)
+        except OSError:
+            if not varalla:
+                return False
+            self._vastaa(503, "Palvelin käynnistyy, yritä hetken kuluttua uudelleen".encode("utf-8"), "text/plain; charset=utf-8", [("Retry-After", "3")], metodi)
+            return True
+        with ylos:
+            rivit = [f"{metodi} {kohde} HTTP/1.1", f"Host: 127.0.0.1:{portti}", "Connection: close"]
+            rivit += [f"{k}: {a}" for k, a in self.headers.items() if k.lower() not in VALITYS_PYYNTO_OHITA]
+            ylos.settimeout(VALITYS_OTSAKE_S)
+            ylos.sendall(("\r\n".join(rivit) + "\r\n\r\n").encode("latin-1", "replace") + runko)
+            puskuri = b""
+            while b"\r\n\r\n" not in puskuri:
+                osa = ylos.recv(65536)
+                if not osa:
+                    raise ConnectionResetError("sisaportti sulki yhteyden ennen vastausta")
+                puskuri += osa
+                if len(puskuri) > VALITYS_OTSAKE_MAX:
+                    raise ValueError("vastauksen otsakkeet liian pitkat")
+            paa, loput = puskuri.split(b"\r\n\r\n", 1)
+            otsakerivit = paa.decode("latin-1").split("\r\n")
+            pituus, paloittain, ulos = None, False, [otsakerivit[0]]
+            for r in otsakerivit[1:]:
+                k, _, a = r.partition(":")
+                kl = k.strip().lower()
+                if kl in ("connection", "keep-alive"):
+                    continue
+                if kl == "content-length":
+                    pituus = int(a.strip())
+                elif kl == "transfer-encoding" and "chunked" in a.lower():
+                    paloittain = True
+                ulos.append(r)
+            koodi = int(otsakerivit[0].split()[1])
+            runkoton = metodi == "HEAD" or koodi in (204, 304) or 100 <= koodi < 200
+            sailyta = (pituus is not None or paloittain or runkoton) and not self.close_connection
+            if not sailyta:
+                ulos.append("Connection: close")
+                self.close_connection = True
+            self.wfile.write(("\r\n".join(ulos) + "\r\n\r\n").encode("latin-1"))
+            valitetty = 0
+            if loput:
+                self.wfile.write(loput)
+                valitetty += len(loput)
+            ylos.settimeout(None)
+            asiakas, seuraa = self.connection, True
+            while True:
+                luettavat, _, _ = select.select([ylos, asiakas] if seuraa else [ylos], [], [])
+                if asiakas in luettavat:
+                    try:
+                        if asiakas.recv(1, socket.MSG_PEEK) == b"":
+                            self.close_connection = True               # selain sulki yhteyden: sisayhteys kiinni (with)
+                            return True
+                    except OSError:
+                        self.close_connection = True
+                        return True
+                    seuraa = False                                     # selain lahetti jo seuraavan pyynnon: luetaan se taman vastauksen jalkeen
+                if ylos in luettavat:
+                    osa = ylos.recv(65536)
+                    if not osa:
+                        break
+                    self.wfile.write(osa)
+                    valitetty += len(osa)
+            if pituus is not None and not runkoton and valitetty != pituus:
+                self.close_connection = True                           # vastaus katkesi kesken (ajo paattyi): selain ei saa odottaa loppua samalla yhteydella
+            return True
