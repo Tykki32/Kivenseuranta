@@ -2922,8 +2922,8 @@ def testaa_puskuri_ja_viivevaroitus():
         tarkista(f"{muoto}: pakkaus ja purku antavat lahes saman ruudun (tasaiset alueet)", laji == muoto and takaisin.shape == kuva.shape and ero <= (3 if muoto == "yuv" else 14), f"max ero {ero}")
     tarkista("jpeg: laatu-argumentti vaikuttaa kokoon", len(nl.pakkaa_ruutu(kuva, "jpeg", 20)[1]) < len(nl.pakkaa_ruutu(kuva, "jpeg", 98)[1]))
     tarkista("muodon valinta: yuv oletuksena, jpeg pyydettaessa", nl.puskurin_muoto("yuv", 10, 360, 420) == "yuv" and nl.puskurin_muoto("jpeg", 10, 360, 420) == "jpeg")
-    tarkista("--puskuri auto: bgr kun muistia on vahintaan 14 Gt (nimellisesti 16 Gt:n kone ilmoittaa 14,9-15,9), muuten yuv (myos kun muisti ei ole tiedossa); nimetty muoto sellaisenaan",
-             nl.valitse_puskuri("auto", 32.0) == "bgr" and nl.valitse_puskuri("auto", 15.6) == "bgr" and nl.valitse_puskuri("auto", 14.0) == "bgr" and nl.valitse_puskuri("auto", 11.9) == "yuv"
+    tarkista("--puskuri auto: aina yuv (puolet bgr:n muistista, muistin maarasta riippumatta); nimetty muoto sellaisenaan",
+             nl.valitse_puskuri("auto", 32.0) == "yuv" and nl.valitse_puskuri("auto", 15.6) == "yuv" and nl.valitse_puskuri("auto", 14.0) == "yuv" and nl.valitse_puskuri("auto", 11.9) == "yuv"
              and nl.valitse_puskuri("auto", 7.8) == "yuv" and nl.valitse_puskuri("auto", None) == "yuv"
              and nl.valitse_puskuri("yuv", 64.0) == "yuv" and nl.valitse_puskuri("jpeg", 64.0) == "jpeg" and nl.valitse_puskuri("bgr", 4.0) == "bgr")
     gt = nl.fyysinen_muisti_gt()
@@ -3772,7 +3772,8 @@ def testaa_kopiojono_lukko():
     kop = yks.copy()
     kop[0, 0, 0] = 255
     s = types.SimpleNamespace(aika=collections.defaultdict(float), kopioita=0, yksilollisia=0, viim_f=None, syotetty_f=None, _fps_auto=False, merkit=None, paat={}, saapumiset=[], kaukoseurannat=[], lepohaut=[], heitot=[],
-                              toistettava=False, synkroninen=False, viive_b=0, _kopio=lambda r: int(r[0, 0, 0]) == 255, merkki_valmiit=lambda f: None, odota=lambda f=None: None, paivita_viivat=lambda h, f: None)
+                              toistettava=False, synkroninen=False, viive_b=0, _kopio=lambda r: int(r[0, 0, 0]) == 255, merkki_valmiit=lambda f: None, odota=lambda f=None: None, paivita_viivat=lambda h, f: None,
+                              _nopea_tahti=lambda f, r: None, odottajat={})
     ns.Analyysi.syota(s, 1, yks)
     ns.Analyysi.syota(s, 2, kop)
     ns.Analyysi.syota(s, 3, kop)
@@ -3809,9 +3810,13 @@ def testaa_kopiojono_lukko():
             def __init__(self):
                 self.aika, self.kopioita, self.yksilollisia, self.viim_f, self.syotetty_f = collections.defaultdict(float), 0, 0, None, None
                 self.paat, self.saapumiset, self.kaukoseurannat, self.lepohaut, self.heitot = {}, [], [], [], []
+                self.odottajat = {}
 
             def _kopio(self, ruutu):
                 return int(ruutu[0, 0, 0]) == 255
+
+            def _nopea_tahti(self, f, ruutu):
+                pass
 
             def syota(self, f, ruutu):
                 ns.Analyysi.syota(self, f, ruutu)
@@ -4679,8 +4684,105 @@ def testaa_aloitus():
         nt.sulje()
 
 
+def testaa_pakattu_esilataus():
+    """netti_live.PakattuVirta / Lahde(pakattu_s): verkkovirran esilatauspuskuri pakattuna. Puretut ruudut tavu tavulta samat kuin suoraan luettuna, puskuri rajautuu
+    videoaikana, Esilataus kayttaa lahteen puskuria (ei purettuja YUV-ruutuja), avausvirhe -> suora luku; tallennusjonossa I420."""
+    import contextlib
+    import hashlib
+    import io
+    import shutil
+    import subprocess
+    import tempfile
+    import time
+    import cv2
+    import netti_live as nl
+    print("\n== pakattu esilataus ==")
+    exe = nl._etsi_ffmpeg()
+    if exe is None:
+        print("  (ohitettu: ffmpeg puuttuu)")
+        return
+    kansio = tempfile.mkdtemp()
+    try:
+        video = os.path.join(kansio, "v.mkv")
+        subprocess.run([exe, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30", "-t", "20", "-c:v", "libx264", "-preset", "ultrafast",
+                        "-g", "30", "-bf", "2", video], check=True)
+        cap = cv2.VideoCapture(video)
+        suora = []
+        while True:
+            ok, fr = cap.read()
+            if not ok:
+                break
+            suora.append(hashlib.md5(fr.tobytes()).hexdigest())
+        cap.release()
+        vanha_alku = nl.PakattuVirta.ALKURAJA
+        nl.PakattuVirta.ALKURAJA = 32 * 1024                                     # pieni testivideo (koko 20 s alle 8 Mt): tavuraja ennen ensimmaista videoaikaa pienemmaksi
+        l = nl.Lahde(url=video, pakattu_s=4.0)
+        tarkista("Lahde(url, pakattu_s): pakattu virta kaytossa, fps virrasta", l.virta is not None and abs(l.fps - 30.0) < 0.01, f"virta {l.virta}, fps {l.fps}")
+        it = l.ruudut()
+        virrasta, puskurit = [], []
+        for f, fr in it:
+            virrasta.append(hashlib.md5(cv2.resize(fr, (320, 240), interpolation=cv2.INTER_AREA).tobytes()).hexdigest() if fr.shape[1] != 320 else hashlib.md5(fr.tobytes()).hexdigest())
+            if f % 30 == 29:
+                time.sleep(0.6)                                                   # ffmpeg ehtii ilmoittaa videoajan; lataus pysahtyy rajaan
+                puskurit.append(l.puskuri_s())
+        l.sulje()
+        nl.PakattuVirta.ALKURAJA = vanha_alku
+        suora_k = []
+        cap = cv2.VideoCapture(video)
+        while True:
+            ok, fr = cap.read()
+            if not ok:
+                break
+            suora_k.append(hashlib.md5(cv2.resize(fr, (nl.RUUTU_W, nl.RUUTU_H), interpolation=cv2.INTER_LINEAR).tobytes()).hexdigest())
+        cap.release()
+        l2 = nl.Lahde(url=video)                                                  # vertailu: OpenCV lukee osoitteen suoraan (Netti_01_02:n tapa)
+        suora_l = [hashlib.md5(fr.tobytes()).hexdigest() for _, fr in l2.ruudut()]
+        l2.sulje()
+        l3 = nl.Lahde(url=video, pakattu_s=4.0)
+        virta_l = [hashlib.md5(fr.tobytes()).hexdigest() for _, fr in l3.ruudut()]
+        l3.sulje()
+        tarkista("pakattu virta: puretut ruudut tavu tavulta samat kuin suoraan osoitteesta luettuna", len(virta_l) == len(suora_l) == 600 and virta_l == suora_l, f"{len(virta_l)} / {len(suora_l)}")
+        tarkista("pakattu virta: puskuri rajautuu videoaikana (enintaan raja + ilmoitusvali)", len(puskurit) > 5 and max(puskurit[:-2]) <= 4.0 + 1.0 and min(puskurit[1:-3]) >= 2.5, str([round(x, 1) for x in puskurit]))
+        tarkista("pakattu virta: lahde luettiin loppuun", l3.loppui)
+        l4 = nl.Lahde(tiedosto=video, pakattu_s=30.0)
+        tarkista("tiedosto + pakattu_s: puskuri = loppuosan pituus (enintaan raja), ei omaa virtaa", l4.virta is None and abs(l4.puskuri_s() - 20.0) < 0.1 and nl.Lahde(tiedosto=video).puskuri_s() is None,
+                 f"{l4.puskuri_s()}")
+        it4 = l4.ruudut()
+        for _ in range(450):
+            next(it4)
+        tarkista("tiedosto + pakattu_s: puskuri pienenee loppua kohden", abs(l4.puskuri_s() - 5.0) < 0.1, f"{l4.puskuri_s()}")
+        l4.sulje()
+        vaara = os.path.join(kansio, "ei_ole.mkv")
+        virhe = io.StringIO()
+        with contextlib.redirect_stderr(virhe):
+            try:
+                nl.Lahde(url=vaara, pakattu_s=4.0)
+                avautui = True
+            except SystemExit:
+                avautui = False
+        tarkista("pakattu virta: avausvirhe -> ilmoitus ja suora luku (joka myos epaonnistuu: SystemExit)", not avautui and "pakattu esilatauspuskuri ei avautunut" in virhe.getvalue(), virhe.getvalue()[-200:])
+        ruudut = [(f, np.full((8, 8, 3), f % 255, np.uint8)) for f in range(40)]
+        e = nl.Esilataus(iter(ruudut), 4, 30.0, 10.0, lahteen_puskuri=lambda: 7.5)
+        ulos = list(e)
+        tarkista("Esilataus + lahteen puskuri: ruudut sellaisenaan (ei YUV-pakkausta), pituus = lahteen puskuri + jono",
+                 not e.pakattu and e._kapasiteetti == 4 and [f for f, _ in ulos] == list(range(40)) and all(np.array_equal(fr, ruudut[f][1]) for f, fr in ulos) and e.pituus_s >= 7.5)
+        k = nl.Kirjoittaja(os.path.join(kansio, "k.mp4"), 30.0, "cpu")
+        kuva = np.zeros((nl.RUUTU_H, nl.RUUTU_W, 3), np.uint8)
+        laitettu = []
+        vanha_put = k.q.put
+        k.q.put = lambda x, *a_, **k_: (laitettu.append(None if x is None else x.shape), vanha_put(x, *a_, **k_))
+        for _ in range(5):
+            k.kirjoita(kuva)
+        k.q.put = vanha_put
+        k.sulje()
+        tarkista("tallennusjonossa I420 (puolet BGR:n muistista), tallenne valmistuu", laitettu[:5] == [(nl.RUUTU_H * 3 // 2, nl.RUUTU_W)] * 5 and k.n == 5 and k.virhe is None,
+                 f"{laitettu[:2]} n={k.n} {k.virhe}")
+    finally:
+        shutil.rmtree(kansio, ignore_errors=True)
+
+
 def main():
-    for t in (testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_aloitus, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_aikaperusta_kopioton, testaa_kalibroinnin_tarkistus, testaa_kalibroinnin_uskottavuus, testaa_viivat_napin_kautta, testaa_asettelu_pesista, testaa_videon_luku, testaa_hackin_tausta, testaa_painotettu_moodikuva, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_turku, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_paneeli_pysyy, testaa_nopea_tahti, testaa_lepo_px, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
+    for t in (testaa_pakattu_esilataus, testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_aloitus, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_aikaperusta_kopioton, testaa_kalibroinnin_tarkistus, testaa_kalibroinnin_uskottavuus, testaa_viivat_napin_kautta, testaa_asettelu_pesista, testaa_videon_luku, testaa_hackin_tausta, testaa_painotettu_moodikuva, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_turku, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_paneeli_pysyy, testaa_nopea_tahti, testaa_lepo_px, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
         t()
     print()
     if VIRHEITA:

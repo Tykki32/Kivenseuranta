@@ -22,6 +22,7 @@ import argparse
 import collections
 import concurrent.futures
 import csv
+import io
 import json
 import math
 import os
@@ -285,12 +286,148 @@ def harvennus(fps):
     return max(1, int(math.ceil(fps / ANALYYSI_FPS_MAX - 1e-9)))
 
 
-class Lahde:
-    """Ruutujen lahde (tiedosto / YouTube) yhtena iteraattorina (ruutunumero, BGR-ruutu 1920 x 1080). Live-virrassa katkon jalkeen yritetaan avata uudelleen."""
+class PakattuVirta(io.BufferedIOBase):
+    """Verkkovirran (YouTube / --url) esilatauspuskuri pakattuna: ffmpeg kopioi virran videon purkamatta (-c copy) Matroska-virraksi, lataussaie keraa sen muistiin enintaan raja_s sekuntia
+    purun edelle, ja OpenCV purkaa sen tasta (cv2.VideoCapture(virta, CAP_FFMPEG, ...)). Purettu kuva on tavu tavulta sama kuin suoraan osoitteesta luettu (sama purkaja ja pakattu data), mutta
+    30 s videota vie muistia ~20-40 Mt purettujen ruutujen 2,8 Gt:n (YUV) sijaan. Puskurin pituus (s) = ffmpegin kirjoittama videoaika (-progress out_time) - purettu videoaika (purettu_s,
+    jonka Lahde paivittaa). Tyhja puskuri ladataan aina rajasta riippumatta (ei lukkiutumista avauksen alkuanalyysissa)."""
 
-    def __init__(self, tiedosto=None, youtube=None, alku_s=0.0, loppu_s=None, yt_formaatti=YT_FORMAATTI, url=None, dekoodaus_saikeet=None):
+    PALA = 256 * 1024
+    TAVURAJA = 400 * 1024 * 1024                         # muistin suoja
+    ALKURAJA = 8 * 1024 * 1024                           # ennen ffmpegin ensimmaista videoaikaa (avauksen alkuanalyysi lukee enintaan ~5 Mt)
+
+    def __init__(self, exe, osoite, raja_s):
+        super().__init__()
+        self.raja_s = float(raja_s)
+        self.purettu_s = 0.0                             # Lahde: purettu (analyysiin luettu) videoaika virran alusta
+        self.ladattu_s = 0.0                             # ladattu videoaika: ffmpegin viimeisin ilmoitus (out_time, 0,5 s valein) + sen jalkeen luetut tavut ilmoitusten keskimaaraisella tavumaaralla
+        self._ilmoitus = None                            # (out_time s, siihen mennessa luetut tavut)
+        self._luettu = 0                                 # stdoutista luetut tavut yhteensa
+        self.virheet = collections.deque(maxlen=6)       # ffmpegin virheilmoitukset (avaus epaonnistui: lokiin)
+        self._palat = collections.deque()
+        self._tavuja = 0
+        self._loppu = False
+        self._ehto = threading.Condition()
+        cmd = [exe, "-hide_banner", "-loglevel", "error", "-nostdin", "-nostats", "-i", osoite, "-map", "0:v:0", "-c", "copy", "-f", "matroska",
+               "-progress", "pipe:2", "-stats_period", "0.5", "pipe:1"]
+        self.p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        threading.Thread(target=self._lataa, name="pakattu-lataus", daemon=True).start()
+        threading.Thread(target=self._edistyminen, name="pakattu-edistyminen", daemon=True).start()
+
+    def puskuri_s(self):
+        return max(0.0, self.ladattu_s - self.purettu_s)
+
+    def _paivita_ladattu(self):
+        """Ilmoitusten valilla ffmpeg ehtii kirjoittaa paljon (nopea yhteys, paikallinen tiedosto): ladattu aika arvioidaan luetuista tavuista ilmoituksen tavumaaralla videosekuntia kohden."""
+        if self._ilmoitus is not None:
+            t, n = self._ilmoitus
+            self.ladattu_s = max(self.ladattu_s, t, t * self._luettu / n if n > 0 else t)
+
+    def _taynna(self):
+        if not self._palat:                              # tyhja puskuri ladataan aina (purkaja voi odottaa dataa: ei lukkiutumista avauksen alkuanalyysissa)
+            return False
+        if self._tavuja >= self.TAVURAJA:
+            return True
+        if self.ladattu_s <= 0:                          # ffmpeg ei ole viela kertonut videoaikaa (ensimmainen ilmoitus 0,5 s:n paasta; N/A): rajataan tavuina
+            return self._tavuja >= self.ALKURAJA
+        return self.puskuri_s() >= self.raja_s
+
+    def _lataa(self):
+        try:
+            while True:
+                with self._ehto:
+                    while self._taynna() and not self._loppu:
+                        self._ehto.wait(0.1)
+                    if self._loppu:
+                        return
+                d = self.p.stdout.read1(self.PALA)
+                with self._ehto:
+                    if not d:
+                        self._loppu = True
+                    else:
+                        self._palat.append(d)
+                        self._tavuja += len(d)
+                        self._luettu += len(d)
+                        self._paivita_ladattu()
+                    self._ehto.notify_all()
+                if not d:
+                    return
+        except Exception as e:
+            self.virheet.append(repr(e))
+            with self._ehto:
+                self._loppu = True
+                self._ehto.notify_all()
+
+    def _edistyminen(self):
+        """ffmpegin -progress-rivit (out_time_us=...) ja virheilmoitukset stderrista."""
+        try:
+            for rivi in iter(self.p.stderr.readline, b""):
+                r = rivi.decode("utf-8", "replace").strip()
+                if r.startswith("out_time_us="):
+                    try:
+                        t = int(r.split("=", 1)[1]) / 1e6
+                    except ValueError:
+                        continue                         # N/A
+                    with self._ehto:
+                        if t > 0:
+                            self._ilmoitus = (t, self._luettu)
+                            self._paivita_ladattu()
+                elif r and "=" not in r.split(" ", 1)[0]:
+                    self.virheet.append(r)
+        except Exception:
+            pass
+
+    # io.BufferedIOBase (OpenCV:n FFmpeg-taustaosa lukee taman kautta)
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return False
+
+    def read(self, size=-1):
+        size = self.PALA if size is None or size <= 0 else int(size)
+        with self._ehto:
+            while not self._palat and not self._loppu:
+                self._ehto.notify_all()
+                self._ehto.wait(0.2)
+            if not self._palat:
+                return b""
+            d = self._palat.popleft()
+            if len(d) > size:
+                self._palat.appendleft(d[size:])
+                d = d[:size]
+            self._tavuja -= len(d)
+            self._ehto.notify_all()
+            return d
+
+    def seek(self, offset, whence=0):
+        return -1                                        # ei kelattava (poikkeus kaataisi OpenCV:n Python-sillan)
+
+    def sulje(self):
+        with self._ehto:
+            self._loppu = True
+            self._palat.clear()
+            self._tavuja = 0
+            self._ehto.notify_all()
+        try:
+            self.p.kill()
+            self.p.wait(timeout=5)
+        except Exception:
+            pass
+
+
+class Lahde:
+    """Ruutujen lahde (tiedosto / YouTube) yhtena iteraattorina (ruutunumero, BGR-ruutu 1920 x 1080). Live-virrassa katkon jalkeen yritetaan avata uudelleen.
+    pakattu_s > 0: verkkovirta luetaan pakattuun esilatauspuskuriin (PakattuVirta, enintaan pakattu_s sekuntia purun edelle); puskuri_s() = puskurissa oleva video (s)."""
+
+    def __init__(self, tiedosto=None, youtube=None, alku_s=0.0, loppu_s=None, yt_formaatti=YT_FORMAATTI, url=None, dekoodaus_saikeet=None, pakattu_s=0.0, ffmpeg=None):
         self.tiedosto, self.youtube, self.yt_formaatti, self.url = tiedosto, youtube, yt_formaatti, url
         self.dekoodaus_saikeet = dekoodaus_saikeet            # FFmpegin dekoodaussaikeiden maara (None = FFmpegin oma: loogiset ytimet)
+        self.pakattu_s = float(pakattu_s or 0.0)
+        self.ffmpeg = ffmpeg
+        self.virta = None                                     # PakattuVirta (verkkovirta pakattuun esilatauspuskuriin) tai None
+        self.ruutuja = None                                   # tiedoston ruutumaara (lahteen ruutuina) tai None
+        self._f = 0                                           # seuraavaksi annettava ruutu (puskuri_s)
         self.alku_s, self.loppu_s = alku_s, loppu_s
         self.otsikko = None                                   # videon nimi (YouTube: yt_dlp antaa sen virran osoitteen mukana); tulostiedostojen nimiin ja selainnakymaan
         self.live = False
@@ -310,30 +447,79 @@ class Lahde:
             cap.release()
         return cv2.VideoCapture(osoite, api) if api != cv2.CAP_ANY else cv2.VideoCapture(osoite)
 
+    def _avaa_virta(self, osoite):
+        """Verkkovirta: pakattu esilatauspuskuri (PakattuVirta), jos pakattu_s > 0 ja ffmpeg loytyy ja OpenCV osaa lukea Python-virrasta (OpenCV >= 4.11); muuten OpenCV lukee osoitteen suoraan."""
+        self._sulje_virta()
+        if self.pakattu_s > 0:
+            exe = _etsi_ffmpeg(self.ffmpeg)
+            if exe is not None:
+                virta = PakattuVirta(exe, osoite, self.pakattu_s)
+                try:
+                    cap = cv2.VideoCapture(virta, cv2.CAP_FFMPEG, [cv2.CAP_PROP_N_THREADS, int(self.dekoodaus_saikeet)] if self.dekoodaus_saikeet else [])
+                except (TypeError, cv2.error) as e:                  # vanha OpenCV: ei virtalahdetta
+                    cap = None
+                    virta.virheet.append(repr(e))
+                if cap is not None and cap.isOpened():
+                    self.virta = virta
+                    return cap
+                if cap is not None:
+                    cap.release()
+                virta.sulje()
+                print("Huom: pakattu esilatauspuskuri ei avautunut (" + ("; ".join(virta.virheet) or "syy tuntematon") + "); luetaan osoitetta suoraan (puretut ruudut puskurissa).",
+                      file=sys.stderr, flush=True)
+        return self._avaa_cap(osoite, cv2.CAP_FFMPEG)
+
+    def _sulje_virta(self):
+        if self.virta is not None:
+            self.virta.sulje()
+            self.virta = None
+
+    def sulje(self):
+        if self.cap is not None:
+            self.cap.release()
+        self._sulje_virta()
+
+    def puskuri_s(self):
+        """Esilatauspuskurissa oleva video (s), kun lahde puskuroi itse: pakattu verkkovirta (PakattuVirta) tai tiedosto (koko loppuosa on levylla: enintaan pakattu_s). None: ei omaa puskuria."""
+        if self.virta is not None:
+            return self.virta.puskuri_s()
+        if self.tiedosto and self.pakattu_s > 0:
+            loppu = [int(self.loppu_s * self.fps)] if self.loppu_s else []
+            if self.ruutuja:
+                loppu.append(self.ruutuja // self.harvennus)
+            return self.pakattu_s if not loppu else max(0.0, min(self.pakattu_s, (min(loppu) - self._f) / self.fps))
+        return None
+
     def _avaa(self):
         if self.youtube:
             t = youtube_tiedot(self.youtube, self.yt_formaatti)
             osoite, self.live, self.otsikko = t["url"], t["live"], t["otsikko"]
-            self.cap = self._avaa_cap(osoite, cv2.CAP_FFMPEG)
+            self.cap = self._avaa_virta(osoite)
         elif self.url:                                    # suora virran osoite (http / https / rtsp / m3u8): sama OpenCV-polku kuin YouTubessa
-            self.cap = self._avaa_cap(self.url, cv2.CAP_FFMPEG)
+            self.cap = self._avaa_virta(self.url)
         else:
             self.cap = self._avaa_cap(self.tiedosto, cv2.CAP_ANY)
         if not self.cap.isOpened():
+            self._sulje_virta()
             raise SystemExit("Videolahdetta ei voitu avata")
         fps = self.cap.get(cv2.CAP_PROP_FPS)
         self.fps_lahde = float(fps) if fps and 1.0 < fps < 120.0 else 30.0
         self.harvennus = harvennus(self.fps_lahde)
         self.fps = self.fps_lahde / self.harvennus
+        if self.tiedosto:
+            n = self.cap.get(cv2.CAP_PROP_FRAME_COUNT)
+            self.ruutuja = int(n) if n and n > 0 else None
         if self.tiedosto and self.alku_s:
             self.cap.set(cv2.CAP_PROP_POS_FRAMES, int(self.alku_s * self.fps) * self.harvennus)
 
     def ruudut(self):
         f = int(self.alku_s * self.fps) if self.tiedosto else 0           # virroissa ruutunumero alkaa nollasta
         f_loppu = int(self.loppu_s * self.fps) if self.loppu_s else None
+        f_virta = f                                                         # pakattu virta: purettu videoaika lasketaan tasta (uudelleenavaus aloittaa virran alusta)
         virheita = 0
         varoitettu = False
         while f_loppu is None or f < f_loppu:
+            self._f = f
             ok = True
             for _ in range(self.harvennus - 1):                # harvennus: valiin jaavat ruudut vain ohitetaan (grab: ei muunnosta BGR:ksi)
                 ok = self.cap.grab()
@@ -354,8 +540,11 @@ class Lahde:
                     self._avaa()
                 except Exception:
                     pass
+                f_virta = f
                 continue
             virheita = 0
+            if self.virta is not None:
+                self.virta.purettu_s = (f + 1 - f_virta) / self.fps
             if fr.shape[1] != RUUTU_W or fr.shape[0] != RUUTU_H:
                 if not varoitettu:
                     print(f"Huom: ruudun koko {fr.shape[1]} x {fr.shape[0]}, skaalataan {RUUTU_W} x {RUUTU_H} (kalibrointi on tehty talle koolle)", file=sys.stderr)
@@ -372,14 +561,17 @@ class Esilataus:
     pitka_s > 0 (YouTube / virta): luku jatkuu jatkuvasti enintaan pitka_s sekuntia analyysin edelle; puskurin ruudut pakataan YUV 4:2:0 -muotoon (3,1 Mt / ruutu: 30 s = 2,8 Gt),
     joten raskaan hetken (heitto) aikana luettua videota on jo valmiina, ja kevyella hetkella analyysi kirii myohastymisen kiinni. Pakkauksen kautta kulkevat kaikki ruudut (analyysin
     syote ei riipu kuormasta). Purku takaisin BGR:ksi tehdaan omassa saikeessa PURKU_ENNAKKO ruutua etukateen, joten analyysisaie ei kuluta aikaansa siihen (~1,4 ms / ruutu).
+    lahteen_puskuri: funktio, joka antaa lahteen oman (pakatun) esilatauspuskurin pituuden (s) (Lahde.puskuri_s: pakattu verkkovirta tai tiedosto): silloin purettuja ruutuja pidetaan vain
+    n (BGR) eika pitka_s:n YUV-puskuria tarvita; pituus_s = lahteen puskuri + purettujen jono.
     Kaytto: for f, ruutu in Esilataus(...); t_luettu = viimeksi annetun ruudun lukuhetki (time.time()), pituus_s = puskurissa oleva video (s)."""
     PURKU_ENNAKKO = 4
 
-    def __init__(self, iteraattori, n=24, pitka_s=0.0, fps=30.0):
+    def __init__(self, iteraattori, n=24, pitka_s=0.0, fps=30.0, lahteen_puskuri=None):
         self.it = iteraattori
         self.n = int(n)
         self.fps = float(fps)
-        self.pakattu = pitka_s > 0 and n > 0
+        self.lahteen_puskuri = lahteen_puskuri
+        self.pakattu = pitka_s > 0 and n > 0 and lahteen_puskuri is None
         self.t_luettu = time.time()
         self.t_lahde, self.f_lahde = time.time(), None         # lahteen (verkko / dekoodaus) viimeisin onnistunut luku ja sen ruutu (jumivahti: onko lahde jumissa vai kuluttaja)
         self._kapasiteetti = max(self.n, int(round(pitka_s * self.fps))) if self.pakattu else self.n
@@ -398,7 +590,10 @@ class Esilataus:
 
     @property
     def pituus_s(self):
-        return 0.0 if self._jono is None else (self._jono.qsize() + (0 if self._purettu is None else self._purettu.qsize())) / self.fps
+        lisa = 0.0
+        if self.lahteen_puskuri is not None:
+            lisa = self.lahteen_puskuri() or 0.0
+        return lisa + (0.0 if self._jono is None else (self._jono.qsize() + (0 if self._purettu is None else self._purettu.qsize())) / self.fps)
 
     def _laita(self, x, jono=None):
         jono = self._jono if jono is None else jono
@@ -463,9 +658,9 @@ class Esilataus:
         self._seis.set()
 
 
-def esilataus(iteraattori, n=24, pitka_s=0.0, fps=30.0):
+def esilataus(iteraattori, n=24, pitka_s=0.0, fps=30.0, lahteen_puskuri=None):
     """Esilataus-iteraattori (ks. Esilataus)."""
-    return Esilataus(iteraattori, n, pitka_s, fps)
+    return Esilataus(iteraattori, n, pitka_s, fps, lahteen_puskuri)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -764,8 +959,10 @@ class _FfmpegTiedosto:
         self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=self.loki, **lisa)
         self.nimi = f"ffmpeg ({nimi})"
 
+    YUV = True                                            # Kirjoittaja muuntaa ruudun I420:ksi jo jonoon laittaessa (jono vie puolet BGR:n muistista)
+
     def kirjoita(self, kuva):
-        self.p.stdin.write(cv2.cvtColor(kuva, cv2.COLOR_BGR2YUV_I420).data)       # muunnos OpenCV:ssa (SIMD, vapauttaa GIL:n): 3,1 Mt / ruutu putkeen 6,2 Mt:n sijaan, ffmpegin ei tarvitse muuntaa
+        self.p.stdin.write(kuva.data)                     # I420 (muunnos OpenCV:ssa, SIMD: 1,6 ms; ffmpegin oma muunnos BGR:sta vei 4,9 ms / ruutu ja oli epatarkempi): 3,1 Mt / ruutu putkeen
 
     def sulje(self):
         try:
@@ -852,7 +1049,7 @@ class Kirjoittaja:
                 print(f"Tallennusvirhe ({self.nimi}): {e!r}; tallennus keskeytyy, analyysi ja kuva jatkuvat (levy taynna tai kooderi kaatui?)", file=sys.stderr, flush=True)
 
     def kirjoita(self, kuva):
-        self.q.put(kuva)
+        self.q.put(cv2.cvtColor(kuva, cv2.COLOR_BGR2YUV_I420) if getattr(self.taustaosa, "YUV", False) else kuva)      # jonossa I420 (3,1 Mt / ruutu BGR:n 6,2 Mt:n sijaan)
 
     def jonossa(self):
         return self.q.qsize()
@@ -1392,7 +1589,8 @@ def aja_reaaliaika(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja, vahti=
         ohitus_kaynnissa = False
         it = None
         try:
-            it = esilataus(lahde.ruudut(), a.esilataus, pitka_s, fps)
+            lahteen_puskuri = getattr(lahde, "puskuri_s", None)               # pakattu verkkovirta / tiedosto: esilatauspuskuri on lahteessa (ei purettuja ruutuja muistissa)
+            it = esilataus(lahde.ruudut(), a.esilataus, pitka_s, fps, lahteen_puskuri if (pitka_s > 0 and lahteen_puskuri is not None and lahteen_puskuri() is not None) else None)
             jaettu["esilataus"] = it
             while True:
                 t_luku0 = time.perf_counter()
@@ -1681,11 +1879,11 @@ def fyysinen_muisti_gt():
 
 
 def valitse_puskuri(pyydetty, muisti_gt):
-    """Viivepuskurin muoto: pyydetty (yuv / jpeg / bgr) sellaisenaan; auto = bgr, kun muistia on vahintaan BGR_PUSKURI_MIN_GT Gt (muunnoksia ei tarvita: ~3,5 ms / ruutu vahemman
-    prosessoria, puskuri ~1,9 GB 10 s:n viiveella), muuten yuv (myos kun muistia ei saada selville)."""
+    """Viivepuskurin muoto: pyydetty (yuv / jpeg / bgr) sellaisenaan; auto = yuv (3,1 Mt / ruutu: puolet bgr:n muistista; pakkaus + purku ~3 ms / ruutu omissa saikeissaan). Netti_01_02:ssa
+    auto oli bgr, kun muistia oli vahintaan BGR_PUSKURI_MIN_GT Gt; yuv:n ansiosta samaan muistiin mahtuu useampi rinnakkainen ajo (muisti_gt ei enaa vaikuta valintaan)."""
     if pyydetty != "auto":
         return pyydetty
-    return "bgr" if muisti_gt is not None and muisti_gt >= BGR_PUSKURI_MIN_GT else "yuv"
+    return "yuv"
 
 
 def pakkaa_ruutu(fr, muoto, jpeg_laatu=92):
@@ -1858,7 +2056,7 @@ class KuvanAikataulu:
 
 
 def kirjoitusjonon_koko(muisti_gt):
-    """Tallennusjonon pituus (ruutua): 30 (1 s); kun muistia on vahintaan BGR_PUSKURI_MIN_GT Gt, 90 (3 s, ~0,56 Gt): kooderin hetkellinen hidastelu (ruuhka heiton aikana) ei silloin pysayta piirtoa
+    """Tallennusjonon pituus (ruutua): 30 (1 s); kun muistia on vahintaan BGR_PUSKURI_MIN_GT Gt, 90 (3 s, I420: ~0,28 Gt): kooderin hetkellinen hidastelu (ruuhka heiton aikana) ei silloin pysayta piirtoa
     eika viivasta kuvaa. Pysyva ylivoima ei tasoitu jonolla -- silloin viive_varoitus kertoo, ettei kooderi ehdi."""
     return 90 if muisti_gt is not None and muisti_gt >= BGR_PUSKURI_MIN_GT else 30
 
@@ -2402,8 +2600,8 @@ def main():
     ap.add_argument("--saikeet", type=int, default=max(1, min(3, ny.ytimet() - 1)), help="tarkan sovituksen tyoprosessit (0 = vain kahvan vari: epatarkempi); oletus kayttokelpoisista ytimista (kontin raja huomioiden) - 1, enintaan 3")
     ap.add_argument("--fps-lahde", type=float, default=None, help="erillisten ruutujen nimellistaajuus (25 tassa videossa; oletus: paatellaan kopioruutujen osuudesta)")
     ap.add_argument("--puskuri", choices=("auto", "yuv", "jpeg", "bgr"), default="auto",
-                    help="viivepuskurin muoto: auto (oletus) = bgr, kun koneessa on muistia vahintaan %d Gt, muuten yuv; yuv = raaka YUV 4:2:0 (3,1 MB / ruutu, ~940 MB 10 s:n viiveella, kevyt prosessorille); "
-                         "jpeg (0,3 MB / ruutu, ~21 ms / ruutu prosessoria); bgr = ruutu sellaisenaan (6,2 MB / ruutu, ~1,9 GB 10 s:n viiveella; ei muunnoksia: ~3,5 ms / ruutu vahemman prosessoria)" % BGR_PUSKURI_MIN_GT)
+                    help="viivepuskurin muoto: auto (oletus) = yuv; yuv = raaka YUV 4:2:0 (3,1 MB / ruutu, ~940 MB 10 s:n viiveella, pakkaus + purku ~3 ms / ruutu); "
+                         "jpeg (0,3 MB / ruutu, ~21 ms / ruutu prosessoria); bgr = ruutu sellaisenaan (6,2 MB / ruutu, ~1,9 GB 10 s:n viiveella; ei muunnoksia)")
     ap.add_argument("--jpeg", type=int, default=92, help="JPEG-laatu (--puskuri jpeg ja yuv-puskurin ylivuoto)")
     ap.add_argument("--tapahtumat", action="store_true", help="tulosta seurannan kaikki tapahtumat (viritys, lahto, vahvistus, hylkays, ei kivea, valmis): nayttaa myos heittoyritykset, jotka jaavat tunnistamatta")
     ap.add_argument("--hiljaa", action="store_true")
@@ -2416,7 +2614,8 @@ def main():
     ap.add_argument("--aani", default="auto", help="aani tallenteeseen (--ulos): auto = YouTube: oma aanivirta (yt_dlp bestaudio), ladataan taustalla ajon aikana ja liitetaan lopuksi, tiedosto: tiedoston oma aani jos on, --url: sama osoite; ei = ei aanta; POLKU / URL = oma aanilahde "
                     "(sama aikajana kuin video). Aani on lahdevideon aikajanalla, joten se pysyy samassa kohdassa kuin viivastetty kuva; ikkuna on aaneton; live-virralla ei aanta")
     ap.add_argument("--lataus", type=float, default=30.0, help="YouTube / --url: video ladataan jatkuvasti puskuriin enintaan taman verran (s) analyysin edelle, jolloin raskaiden hetkien (heitto) myohastyminen kirii kiinni kevyina hetkina; "
-                    "puskurin ruudut ovat pakattuja (3,1 Mt / ruutu: 30 s = 2,8 Gt muistia), 0 = pois. Ei vaikuta tiedostolahteeseen")
+                    "puskurissa on pakattu video sellaisenaan (30 s = ~20-40 Mt muistia; --purettu-esilataus: puretut ruudut, 3,1 Mt / ruutu), 0 = pois. Ei vaikuta tiedostolahteeseen")
+    ap.add_argument("--purettu-esilataus", action="store_true", help="YouTube / --url: esilatauspuskurissa puretut ruudut (YUV, 30 s = 2,8 Gt; Netti_01_02:n tapa) pakatun videon sijaan")
     ap.add_argument("--kiri", type=float, default=10.0, help="YouTube / --url (VOD): analyysi etenee ilman reaaliaikaan sidontaa niin nopeasti kuin ehtii (etuajassa), mutta kuva etenee reaaliajassa (1x, tasaisesti) "
                     "paitsi kun esilatauspuskurissa on vahintaan taman verran (s) videota (olemme jaljessa tai kyse on nauhoituksesta): silloin kuva (ikkuna ja tallenne) saa myos kiria niin nopeasti kuin ehtii; "
                     "tallenteen aikajana ja aani pysyvat oikeina. Oletus 10 s, 0 = ei kiria (aina 1x). Live-virrassa ei vaikutusta. Selainnakyman (--web) lisaviive pysayttaa kirin niin kauan kuin joku nakyva valilehti kayttaa sita (kuva 1x)")
@@ -2424,7 +2623,8 @@ def main():
                     "Oletus reaaliaikaajossa %d (paaprosessin monta saiettta kutsuu OpenCV:ta jo rinnakkain, joten OpenCV:n oma saiepooli vain kuluttaa prosessoria), simulaatiossa (--nopea) OpenCV:n oma. "
                     "Kaynnistysrivi kertoo toteutuksen ja saiemaaran" % CV_SAIKEET_OLETUS)
     ap.add_argument("--dekoodaus-saikeet", type=int, default=None, help="videon dekoodauksen (FFmpeg) saikeiden enimmaismaara (CAP_PROP_N_THREADS). Oletus: FFmpegin oma (loogiset ytimet). Kokeile 2, jos 'natiivit' vievat monta ydinta")
-    ap.add_argument("--etumatka", type=float, default=10.0, help="kiri: analyysi saa olla kuvaa edella viiveen lisaksi enintaan taman verran (s); sen jalkeen se odottaa kuvaa (viivepuskurin muisti). Oletus 10 s")
+    ap.add_argument("--etumatka", type=float, default=6.0, help="kiri: analyysi saa olla kuvaa edella viiveen lisaksi enintaan taman verran (s); sen jalkeen se odottaa kuvaa (viivepuskurin muisti: "
+                    "yuv-puskurissa 0,1 Gt / s). Oletus 6 s")
     ap.add_argument("--max-myohassa", type=float, default=None, help="reaaliaika: ruutu ohitetaan (nakyy tulosteessa, mutta sita ei analysoida), jos analyysi on taman verran (s) myohassa. Oletus 0,8 s; kun --lataus on paalla "
                     "min(6, viive - 3) s: myohastyminen saa kasvaa ja kirii kiinni puskurin avulla (kuvan 'Viive'-rivi nayttaa sen)")
     ap.add_argument("--esilataus", type=int, default=24, help="reaaliaika: ruutuja luetaan erillisessa saikeessa enintaan taman verran analyysin edella (0 = pois; yksi ruutu on 6 Mt)")
@@ -2515,7 +2715,9 @@ def main():
         sovitin = next(iter(an.M.values())).sovitin
         print(f"  {n_prosessia} tyoprosessia valmiina ({time.time() - t_lampea:.0f} s); tarkka sovitus: {sovitin}"
               + ("" if "C++" in sovitin else f" ({ns.netti_fit_selitys()})"), flush=True)
-    lahde = Lahde(tiedosto=a.lahde, youtube=a.youtube, alku_s=a.alku, loppu_s=a.loppu, yt_formaatti=a.yt_formaatti, url=a.url, dekoodaus_saikeet=a.dekoodaus_saikeet)
+    pakattu_s = a.lataus if (not sim and not a.purettu_esilataus and a.esilataus > 0 and (a.youtube or a.url or getattr(a, "youtube_ladattu", None))) else 0.0
+    lahde = Lahde(tiedosto=a.lahde, youtube=a.youtube, alku_s=a.alku, loppu_s=a.loppu, yt_formaatti=a.yt_formaatti, url=a.url, dekoodaus_saikeet=a.dekoodaus_saikeet,
+                  pakattu_s=pakattu_s, ffmpeg=a.ffmpeg)
     an.fps = lahde.fps
     if ladattu and yt:
         lahde.otsikko = yt["otsikko"]                        # ladattu YouTube-video: nimi yt_dlp:lta kuten virrassa
@@ -2557,6 +2759,7 @@ def main():
             aja_reaaliaika(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja, vahti=vahti)
     finally:
         vahti.vaihe("analyysin sulku")
+        lahde.sulje()
         an.sulje()
         if kirjoittaja is not None:
             vahti.vaihe("tallenteen viimeistely (faststart, aani)")

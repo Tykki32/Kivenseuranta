@@ -82,7 +82,7 @@ Kaikki ovat valinnaisia. Tyhjä arvo tarkoittaa samaa kuin asettamatta jättämi
 | `NETTI_KOODEKKI` | cpu | `cpu` = H.264 prosessorilla (libx264), `auto` / `gpu` = kokeilee laitteistokooderia ([GPU](#7-resurssit-ja-suorituskyky)) |
 | `NETTI_X264_PRESET` | superfast | `ultrafast` = kevein prosessorille ja suurin tiedosto; `veryfast` = pienempi tiedosto |
 | `NETTI_SAIKEET` | automaattinen | Tarkan sovituksen työprosessit (oletus: käytettävät ytimet − 1, enintään 3) |
-| `NETTI_LATAUS` | automaattinen | YouTube / virta: esilatauspuskurin pituus (s). Oletus 30; alle 10 Gt:n muistilla 15, alle 6 Gt:lla 8 (puskuri vie ~3,1 Mt / ruutu) |
+| `NETTI_LATAUS` | automaattinen | YouTube / virta: esilatauspuskurin pituus (s). Oletus 30; alle 10 Gt:n muistilla 15, alle 6 Gt:lla 8. Puskurissa on pakattu video sellaisenaan (30 s ≈ 10–40 Mt) |
 | `NETTI_KIRI` | 10 | YouTube-videolle: katso `python netti_live.py --help` (`--kiri`) |
 | `NETTI_YT_FORMAATTI` | – | yt-dlp-formaattivalitsin, esim. `bestvideo[height<=1080][protocol=https][vcodec^=avc1]` |
 | `NETTI_EI_KIERRETTA`, `NETTI_EI_KELLOA`, `NETTI_HILJAA` | 0 | Ei kierteen mittausta / ei joukkueiden kelloa kuvassa / vähemmän tulostetta |
@@ -332,8 +332,10 @@ lukuoikeuden, ja vain tulostiedostoihin (`mp4`, `csv`, `json`, `txt`, `log` suor
   Ohjelma lukee kontin ydinrajan (`--cpus`, CPU pinning / `cpuset`) ja mitoittaa työprosessit sen mukaan (loki: `N ydinta kaytossa`). Mittausreferenssi: testikoneella (4 ydintä, kontti) tiedoston
   analyysi `NETTI_NOPEA=1`-tilassa eteni noin 65 ruutua sekunnissa (2,2 × reaaliaika), ja reaaliaikainen tiedostoajo selainnäkymän kanssa pysyi kuvassa mukana alle 0,1 s viiveellä. Oman palvelimen
   riittävyyden voi mitata: `python /app/tools/mittaa_nopeus.py /data/video/peli.mp4 --alku 300 --loppu 360` (keskimääräisen ruudun ajan pitää olla alle 33 ms reaaliaikaan).
-* **Muisti.** Viivepuskuri (10 s): noin 1,9 Gt raakakuvina (kun muistia on vähintään 14 Gt) tai 0,9 Gt tiivistettynä; YouTube / virta: esilatauspuskuri 30 s ≈ 2,8 Gt. Ohjelma lukee kontin muistirajan
-  (`--memory`) ja valitsee puskurit sen mukaan; tiedostolle 4 Gt riittää, YouTubelle suositus 8 Gt tai enemmän. Jos kontti kuolee äkillisesti ilman virheilmoitusta, syy on yleensä muisti (`NETTI_LATAUS=8`).
+* **Muisti.** Yksi ajo vie noin 3–3,5 Gt (Netti_01_02: YouTubella 7–8 Gt). Viivepuskuri (10 s viive + kirissä enintään 6 s etumatka) on YUV-muodossa: 0,1 Gt / s, enintään noin 1,5 Gt.
+  YouTube / virta: esilatauspuskurissa on pakattu video sellaisenaan (ffmpeg kopioi virran, OpenCV purkaa sen vasta analyysin edellä): 30 s ≈ 10–40 Mt (ennen 2,8 Gt purettuina ruutuina).
+  Tallennusjono (3 s) on YUV-muodossa (0,28 Gt). Laskentaprosessit vievät yhteensä noin 1 Gt. Ohjelma lukee kontin muistirajan (`--memory`); tiedostolle ja YouTubelle 4–6 Gt riittää.
+  Jos kontti kuolee äkillisesti ilman virheilmoitusta, syy on yleensä muisti.
 * **Levy.** Kuvallinen mp4 noin 1,5 Gt tunnissa (mitattu: 53 Mt / 130 s). Vanhoja tuloksia ei poisteta automaattisesti.
 * **GPU-koodaus (ei testattu).** Oletuksena kuva koodataan prosessorilla (`libx264 superfast`, noin 1–1,5 ydintä). `NETTI_KOODEKKI=auto` kokeilee laitteistokooderia: ffmpeg (6.1) sisältää
   NVENC-, QSV- ja VAAPI-kooderit, mutta ne toimivat vain, jos ajurit ovat kontissa. **Nvidia:** Unraidin Nvidia-ajuriliitännäinen, kontin lisäparametri `--runtime=nvidia` ja muuttujat
