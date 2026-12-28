@@ -124,6 +124,9 @@ class Asetukset:
         self.aani = _teksti(env, "NETTI_AANI", "auto")
         self.koodekki = _teksti(env, "NETTI_KOODEKKI", "cpu")      # palvelimella oletus libx264: laitteistokooderit vaativat ajurit kontissa (NETTI_KOODEKKI=auto kokeilee niita)
         self.preset = _teksti(env, "NETTI_X264_PRESET", "superfast")
+        self.puskuri = _teksti(env, "NETTI_PUSKURI", "auto").lower()      # kuvan viivepuskuri: auto / yuv = YUV 4:2:0 (puolet muistista), bgr = kuva sellaisenaan (vahemman prosessoria)
+        if self.puskuri not in ("auto", "yuv", "bgr", "jpeg"):
+            raise AsetusVirhe(f"NETTI_PUSKURI={self.puskuri!r}: odotettiin auto, yuv tai bgr")
         self.viive = _luku(env, "NETTI_VIIVE", 10.0, float, 0.0, 120.0)
         self.saikeet = _luku(env, "NETTI_SAIKEET", None, int, 0, 64)
         self.nopea = _totuus(env, "NETTI_NOPEA", True)             # vain tiedostolahteelle
@@ -292,6 +295,8 @@ def rakenna_komento(a, laji, arvo, leima, tila_polku=None, muisti_gt=None, lisa=
         cmd += ["--ulos", os.path.join(a.ulos_kansio, f"kivenseuranta_{nimi_osa}_{leima}.mp4"), "--koodekki", a.koodekki, "--x264-preset", a.preset, "--aani", a.aani]
         if a.web_portti and a.hls:
             cmd += ["--hls", os.path.join(a.ulos_kansio, ".hls")]
+    if a.puskuri != "auto" and (a.tallenna_video or a.web_portti):
+        cmd += ["--puskuri", a.puskuri]
     if a.csv:
         cmd += ["--csv", os.path.join(a.ulos_kansio, f"heitot_{nimi_osa}_{leima}.csv")]
     else:

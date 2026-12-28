@@ -160,6 +160,14 @@ def testaa_komento():
         tarkista("NETTI_KALIBROINTI=valitse: --kalibrointi valitse", c[c.index("--kalibrointi") + 1] == "valitse" and "--kansio" not in c)
         c = np_.rakenna_komento(np_.Asetukset(dict(env, NETTI_LAHDE="Matarmaa osa 1 (2).mp4", NETTI_KALIBROINTI="valitse", NETTI_KANSIO="tulokset_nettivideo3")), "tiedostot", a.arvo["kuvio"], "x")
         tarkista("NETTI_KANSIO ohittaa kalibroinnin: vain --kansio", c[c.index("--kansio") + 1] == "tulokset_nettivideo3" and "--kalibrointi" not in c)
+        tarkista("viivepuskuri: oletuksena ei --puskuri (netti_live: auto)", "--puskuri" not in rakenna_komento_oletus(np_, env, a))
+        c = np_.rakenna_komento(np_.Asetukset(dict(env, NETTI_LAHDE="Matarmaa osa 1 (2).mp4", NETTI_PUSKURI="BGR")), "tiedostot", a.arvo["kuvio"], "x")
+        tarkista("NETTI_PUSKURI=bgr: --puskuri bgr", c[c.index("--puskuri") + 1] == "bgr")
+        try:
+            np_.Asetukset(dict(env, NETTI_PUSKURI="rgb"))
+            tarkista("NETTI_PUSKURI=rgb hylataan", False)
+        except np_.AsetusVirhe as e:
+            tarkista("NETTI_PUSKURI=rgb hylataan", "NETTI_PUSKURI" in str(e), str(e))
         a = np_.Asetukset(dict(env, NETTI_LAHDE="Matarmaa osa 1 (2).mp4", NETTI_NOPEA="0", NETTI_ALKU="30", NETTI_LOPPU="90", NETTI_VIDEO="0", NETTI_CSV="0", NETTI_WEB_PORTTI="0"))
         c = np_.rakenna_komento(a, a.laji, a.arvo["kuvio"], "x")
         tarkista("NETTI_NOPEA=0: ei --nopea; --alku / --loppu", "--nopea" not in c and c[c.index("--alku") + 1] == "30" and c[c.index("--loppu") + 1] == "90")
@@ -2410,6 +2418,10 @@ def testaa_rinnakkain():
     tarkista("NETTI_MUISTI_GT rajaa analyysin muistin", m is not None and abs(m - 2.5) < 1e-9, str(m))
     with open(os.path.join(KOTI, "netti_live.py"), encoding="utf-8") as f:
         tarkista("netti_live: --web-osoite valitetaan selainnakymalle", "osoite=a.web_osoite" in f.read())
+
+
+def rakenna_komento_oletus(np_, env, a):
+    return np_.rakenna_komento(np_.Asetukset(dict(env, NETTI_LAHDE="Matarmaa osa 1 (2).mp4")), "tiedostot", a.arvo["kuvio"], "x")
 
 
 def testaa_vaapi_komento():

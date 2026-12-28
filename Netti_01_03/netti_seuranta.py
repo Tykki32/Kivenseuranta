@@ -63,6 +63,13 @@ except ImportError as _e:
     _netti_fit, _netti_fit_virhe = None, _e
 
 
+def cpp_yksi_saie():
+    """C++-sovittimen (netti_fit) oma OpenCV (jarjestelman libopencv, Ubuntussa TBB-rinnakkaistus) yhteen saikeeseen kuten cv2.setNumThreads(1): muuten jokainen tyoprosessi kaynnistaa
+    oman TBB-saiepoolinsa kaikille ytimille, ja sen saikeet pyorivat tyhjaa (sched_yield) pienten kuvien suodatusten valissa. Tulos on sama (suodatukset lasketaan riveittain)."""
+    if _netti_fit is not None and hasattr(_netti_fit, "saikeet"):
+        _netti_fit.saikeet(1)
+
+
 def netti_fit_selitys():
     """Miksi C++-sovitin (netti_fit) ei ole kaytossa (tyhja, jos se on). Tavallisin syy: moduuli on kaannetty toiselle Pythonin versiolle kuin milla ohjelmaa ajetaan
     (netti_fit.cp312-win_amd64.pyd latautuu vain Python 3.12:lla): tiedosto on kansiossa, mutta Python ei tunnista sita (ModuleNotFoundError)."""
@@ -539,6 +546,7 @@ def alusta_tyo(kansio, puolet):
     tallennuksen saikeiden jalkeen (prioriteettikaannos: matalaprioriteettinen B hidasti juuri sita, jota analyysi odottaa). Live-virrassa B-tulokset eivat ole odotettavia, ja siina
     Analyysi.matalaksi_taustaprosessit pudottaa prioriteetin."""
     cv2.setNumThreads(1)                                # pieniä kuvia: OpenCV:n oma saiepooli vain hidastaisi, kun tyoprosesseja on useita
+    cpp_yksi_saie()
     for p in puolet:
         _M[p] = Mittari(kansio, p)
 
@@ -572,6 +580,7 @@ def alusta_kierto(kansio, puolet, matala=True):
     if matala:
         matala_prioriteetti()
     cv2.setNumThreads(1)
+    cpp_yksi_saie()
     for p in puolet:
         _MK[p] = Mittari(kansio, p, runko=False)
 
@@ -582,6 +591,7 @@ _MM = {}
 def alusta_merkki(kansio, puolet):
     """Maalimerkin skannauksen tyoprosessi (merkki.MerkkiSeuranta): vain kamerat. Normaali prioriteetti: toistettavassa ajossa konsensus odottaa skannaukset, joten niita ei saa jaada muun taustatyon jalkeen."""
     cv2.setNumThreads(1)
+    cpp_yksi_saie()
     for p in puolet:
         _MM[p] = Mittari(kansio, p, runko=False)
 

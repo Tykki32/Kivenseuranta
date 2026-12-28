@@ -81,6 +81,7 @@ Kaikki ovat valinnaisia. Tyhjä arvo tarkoittaa samaa kuin asettamatta jättämi
 | `NETTI_AANI` | auto | Ääni tallenteeseen: `auto` (YouTube: oma ääniraita, tiedosto: tiedoston ääni), `ei`, tai polku / osoite. Live-lähetyksen ääntä ei liitetä |
 | `NETTI_KOODEKKI` | cpu | `cpu` = H.264 prosessorilla (libx264), `auto` / `gpu` = kokeilee laitteistokooderia ([GPU](#7-resurssit-ja-suorituskyky)) |
 | `NETTI_X264_PRESET` | superfast | `ultrafast` = kevein prosessorille ja suurin tiedosto; `veryfast` = pienempi tiedosto |
+| `NETTI_PUSKURI` | auto | Kuvan viivepuskuri (kuva näytetään `NETTI_VIIVE` sekuntia analyysin perässä): `auto` / `yuv` = YUV 4:2:0, puolet muistista; `bgr` = kuva sellaisenaan: noin 1 Gt enemmän muistia analyysia kohden, mutta noin 5–7 % vähemmän prosessoria (ei muunnosta kumpaankaan suuntaan). Tulokset ovat samat |
 | `NETTI_SAIKEET` | automaattinen | Tarkan sovituksen työprosessit (oletus: käytettävät ytimet − 1, enintään 3) |
 | `NETTI_LATAUS` | automaattinen | YouTube / virta: esilatauspuskurin pituus (s). Oletus 30; alle 10 Gt:n muistilla 15, alle 6 Gt:lla 8. Puskurissa on pakattu video sellaisenaan (30 s ≈ 10–40 Mt) |
 | `NETTI_KIRI` | 10 | YouTube-videolle: katso `python netti_live.py --help` (`--kiri`) |

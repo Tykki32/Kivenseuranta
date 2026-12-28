@@ -2675,6 +2675,8 @@ def main():
     cv_saikeet, cv_selitys = cv_saikeet_valinta(a.cv_saikeet, bool(a.nopea and a.lahde))
     if cv_saikeet is not None:
         cv2.setNumThreads(cv_saikeet)
+        if cv_saikeet <= 1:
+            ns.cpp_yksi_saie()                                 # C++-sovittimen oma OpenCV samoin (paaprosessin B-sovitus synkronisessa ajossa)
     if a.kansio is None:
         a.kansio = "tulokset"
         if a.lahde and not a.ei_kalibrointitarkistusta:
