@@ -25,6 +25,7 @@
 #include <cmath>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <stdexcept>
 #include <vector>
 
@@ -236,6 +237,11 @@ private:
     mutable double pts_muisti_X_ = std::nan(""), pts_muisti_Y_ = std::nan("");
     mutable std::vector<int> elementit_[16];                    // ellipsielementin rivien puoliskot kaistan sateen mukaan (reunakaista_valeista)
     mutable cv::Mat wt_puskuri_;
+#ifdef NETTI_FIT_TARKISTA
+    mutable long long tarkistettu_ = 0;
+#endif
+    mutable std::vector<double> kupera_x_, kupera_y_;          // kupera(): pisteet double-muodossa ja sisapuolisuus (puskurit uudelleenkaytossa)
+    mutable std::vector<uint8_t> kupera_sis_;
     mutable cv::Mat mask_;                                  // ylinaytteistetun peittomaskin puskuri (ei ole saieturvallinen: yksi kutsu kerrallaan / olio)
 
     // ---- geometria ---------------------------------------------------------------------------------------------
@@ -296,16 +302,18 @@ private:
             return;
         }
         int ext[8] = {0, 0, 0, 0, 0, 0, 0, 0};                       // min u, min u+v, min v, max u-v, max u, max u+v, max v, min u-v
+        float e0 = pts[0].x, e1 = pts[0].x + pts[0].y, e2 = pts[0].y, e3 = pts[0].x - pts[0].y;      // nykyisten aaripisteiden arvot (samat kuin laskettuina uudelleen pisteesta)
+        float e4 = e0, e5 = e1, e6 = e2, e7 = e3;
         for (int i = 1; i < n; ++i) {
-            const float u = pts[i].x, v = pts[i].y;
-            if (u < pts[ext[0]].x) ext[0] = i;
-            if (u + v < pts[ext[1]].x + pts[ext[1]].y) ext[1] = i;
-            if (v < pts[ext[2]].y) ext[2] = i;
-            if (u - v > pts[ext[3]].x - pts[ext[3]].y) ext[3] = i;
-            if (u > pts[ext[4]].x) ext[4] = i;
-            if (u + v > pts[ext[5]].x + pts[ext[5]].y) ext[5] = i;
-            if (v > pts[ext[6]].y) ext[6] = i;
-            if (u - v < pts[ext[7]].x - pts[ext[7]].y) ext[7] = i;
+            const float u = pts[i].x, v = pts[i].y, s = u + v, d = u - v;
+            if (u < e0) { e0 = u; ext[0] = i; }
+            if (s < e1) { e1 = s; ext[1] = i; }
+            if (v < e2) { e2 = v; ext[2] = i; }
+            if (d > e3) { e3 = d; ext[3] = i; }
+            if (u > e4) { e4 = u; ext[4] = i; }
+            if (s > e5) { e5 = s; ext[5] = i; }
+            if (v > e6) { e6 = v; ext[6] = i; }
+            if (d < e7) { e7 = d; ext[7] = i; }
         }
         // kahdeksankulmion sivut (a -> b) ja sisapuolisuuden kynnys: ristitulo / sivun pituus >= marginaali (sisapuoli on ristitulon etumerkin suunnassa)
         double ax[8], ay[8], ex[8], ey[8], raja[8];
@@ -329,22 +337,96 @@ private:
         std::vector<int> alku;
         pr.reserve(256);
         alku.reserve(256);
+        // sisapuolisuus sivu kerrallaan kaikille pisteille (haarautumaton silmukka: kaantaja vektoroi; sama lauseke ja vertailu kuin pistekohtaisesti)
+        std::vector<double>& px = kupera_x_;
+        std::vector<double>& py = kupera_y_;
+        std::vector<uint8_t>& sis = kupera_sis_;
+        px.resize((size_t)n);
+        py.resize((size_t)n);
+        sis.assign((size_t)n, 1);
         for (int i = 0; i < n; ++i) {
-            bool sisalla = true;
-            for (int e = 0; e < m && sisalla; ++e) {
-                const double r = ex[e] * ((double)pts[i].y - ay[e]) - ey[e] * ((double)pts[i].x - ax[e]);
-                sisalla = merkki * r > raja[e];
+            px[(size_t)i] = (double)pts[i].x;
+            py[(size_t)i] = (double)pts[i].y;
+        }
+        for (int e = 0; e < m; ++e) {
+            const double axe = ax[e], aye = ay[e], exe = ex[e], eye = ey[e], rajae = raja[e];
+            const double* __restrict__ xs = px.data();
+            const double* __restrict__ ys = py.data();
+            uint8_t* __restrict__ ss = sis.data();
+            for (int i = 0; i < n; ++i) {
+                const double r = exe * (ys[i] - aye) - eye * (xs[i] - axe);
+                ss[i] &= (uint8_t)(merkki * r > rajae);
             }
-            if (!sisalla) {
+        }
+        for (int i = 0; i < n; ++i)
+            if (!sis[(size_t)i]) {
                 pr.push_back(pts[i]);
                 alku.push_back(i);
             }
-        }
+        karsi16(pr, alku);
         std::vector<int> h;
         cv::convexHull(pr, h, false, false);
         idx_ulos.resize(h.size());
         for (size_t i = 0; i < h.size(); ++i)
             idx_ulos[i] = alku[(size_t)h[i]];
+    }
+
+    // kupera(): toinen karsinta kahdeksankulmion jalkeen jaljelle jaaneille pisteille (~1/3): 16 suunnan aaripisteiden monikulmio on lahempana peitetta, joten jarjestettavia jaa
+    // noin kolmannes. Sama periaate kuin kahdeksankulmiossa: kulmat ovat joukon pisteita, joten monikulmio on peitteen sisalla, ja vain selvasti (KUPERA_MARGINAALI px) sen sisalla
+    // olevat pisteet poistetaan; peitteen kulmat ja reunojen pisteet jaavat, joten peite (ja sen indeksit) on sama.
+    void karsi16(std::vector<cv::Point2f>& pr, std::vector<int>& alku) const
+    {
+        const int n = (int)pr.size();
+        if (n < 48)
+            return;
+        // suunnat kulman mukaan (kuten kahdeksankulmiossa: min u ensin); aaripiste = suurin a*u + b*v
+        static const float SA[16] = {-1, -2, -1, -1, 0, 1, 1, 2, 1, 2, 1, 1, 0, -1, -1, -2};
+        static const float SB[16] = {0, -1, -1, -2, -1, -2, -1, -1, 0, 1, 1, 2, 1, 2, 1, 1};
+        int ext[16];
+        float best[16];
+        for (int d = 0; d < 16; ++d) {
+            ext[d] = 0;
+            best[d] = SA[d] * pr[0].x + SB[d] * pr[0].y;
+        }
+        for (int i = 1; i < n; ++i) {
+            const float u = pr[(size_t)i].x, v = pr[(size_t)i].y;
+            for (int d = 0; d < 16; ++d) {
+                const float t = SA[d] * u + SB[d] * v;
+                if (t > best[d]) {
+                    best[d] = t;
+                    ext[d] = i;
+                }
+            }
+        }
+        double ax[16], ay[16], ex[16], ey[16], raja[16];
+        int m = 0;
+        double ala = 0.0;
+        for (int i = 0; i < 16; ++i) {
+            const cv::Point2f &a = pr[(size_t)ext[i]], &b = pr[(size_t)ext[(i + 1) % 16]];
+            const double dx = (double)b.x - a.x, dy = (double)b.y - a.y, len = std::hypot(dx, dy);
+            ala += (double)a.x * b.y - (double)b.x * a.y;
+            if (len < 1e-9)
+                continue;
+            ax[m] = a.x; ay[m] = a.y; ex[m] = dx; ey[m] = dy; raja[m] = KUPERA_MARGINAALI * len;
+            ++m;
+        }
+        if (m < 3 || std::fabs(ala) < 1e-6)
+            return;
+        const double merkki = ala > 0.0 ? 1.0 : -1.0;
+        size_t k = 0;
+        for (int i = 0; i < n; ++i) {
+            const double x = (double)pr[(size_t)i].x, y = (double)pr[(size_t)i].y;
+            bool sisalla = true;
+            for (int e = 0; e < m && sisalla; ++e)
+                sisalla = merkki * (ex[e] * (y - ay[e]) - ey[e] * (x - ax[e])) > raja[e];
+            if (!sisalla) {
+                pr[k] = pr[(size_t)i];
+                alku[k] = alku[(size_t)i];
+                ++k;
+            }
+        }
+        pr.resize(k);
+        alku.resize(k);
     }
 
     // Siluetin kupera peite (kulmat); kulmatasot: tasot, joilla peitteen kulmat ovat (+- 1 taso)
@@ -409,29 +491,57 @@ private:
     // ---- malli -------------------------------------------------------------------------------------------------
     // Monikulmion peitto ikkunassa (alipikseli, SS-kertainen ylinaytteistus): kivi_tarkka.peite. Tulos sama kuin cv::resize(INTER_AREA) uint8-maskille (4 x 4 -lohkon keskiarvo
     // pyoristettyna kokonaislukuun, / 255), mutta ilman erillista resize-kutsua (nopeampi).
-    void peite(const std::vector<cv::Point2f>& poly, const Win& w, cv::Mat& out) const
+    // rivi0, rivi1 != null: rivit, joiden ulkopuolella tulos on nollaa (rivi0 > rivi1: kaikki nollaa)
+    void peite(const std::vector<cv::Point2f>& poly, const Win& w, cv::Mat& out, int* rivi0 = nullptr, int* rivi1 = nullptr) const
     {
         static_assert(SS == 4, "alasnaytteistus on kirjoitettu SS = 4:lle");
         cv::Mat& mk = mask_;
         if (mk.rows != w.h * SS || mk.cols != w.w * SS)
             mk.create(w.h * SS, w.w * SS, CV_8UC1);
-        mk.setTo(cv::Scalar(0));
         std::vector<cv::Point> q(poly.size());
+        int qx0 = 0, qx1 = 0, qy0 = 0, qy1 = 0;
         for (size_t i = 0; i < poly.size(); ++i) {
             const float qx = (poly[i].x - (float)w.x0 + 0.5f) * (float)SS - 0.5f;
             const float qy = (poly[i].y - (float)w.y0 + 0.5f) * (float)SS - 0.5f;
             q[i] = cv::Point(cvRound(qx * 16.0f), cvRound(qy * 16.0f));
+            if (i == 0 || q[i].x < qx0) qx0 = q[i].x;
+            if (i == 0 || q[i].x > qx1) qx1 = q[i].x;
+            if (i == 0 || q[i].y < qy0) qy0 = q[i].y;
+            if (i == 0 || q[i].y > qy1) qy1 = q[i].y;
         }
-        cv::fillConvexPoly(mk, q, cv::Scalar(255), cv::LINE_8, 4);
         out.create(w.h, w.w, CV_32F);
+        // Rajaus: fillConvexPoly piirtaa vain monikulmion karkipisteiden rajauslaatikkoon (pyoristettyna; +-2 px varaa), joten sen ulkopuolinen maski on nollaa ja peitto 0. Maski
+        // nollataan ja alasnaytteistetaan vain laatikon kattavista 4 x 4 -lohkoista; muualle 0 suoraan (tulos sama kuin koko ikkunan kasittelyssa, ~puolet vahemman tyota).
+        int bx0 = 0, bx1 = w.w - 1, by0 = 0, by1 = w.h - 1;
+        if (!q.empty()) {
+            bx0 = std::max(0, ((qx0 >> 4) - 2) / SS);
+            by0 = std::max(0, ((qy0 >> 4) - 2) / SS);
+            bx1 = std::min(w.w - 1, ((qx1 >> 4) + 3) / SS);
+            by1 = std::min(w.h - 1, ((qy1 >> 4) + 3) / SS);
+            if ((qx0 >> 4) - 2 < 0) bx0 = 0;
+            if ((qy0 >> 4) - 2 < 0) by0 = 0;
+        }
+        if (rivi0 != nullptr && rivi1 != nullptr) {
+            *rivi0 = by0;
+            *rivi1 = by1;
+        }
+        if (bx1 < bx0 || by1 < by0) {                              // monikulmio kokonaan ikkunan ulkopuolella
+            out.setTo(cv::Scalar(0));
+            return;
+        }
+        const cv::Rect alue(SS * bx0, SS * by0, SS * (bx1 - bx0 + 1), SS * (by1 - by0 + 1));
+        mk(alue).setTo(cv::Scalar(0));
+        cv::fillConvexPoly(mk, q, cv::Scalar(255), cv::LINE_8, 4);
+        if (bx0 > 0 || by0 > 0 || bx1 < w.w - 1 || by1 < w.h - 1)
+            out.setTo(cv::Scalar(0));
         const float k255 = 1.0f / 255.0f;
-        for (int y = 0; y < w.h; ++y) {
+        for (int y = by0; y <= by1; ++y) {
             const uint8_t* r0 = mk.ptr<uint8_t>(SS * y);
             const uint8_t* r1 = mk.ptr<uint8_t>(SS * y + 1);
             const uint8_t* r2 = mk.ptr<uint8_t>(SS * y + 2);
             const uint8_t* r3 = mk.ptr<uint8_t>(SS * y + 3);
             float* po = out.ptr<float>(y);
-            for (int x = 0; x < w.w; ++x) {
+            for (int x = bx0; x <= bx1; ++x) {
                 const int a = SS * x;
                 const int summa = r0[a] + r0[a + 1] + r0[a + 2] + r0[a + 3] + r1[a] + r1[a + 1] + r1[a + 2] + r1[a + 3] + r2[a] + r2[a + 1] + r2[a + 2] + r2[a + 3] + r3[a] +
                                   r3[a + 1] + r3[a + 2] + r3[a + 3];
@@ -441,15 +551,67 @@ private:
     }
 
     // Mallin graniittipeitto (sumennettu, gamma) ja, jos wt, ylapinnan pehmea "ei valia" -paino: kivi_tarkka.malli_kuva
-    void malli(double X, double Y, const Win& w, cv::Mat& c, cv::Mat* wt, const std::vector<int>* tasot = nullptr) const
+    struct Kehys;
+
+    // GaussianBlur (float, BORDER_REFLECT_101) kuvalle, joka on nollaa rivien [rivi0, rivi1] ulkopuolella: sumennetaan vain rivit, joihin nollasta poikkeava arvo voi levita
+    // (ytimen sade kuten OpenCV:ssa: ksize = round(8 sigma + 1) | 1), koko leveydelta. Osamatriisin reunarivit OpenCV lukee emokuvasta (ei BORDER_ISOLATED), ja rivit
+    // suodatetaan samoin kuin koko kuvassa, joten tulos on sama kuin koko kuvan sumennuksessa; muut rivit ovat nollaa (nollarivien summa).
+    void sumenna_rivit(const cv::Mat& src, cv::Mat& dst, double sigma, int rivi0, int rivi1) const
+    {
+        const int H = src.rows;
+        const bool sama = dst.data == src.data && !dst.empty();
+        if (rivi1 < rivi0) {                                       // kaikki nollaa
+            if (!sama) {
+                dst.create(src.size(), src.type());
+                dst.setTo(cv::Scalar(0));
+            }
+            return;
+        }
+        const int sade = (cvRound(sigma * 4 * 2 + 1) | 1) / 2;
+        const int a = std::max(0, rivi0 - sade), b = std::min(H - 1, rivi1 + sade);
+        if (a == 0 && b == H - 1) {
+            cv::GaussianBlur(src, dst, cv::Size(0, 0), sigma);
+            return;
+        }
+        if (!sama) {
+            dst.create(src.size(), src.type());
+            if (a > 0)
+                dst.rowRange(0, a).setTo(cv::Scalar(0));
+            if (b < H - 1)
+                dst.rowRange(b + 1, H).setTo(cv::Scalar(0));
+        }
+        cv::Mat d = dst.rowRange(a, b + 1);
+        cv::GaussianBlur(src.rowRange(a, b + 1), d, cv::Size(0, 0), sigma);
+    }
+
+    // kehys != null: jos (X, Y) on kehyksen alkupiste ja ikkuna sama, peite otetaan kehyksesta (tee_kehys laski sen jo kaikkien tasojen peitteesta). Kulmatasojen (tasot) peite on
+    // sama monikulmio: kulmatasoihin kuuluvat kaikki koko peitteen kulmat (+- 1 taso), joten osajoukon kupera peite on sama (rangaistu laskee mallin aina kehyksen alkupisteessa).
+    void malli(double X, double Y, const Win& w, cv::Mat& c, cv::Mat* wt, const std::vector<int>* tasot = nullptr, const Kehys* kehys = nullptr) const
     {
         ++malli_laskuri_;
-        std::vector<cv::Point2f> h;
-        hull(X, Y, h, tasot);
-        peite(h, w, c);
+        int rivi0 = 0, rivi1 = w.h - 1;
+        if (kehys != nullptr && X == kehys->X0 && Y == kehys->Y0 && !kehys->c0.empty() && w.x0 == kehys->win.x0 && w.y0 == kehys->win.y0 && w.w == kehys->win.w &&
+            w.h == kehys->win.h && (tasot == nullptr || tasot == &kehys->tasot)) {
+            kehys->c0.copyTo(c);
+            rivi0 = kehys->c0_rivi0;
+            rivi1 = kehys->c0_rivi1;
+#ifdef NETTI_FIT_TARKISTA
+            std::vector<cv::Point2f> h;
+            hull(X, Y, h, tasot);
+            cv::Mat cc;
+            peite(h, w, cc);
+            if (cv::norm(cc, c, cv::NORM_INF) != 0.0)
+                fprintf(stderr, "NETTI_FIT_TARKISTA: kehyksen peite poikkeaa (X %.6f Y %.6f, tasoja %d)\n", X, Y, tasot ? (int)tasot->size() : -1);
+            ++tarkistettu_;
+#endif
+        } else {
+            std::vector<cv::Point2f> h;
+            hull(X, Y, h, tasot);
+            peite(h, w, c, &rivi0, &rivi1);
+        }
         const double sig = std::hypot(sigma_opt_, b_cm_ * sivumittakaava(X, Y));
         if (sig > 0.05)
-            cv::GaussianBlur(c, c, cv::Size(0, 0), sig);
+            sumenna_rivit(c, c, sig, rivi0, rivi1);
         cv::min(c, 1.0, c);
         cv::max(c, 0.0, c);
         cv::pow(c, gamma_, c);
@@ -457,8 +619,9 @@ private:
             std::vector<cv::Point2f> y;
             ylapinta(X, Y, y);
             cv::Mat t;
-            peite(y, w, t);
-            cv::GaussianBlur(t, wt_puskuri_, cv::Size(0, 0), 1.5);
+            int t0 = 0, t1 = w.h - 1;
+            peite(y, w, t, &t0, &t1);
+            sumenna_rivit(t, wt_puskuri_, 1.5, t0, t1);
             wt->create(w.h, w.w, CV_32F);
             for (int r = 0; r < w.h; ++r) {                       // wt = 1 - clip(2 t, 0, 1)
                 const float* pt = wt_puskuri_.ptr<float>(r);
@@ -475,6 +638,9 @@ private:
         cv::Mat o, ok;               // alfa ja kelvolliset pikselit ikkunassa (float32, yhtenainen muisti)
         std::vector<int> idx;        // reunakaistan pikselit (rivi * leveys + sarake ikkunassa)
         std::vector<int> tasot;      // profiilin tasot, jotka antavat hullin kulmat alkupisteessa (+- 1 taso)
+        double X0 = std::nan(""), Y0 = std::nan("");
+        int c0_rivi0 = 0, c0_rivi1 = -1;   // c0:n rivit, joiden ulkopuolella se on nollaa
+        cv::Mat c0;                  // siluetin peite (ennen sumennusta) alkupisteessa (X0, Y0): malli() kayttaa sita, kun se lasketaan samassa paikassa (ks. malli)
     };
 
     // Ellipsirakenneelementin (2 kaista + 1)^2 rivien puoliskot: hw[j + kaista] = rivin j (-kaista..kaista) vasemman / oikean reunan etaisyys keskelta; false, jos rivit eivat ole
@@ -593,7 +759,10 @@ private:
         alfa(rc).copyTo(f.o);
         ok8(rc).convertTo(f.ok, CV_32F);
         cv::Mat c0f;
-        peite(h, f.win, c0f);
+        peite(h, f.win, c0f, &f.c0_rivi0, &f.c0_rivi1);
+        f.X0 = X0;
+        f.Y0 = Y0;
+        f.c0 = c0f;
         cv::Mat c0 = c0f > 0.5;                                  // 0 / 255
         if (!reunakaista_valeista(c0, kaista, f.idx)) {          // yleinen reitti: maski ei ole yhtenaisia rivivaleja tai koskettaa ikkunan reunaa
             f.idx.clear();
@@ -619,7 +788,7 @@ private:
     void residuaalit(const Kehys& f, double X, double Y, std::vector<double>& r, double* kelv = nullptr, bool kaikki_tasot = false) const
     {
         cv::Mat c, wt;
-        malli(X, Y, f.win, c, &wt, kaikki_tasot ? nullptr : &f.tasot);
+        malli(X, Y, f.win, c, &wt, kaikki_tasot ? nullptr : &f.tasot, &f);
         const float* pc = c.ptr<float>();
         const float* pw = wt.ptr<float>();
         const float* po = f.o.ptr<float>();
@@ -873,7 +1042,7 @@ private:
     {
         Kehys f = tee_kehys(alfa, ok, ox, oy, X, Y, kaista);
         cv::Mat c, wt;
-        malli(X, Y, f.win, c, &wt, &f.tasot);
+        malli(X, Y, f.win, c, &wt, &f.tasot, &f);
         const float* pc = c.ptr<float>();
         const float* pw = wt.ptr<float>();
         const float* po = f.o.ptr<float>();

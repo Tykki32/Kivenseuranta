@@ -1155,8 +1155,7 @@ class Kirjaaja:
             for e in list(an.tapahtumat)[self.tapahtumia:]:
                 self._tulosta(f"  [{e[2] / self.fps:7.1f} s] tapahtuma {e[0]} (yritys {e[1]}) {' '.join(str(x) for x in e[3:])}".rstrip())
             self.tapahtumia = len(an.tapahtumat)
-        for h in list(an.heitot):
-            n = list(an.heitot).index(h) + 1
+        for n, h in enumerate(list(an.heitot), 1):            # n = heiton numero (jarjestys an.heitot:ssa)
             if h.tunnus not in self.ilmoitettu:
                 self.ilmoitettu.add(h.tunnus)
                 self._tulosta(f"[{h.f_vahvistus / self.fps:7.1f} s] heitto {n}: {self.nimi(h)} ({h.puoli}) vahvistettu, lahto {h.f_alku / self.fps:.1f} s")
@@ -1253,9 +1252,13 @@ class Kirjaaja:
     @staticmethod
     def _allekirjoitus(an):
         """CSV:n sisaltoon vaikuttava tila: kirjoitetaan uusiksi vasta kun jokin heiton tulos (kierre, kaukopaa, vakiot, kello) on muuttunut."""
-        return tuple((h.tunnus, h.tila, h.viivat_lopullinen, h.kierto_tila, h.kauko_kierto_tila, h.vakiot_tila, h.kauko is not None, h.hog2_f is not None,
-                      None if h.kierre is None else round(h.kierre["N"], 2), h.f_alku, None if h.tviiva_f() is None else round(h.tviiva_f(), 1),
-                      None if h.kauko is None else "lepo_kartta" in h.kauko) for h in list(an.heitot))
+        out = []
+        for h in list(an.heitot):
+            tv = h.tviiva_f()
+            out.append((h.tunnus, h.tila, h.viivat_lopullinen, h.kierto_tila, h.kauko_kierto_tila, h.vakiot_tila, h.kauko is not None, h.hog2_f is not None,
+                        None if h.kierre is None else round(h.kierre["N"], 2), h.f_alku, None if tv is None else round(tv, 1),
+                        None if h.kauko is None else "lepo_kartta" in h.kauko))
+        return tuple(out)
 
     def _kauko_valmis(self, an, h, n, lopuksi):
         """Kaukopaan seurannan, kaukopaan kierteen ja kiven vakioiden tulostus, kun ne ovat valmiit; True kun asia on hoidettu."""

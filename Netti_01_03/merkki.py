@@ -127,13 +127,27 @@ def _etuala(mittari, roi, x0, y0):
     tausta = mittari.cam.mode[y0:y0 + roi.shape[0], x0:x0 + roi.shape[1]]
     if tausta.shape != roi.shape:
         return np.ones(roi.shape[:2], np.uint8)
-    return (cv2.absdiff(roi, tausta).max(axis=2) >= ETUALA_EROTUS).astype(np.uint8)
+    d = cv2.absdiff(roi, tausta)
+    suurin = cv2.max(cv2.max(d[..., 0], d[..., 1]), d[..., 2])          # kanavien suurin ero (sama kuin d.max(axis=2), ~10 x nopeampi)
+    return (suurin >= ETUALA_EROTUS).astype(np.uint8)
 
 
 def _avaa(m, k):
-    """Morfologinen avaus, joka poistaa alle k px paksut rakenteet mutta sailyttaa jaljelle jaavien osien koon."""
+    """Morfologinen avaus, joka poistaa alle k px paksut rakenteet mutta sailyttaa jaljelle jaavien osien koon.
+    Lasketaan vain maskin rajauslaatikossa (+ 2 k px reunaa; muualla tulos on nollaa): reunan pikselit ovat nollaa, joten eroosio ja dilaatio antavat laatikossa saman
+    tuloksen kuin koko leikkeessa (kuvan reunan ulkopuolta OpenCV ei laske kummassakaan). Yhden alueen maski (pilkonta) on pieni osa leiketta."""
     e = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
-    return cv2.dilate(cv2.morphologyEx(m, cv2.MORPH_OPEN, e), e) & m
+    x, y, w, h = cv2.boundingRect(m)
+    if w == 0 or h == 0:
+        return np.zeros_like(m)
+    r = 2 * k
+    x0, y0, x1, y1 = max(0, x - r), max(0, y - r), min(m.shape[1], x + w + r), min(m.shape[0], y + h + r)
+    if (x1 - x0) * (y1 - y0) >= 0.6 * m.shape[0] * m.shape[1]:
+        return cv2.dilate(cv2.morphologyEx(m, cv2.MORPH_OPEN, e), e) & m
+    out = np.zeros_like(m)
+    osa = m[y0:y1, x0:x1]
+    out[y0:y1, x0:x1] = cv2.dilate(cv2.morphologyEx(osa, cv2.MORPH_OPEN, e), e) & osa
+    return out
 
 
 def _savytarkenna(kmask, H, S):
