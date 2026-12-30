@@ -1,4 +1,5 @@
 """C kaukopään ikkunan SISÄLTÄ (ei heittopään tietoa): kiertorata th0 + om*tau_C(t), J minimoidaan om, th0 yli; summa heitoista. Vertailu päiden välisestä suhteesta saatuun C:hen."""
+import vanha_laki
 import sys; sys.path.insert(0,'/home/claude/kivenseuranta/Netti_01_03')
 import numpy as np,pickle,pandas as pd,kierreverkko as K,opeta as op
 cs=np.arange(0,.081,.005); rng=np.random.default_rng(0); w_={'Turku_N6':'tL','Turku_bLgm':'tL'}
@@ -10,7 +11,7 @@ for a in sys.argv[1:]:
         t,Y=s['t'],s['Y']; v=K.vauhti(t,Y); o=v>.15; 
         if o.sum()<30: continue
         t0,v0=t[o],v[o]; p=s['p'][o] if 'p' in s else op.ennusta(P,s['K'][o]); i=np.unique(np.linspace(0,len(t0)-1,90).astype(int)); R=K._rangaistus(p[i]); ref=float(t0.mean()); om=s['omega']*np.linspace(.6,1.4,161); L=[]
-        for c in cs: tau=np.interp(t0[i],t0,K.kiertoaika(t0,v0,ref,C=c)); L.append(K._pinta(R,tau,om).min()*min(1,60/len(i)))
+        for c in cs: tau=np.interp(t0[i],t0,vanha_laki.kiertoaika(t0,v0,ref,C=c)); L.append(K._pinta(R,tau,om).min()*min(1,60/len(i)))
         JJ.append(np.array(L)-min(L))
     J=np.minimum(np.array(JJ),6.); par=lambda M:cs[M.sum(0).argmin()] if len(M) else np.nan
     def hieno(M): f=M.sum(0); k=int(np.clip(f.argmin(),1,len(cs)-2)); a,b,c=f[k-1:k+2]; return cs[k]+.0025*(a-c)/max(a-2*b+c,1e-9)

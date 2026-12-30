@@ -1,10 +1,11 @@
 """Onko mittauksen ilmoittama epävarmuus (omega_sd) oikean kokoinen? Sama laskenta kuin kierreverkko.arvioi, tallennetuista jakaumista."""
+import vanha_laki
 import sys; sys.path.insert(0,'/home/claude/kivenseuranta/Netti_01_03')
 import numpy as np,pickle,pandas as pd,kierreverkko as K,opeta as op,sopu,arvio_yt as ay
 def mittaa(p,t,Y):
     if len(t)>90: i=np.unique(np.linspace(0,len(t)-1,90).astype(int)); p=p[i]; ti=t[i]
     else: ti=t
-    v=K.vauhti(t,Y); lu=np.sort(p,1)[:,-7:].sum(1); hy=lu>.5; ref=float(np.average(ti,weights=lu**2)); tau=np.interp(ti,t,K.kiertoaika(t,v,ref)); T=max(ti[-1]-ti[0],.3); d=max(min(3.,8/T),.8); om=np.arange(-420,420+d,d); P=K._rangaistus(p); k=min(1.,60/len(ti)); J=K._pinta(P,tau,om)*k+K._ennakko(om)[:,None]
+    v=K.vauhti(t,Y); lu=np.sort(p,1)[:,-7:].sum(1); hy=lu>.5; ref=float(np.average(ti,weights=lu**2)); tau=np.interp(ti,t,vanha_laki.kiertoaika(t,v,ref)); T=max(ti[-1]-ti[0],.3); d=max(min(3.,8/T),.8); om=np.arange(-420,420+d,d); P=K._rangaistus(p); k=min(1.,60/len(ti)); J=K._pinta(P,tau,om)*k+K._ennakko(om)[:,None]
     lw=-J; lw-=lw.max(); w=np.exp(lw); w/=w.sum(); po=w.sum(1); s=1 if po[om>0].sum()>=.5 else -1; m=om*s>0; q=po[m]/po[m].sum(); mu=(q*om[m]).sum(); sd=np.sqrt((q*(om[m]-mu)**2).sum()); a,b=np.unravel_index(J.argmin(),J.shape); kul=(K.ku.KUL[b]+om[a]*tau)%180; res=abs(K.ku.ero180(K.ku.KUL[p.argmax(1)],kul)); nh=hy.sum(); med=np.median(res[hy]) if nh>=4 else 99; os_=(res[hy]<12).mean() if nh>=4 else 0; ok=nh>=8 and med<7 and os_>=.65
     return mu,float(np.hypot(sd,2.))*(1 if ok else 2),max(po[om>0].sum(),1-po[om>0].sum()),ok,T,ref,float(np.interp(ref,t,v)),sd
 if __name__=='__main__':
