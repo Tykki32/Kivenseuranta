@@ -192,6 +192,8 @@ def yhdista_laki(mn, mf, t1, t2, v1, v2=None, matka_m=21.945, sigma_suht=0.30):
     v2 = 2.0 * matka_m / T - v1 if v2 is None else v2
     v1, v2 = max(float(v1), 0.3), max(float(v2), 0.15); a = (v1 - v2) / T
     phi = lambda t: ((t - t1) / v1 if abs(a) < 1e-3 else -np.log(np.maximum(1.0 - a * (t - t1) / v1, 0.08 / v1)) / a)                 # int dt / v hetkestä t1
+    if len(mit) == 2 and bool(mn[3]) != bool(mf[3]):                         # vain toinen pää varma: käytetään sitä (epävarma kaukopää on usein väärä kohde: Turun pelissä 26 / 92, joista yksikään ei ollut varma)
+        mit = [mn if mn[3] else mf]
     ristiriita = len(mit) == 2 and np.sign(mn[1]) != np.sign(mf[1])
     if ristiriita:
         mit = [min(mit, key=lambda m: (not m[3], m[2] / max(abs(m[1]), 1e-6)))]
