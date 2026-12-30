@@ -6,7 +6,7 @@ jakauman (60 lokeroa, jakso 180 astetta); ruudut yhdistetään kiertoradaksi, jo
 
     d omega / dt = -C omega / v        (v = kiven vauhti m/s, C = HIDASTUMINEN_C m/s^2)
 
-eli kierre hidastuu sitä nopeammin, mitä hitaammin kivi kulkee: 1,1 %/s vauhdilla 2 m/s, 2,2 %/s vauhdilla 1 m/s ja 4,4 %/s vauhdilla 0,5 m/s."""
+eli kierre hidastuu sitä nopeammin, mitä hitaammin kivi kulkee: 1,2 %/s vauhdilla 2 m/s, 2,5 %/s vauhdilla 1 m/s ja 4,9 %/s vauhdilla 0,5 m/s."""
 import os
 
 import cv2
@@ -15,10 +15,11 @@ import numpy as np
 import kivi_netti as kv
 import kulmaverkko as ku
 
-HIDASTUMINEN_C = 0.022
+HIDASTUMINEN_C = 0.0246                     # 1496 heittoa, 19 peliä; peleittäin 0,017-0,041 (jään mukaan)
 KOKO, PX_CM, Z_CM = 56, 1.75, 20.0          # verkon syöte: 56 x 56 px, 1,75 px / cm, kahvan palkin taso z = 20 cm
 KANSI_RIVI, KANSI_SARAKE = 45.0, 27.5       # matalan kameran halli (kivi_asetus kahva_tumma: Turku): kahvan kannen yläosa tuodaan tähän kohtaan leikettä, koska seurannan paikka heiluu +-8 cm
 MAX_RUUTUJA = 90
+MIN_PUNAISTA = 0.13
 _KANSIO = os.path.dirname(os.path.abspath(__file__))
 PAINOT = os.path.join(_KANSIO, "kierreverkko_paino.npz")                  # Hyvinkään hallin kamerat
 PAINOT_MATALA = os.path.join(_KANSIO, "kierreverkko_paino_matala.npz")    # matala kamera (Turku)
@@ -114,6 +115,12 @@ def _rangaistus(p, lam=0.5, katkaisu=6.0):
     return np.minimum((l - l.min(axis=1, keepdims=True)) * lam, katkaisu)
 
 
+def punaista(kuvat):
+    """Punaisen kannen osuus leikkeen keskellä (säde 17 px), 90. prosenttipiste ruuduista. Kivellä yli 0,2 vaikka jalat peittäisivät sen osan ajasta; väärällä kohteella (esim. ihmisen pää) alle 0,12."""
+    x = np.asarray(kuvat, np.int16); c = (x.shape[1] - 1) / 2.0; j, i = np.meshgrid(np.arange(x.shape[2]), np.arange(x.shape[1])); q = x[:, (j - c) ** 2 + (i - c) ** 2 < 17 ** 2]
+    return float(np.percentile((q[..., 2] - np.maximum(q[..., 0], q[..., 1]) > 45).mean(axis=1), 90))
+
+
 def _pinta(P, tau, om):
     """J[om, th0] = summa ruuduittain rangaistus kulmassa th0 + om tau (Fourier-siirto, jakso 180)."""
     F = np.fft.rfft(P, axis=1); m = np.arange(F.shape[1]); J = np.empty((len(om), F.shape[1]), complex)
@@ -142,6 +149,8 @@ def arvioi(cam, vari, havainnot, t_alku, kauko=False, omega_ennakko=None):
         kl = [leike(cam, X[k], Y[k], hav[k][4], hav[k][5], hav[k][6]) for k in i]; ok = np.array([u <= 0.3 for _, u in kl]); i = i[ok]; kuvat = [im for (im, _), o in zip(kl, ok) if o]
         if len(i) < 8:
             return dict(virhe=f"liian vahan kelvollisia ruutuja ({len(i)})", ruutuja=len(i))
+    if not matala and vari == "punainen" and punaista(kuvat) < MIN_PUNAISTA:
+        return dict(virhe="seurattu kohde ei ole punainen kivi", ruutuja=len(i), ei_kivi=True)
     v = vauhti(t, Y)
     p = ku.ennusta([verkko(matala)], np.array(kuvat, np.uint8), kierrot=(0,))
     luot = np.sort(p, axis=1)[:, -7:].sum(axis=1); hyva = luot > 0.5

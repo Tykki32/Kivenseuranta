@@ -62,8 +62,13 @@ def kasittele(P,nimet,siirto={},tul=True):
                 if g.sum()>=5: kul=(kul+np.median(res[g]))%180; res=(r2.KUL[x['p'].argmax(1)]-kul+90)%180-90
                 S.append(dict(om_itse=x['E'][0][0],peli=nimi,h=h['tunnus'],vari=h['vari'],paa=nm,K=x['K'],hog1=h['hog1_f']/d['fps'] if h['hog1_f'] else np.nan,kulma=kul,res=res,luot=x['lu'],omega=om,sid=sid,n=len(kul),nw=int(w.sum()),med=float(np.median(abs(res[w]))) if w.sum()>3 else 99.,inl=float((abs(res[w])<12).mean()) if w.sum()>3 else 0.,T=float(x['t'][-1]-x['t'][0]),t=x['t'],Y=x['Y'],ref=x['ref'],v=x['v'],p=x['p']))
     return S
+def on_kivi(s):
+    """Punainen kivi: kannen väri näkyy ainakin osassa ruutuja (peli 05: seuranta oli ihmisen päässä)."""
+    import vari
+    if s['vari']!='punainen' or 'K' not in s or len(s['K'])==0 or s['peli'].startswith('Turku_N6') or s['peli'].startswith('Turku_bLgm'): return True
+    return float(np.percentile(vari.osuus(s['K'],'punainen'),90))>=.13
 def hyva(s,med=None,inl=None):
-    med,inl=(med or RAJA[0]),(inl or RAJA[1]); return s['nw']>=8 and s['med']<med and s['inl']>=inl and (s['T']>=.6) and not(s['sid']>=5.9 and s['inl']<.85)
+    med,inl=(med or RAJA[0]),(inl or RAJA[1]); return s['nw']>=8 and on_kivi(s) and s['med']<med and s['inl']>=inl and (s['T']>=.6) and not(s['sid']>=5.9 and s['inl']<.85)
 def aineisto(S,**k):
     G=[s for s in S if hyva(s,**k)]; K=np.concatenate([s['K'] for s in G]); a=np.concatenate([s['kulma'] for s in G]); se=np.concatenate([[i]*s['n'] for i,s in enumerate(G)]); do=np.concatenate([[('T' if s['peli'].startswith('Turku') else 'H')+s['paa']]*s['n'] for s in G])
     r=np.concatenate([s['res'] for s in G]); lu=np.concatenate([s['luot'] for s in G]); pa=np.where((abs(r)>25)&(lu>.6),.15,1.); sg=np.full(len(a),3.5); return dict(K=K,a=a,s=sg,sarja=se,dom=do,paino=pa,G=G)

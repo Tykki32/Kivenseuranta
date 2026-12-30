@@ -33,7 +33,7 @@ def leike(cam,X,Y,roi,cx0,cy0,z=Z,KOKO=KOKO):
     mx=(u.reshape(KOKO,KOKO)-cx0).astype(np.float32); my=(v.reshape(KOKO,KOKO)-cy0).astype(np.float32)
     ulk=float(np.mean((mx<0)|(my<0)|(mx>roi.shape[1]-1)|(my>roi.shape[0]-1)))
     return cv2.remap(roi,mx,my,cv2.INTER_AREA if False else cv2.INTER_CUBIC,borderMode=cv2.BORDER_REPLICATE),ulk
-YT={'netti_yt':'hnTTLqHr5x8','hakkinen':'_ts42UOgosk','Ahrenberg':'MBbU2gcbQNg','Saarelainen':'YtqtboVHyxY','Matarmaa':'OV0TNEbqr5o','halli2_N6_-KcwwhIg':'N6_-KcwwhIg','alkuperainen_5hqF4JGuYEo':'5hqF4JGuYEo','alkuperainen_09_Julkunen-NilhamnKuosmanen':'pYJJTMWInyA','alkuperainen_10_SaunaOpen_Sennut-Poistolaari':'tLmKqOT8TzA','alkuperainen_03_Kiiskinen-Vahala':'XNiclCgz8s8','alkuperainen_15_Junnut-Kojootit':'d2zlX2HEMGU','alkuperainen_12_SaunaOpen_VHCC-TeamAland':'rpuv0E_rdrw','alkuperainen_05_Isoniemi-Wickstrom':'aLR31XRqNmg','alkuperainen_07_Hakala-Rissanen':'GsSJetzeTxs','alkuperainen_11_SaunaOpen_FiBa-CraigsShoes':'8iabu5-3pto'}
+YT={'netti_yt':'hnTTLqHr5x8','hakkinen':'_ts42UOgosk','Ahrenberg':'MBbU2gcbQNg','Saarelainen':'YtqtboVHyxY','Matarmaa':'OV0TNEbqr5o','halli2_N6_-KcwwhIg':'N6_-KcwwhIg','alkuperainen_5hqF4JGuYEo':'5hqF4JGuYEo','alkuperainen_09_Julkunen-NilhamnKuosmanen':'pYJJTMWInyA','alkuperainen_10_SaunaOpen_Sennut-Poistolaari':'tLmKqOT8TzA','alkuperainen_03_Kiiskinen-Vahala':'XNiclCgz8s8','alkuperainen_15_Junnut-Kojootit':'d2zlX2HEMGU','alkuperainen_12_SaunaOpen_VHCC-TeamAland':'rpuv0E_rdrw','alkuperainen_05_Isoniemi-Wickstrom':'aLR31XRqNmg','alkuperainen_07_Hakala-Rissanen':'GsSJetzeTxs','alkuperainen_11_SaunaOpen_FiBa-CraigsShoes':'8iabu5-3pto','alkuperainen_04_Aikia-Siltanen':'H9AjMs5CPNo','alkuperainen_06_Kiiskinen-Rantamaki':'vhFyiH2XV2Q','alkuperainen_08_NilhamnKuosmanen-Isoniemi':'sSOm3E60MGA','alkuperainen_01_Kalpamaa-Kauste':'xIXr8CdroPY','alkuperainen_02_Uusipaavalniemi-Vahala':'gkoQn_tY2eM'}
 def ikkunat(video,ennen=16.,jalkeen=15.):
     sys.path.insert(0,'/home/claude/tyo'); yt=YT.get(os.path.splitext(os.path.basename(video))[0])
     if yt is None: return None
@@ -46,7 +46,7 @@ def ikkunat(video,ennen=16.,jalkeen=15.):
         else: W.append([max(a,0),b])
     return W
 def main():
-    ap=argparse.ArgumentParser(); ap.add_argument('video'); ap.add_argument('ulos'); ap.add_argument('--kansio'); ap.add_argument('--alku',type=float,default=0); ap.add_argument('--loppu',type=float,default=1e9); ap.add_argument('--raaka',action='store_true'); a=ap.parse_args()
+    ap=argparse.ArgumentParser(); ap.add_argument('video'); ap.add_argument('ulos'); ap.add_argument('--kansio'); ap.add_argument('--alku',type=float,default=0); ap.add_argument('--loppu',type=float,default=1e9); ap.add_argument('--raaka',action='store_true'); ap.add_argument('--jatko',type=float,default=0); a=ap.parse_args()
     kansio=a.kansio; av1=on_av1(a.video); kalvideo=a.video
     if av1:
         import subprocess
@@ -69,6 +69,7 @@ def main():
     an.kierto_pool=an.kauko_pool=None; an._vakiot_aloita=lambda h:None
     print('prosesseja',an.lampea(),flush=True)
     W=ikkunat(a.video) if a.alku==0 and a.loppu>=1e9 else None; print('ikkunoita',None if W is None else (len(W),round(sum(y-x for x,y in W))),flush=True)
+    if W is not None and a.jatko: W=[[max(x,a.jatko),y] for x,y in W if y>a.jatko+20]; print('jatko',a.jatko,len(W),round(sum(y-x for x,y in W)),flush=True)
     if W is None: W=[[a.alku,a.loppu if a.loppu<1e9 else None]]
     cap=Putki(a.video) if av1 else cv2.VideoCapture(a.video); kesto=cap.get(cv2.CAP_PROP_FRAME_COUNT)/max(cap.get(cv2.CAP_PROP_FPS),1); cap.release(); print('kesto',round(kesto)); W=[w for w in W if w[0]<kesto-5]
     l=nl.Lahde(tiedosto=a.video,alku_s=W[0][0],loppu_s=W[0][1]); fps=l.fps; an.fps=fps; an.aseta_toistettava(True)

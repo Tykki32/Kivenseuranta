@@ -611,7 +611,7 @@ def kierto_laske(m, args):
     if kierreverkko.kaytossa():                                # NETTI_KIERRE_VERKKO=1: neuroverkko molemmissa päissä; ellei se saa tulosta, nykyinen mittaus
         try:
             r = kierreverkko.arvioi(m.cam, vari, havainnot, t_irr, kauko=len(args) > 4, omega_ennakko=args[4] if len(args) > 4 else None)
-            if "virhe" not in r:
+            if "virhe" not in r or r.get("ei_kivi"):           # ei_kivi: seurattu kohde ei ole kivi, joten kierrettä ei mitata lainkaan
                 return r
         except Exception as e:
             print(f"kierreverkko: {e!r}, kaytetaan nykyista mittausta", file=sys.stderr, flush=True)
