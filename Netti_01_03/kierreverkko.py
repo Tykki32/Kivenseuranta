@@ -20,6 +20,7 @@ KOKO, PX_CM, Z_CM = 56, 1.75, 20.0          # verkon syöte: 56 x 56 px, 1,75 px
 KANSI_RIVI, KANSI_SARAKE = 45.0, 27.5       # matalan kameran halli (kivi_asetus kahva_tumma: Turku): kahvan kannen yläosa tuodaan tähän kohtaan leikettä, koska seurannan paikka heiluu +-8 cm
 MAX_RUUTUJA = 90
 MIN_PUNAISTA = 0.13
+LAHI_SD_MATALA = 1.5                        # Turku: heittopäässä kivi näkyy vain 0,8 s ja hajonta oli 1,5 kertaa laskettu epävarmuus (121 heittoa); kaukopää (6 s) saa vastaavasti enemmän painoa
 _KANSIO = os.path.dirname(os.path.abspath(__file__))
 PAINOT = os.path.join(_KANSIO, "kierreverkko_paino.npz")                  # Hyvinkään hallin kamerat
 PAINOT_MATALA = os.path.join(_KANSIO, "kierreverkko_paino_matala.npz")    # matala kamera (Turku)
@@ -167,7 +168,7 @@ def arvioi(cam, vari, havainnot, t_alku, kauko=False, omega_ennakko=None):
     a, b = np.unravel_index(int(np.argmin(J2)), J2.shape); om_ml, th0 = float(o2[a]), float(ku.KUL[b])
     kulma = (th0 + om_ml * tau) % 180.0; res = np.abs(ku.ero180(ku.KUL[p.argmax(axis=1)], kulma)); nh = int(hyva.sum())
     med = float(np.median(res[hyva])) if nh >= 4 else 99.0; osuus = float((res[hyva] < 12).mean()) if nh >= 4 else 0.0; ok = nh >= 8 and med < 7.0 and osuus >= 0.65
-    p_s = max(p_ccw, 1.0 - p_ccw); sd = float(np.hypot(sd, 2.0)) * (1.0 if ok else 2.0)
+    p_s = max(p_ccw, 1.0 - p_ccw); sd = float(np.hypot(sd, 2.0)) * (1.0 if ok else 2.0) * (LAHI_SD_MATALA if matala and not kauko else 1.0)
     return dict(omega_deg_s=mu_om, omega_sd_deg_s=sd, omega_ml_deg_s=om_ml, omega_sovitus_deg_s=om_ml, omega_theilsen_deg_s=mu_om, theta0_deg=th0, p_suunta=p_s, suunta=int(s), p_ccw=p_ccw,
                 t_keski=ref, f_keski=float(np.interp(ref, t, f)), ruutuja=int(len(i)), ruutuja_puhdas=nh, hylatty_kasi=int(len(i) - nh), n_eff=float(nh), keskittyneisyys=float(q[np.abs(om[m] - om_ml) <= max(3 * sd, 3.0)].sum()),
                 ikkuna_s=T, varma=bool(p_s >= 0.99 and ok and (not kauko or sd / max(abs(mu_om), 1.0) <= 0.15)), marginaali=float("nan"), jaannos_deg=med, sopivia=osuus, vauhti=float(np.interp(ref, t, v)),
