@@ -299,7 +299,7 @@ def moodikuva(video, puoli, vali_s=5.0, max_s=120.0, koko_video=0):
 # paan hackissa, 14 heittoa oikean paan paista puuttui). Siksi kalibrointi tehdaan ensimmaisten TAUSTA_MIN_S sekuntien mediaanista, ja kalibroinnin jalkeen (hackien paikka tunnetaan)
 # moodikuva tehdaan uudelleen ruuduista, joissa KAIKKI hackit ovat tyhjia yhta aikaa (puhdista_tausta): silloin heittoa ei ole kaynnissa eika pesassa tai hackilla seiso ketaan
 # (kalibrointi tehdaan pelin alussa tai harjoituksen aikana, ei kesken pelin). Hackien tyhjyys tarkistetaan HACK_TARKISTUS_S valein: hack on tyhja, kun ruudun ei-jaata-ala hackin
-# ymparistossa (pikselit, jotka poikkeavat ruudun jaan variista) on enintaan pienin ei-jaata-ala + HACK_TYHJA_VARA_CM2 (tyhjassa hackissa vain kumit ja viivat, ~1500 cm2; kivi ja
+# ymparistossa (pikselit, jotka poikkeavat ruudun jaan variista) on enintaan vertailuala (HACK_VERTAILU_N:s pienin) + HACK_TYHJA_VARA_CM2 (tyhjassa hackissa vain kumit ja viivat, ~1500 cm2; kivi ja
 # heittaja lisaavat tuhansia). Jokaisesta jaksosta, jonka ajan kaikki hackit ovat tyhjia, otetaan mediaaniin niin monta ruutua kuin TAUSTA_VALI_S valein mahtuu, jakson keskelta
 # (jakson reunoilla heittaja on juuri lahtenyt tai tulossa). Ruutuja luetaan lisaa, kunnes niita on HACK_TYHJA_N (HACK_MYOH_S:n jalkeen HACK_MYOH_N) eika mediaanin hackeissa ole kiven
 # kahvaa (kivi, joka ei liikkunut koko aikana: silloin jokainen ruutu on "tyhja").
@@ -321,7 +321,9 @@ HACK_TAUSTA_Z_CM = (0.0, 15.0)      # kiven korkeus kahvan levyyn asti: matala k
 HACK_MARGINAALI_PX = 6
 HACK_JAA_ERO = 30                   # pikseli on jaata, kun sen ero ruudun jaan variin (hack-alueen mediaani, suurin kanava) on alle taman
 HACK_JAA_POIKKEAMA = 40             # ruudun jaan vari saa poiketa moodikuvan jaan variista enintaan taman (suurin kanava): muuten ruutu ei kelpaa (musta ruutu, grafiikka, kamera vaihtui)
-HACK_TYHJA_VARA_CM2 = 300.0         # hack on tyhja, kun ruudun ei-jaata-ala on enintaan pienin + tama (Julkunen: tyhjat 1380-1560 cm2, kivi tai heittaja 3000-34000 cm2)
+HACK_TYHJA_VARA_CM2 = 300.0         # hack on tyhja, kun ruudun ei-jaata-ala on enintaan vertailuala + tama (Julkunen: tyhjat 1380-1560 cm2, kivi tai heittaja 3000-34000 cm2)
+HACK_TYHJA_VARA_TURKU_CM2 = 1300.0  # Turun kuva (kiviprofiili turku): tyhjan hackin ala on 720p-virrassa valilla 2300-3700 cm2 (naarmut, kohina, sumeat ruudut); hackissa lepaava kivi lisaa noin 2000 cm2
+HACK_VERTAILU_N = 5                 # vertailuala = nain mones pienin ala: yksittainen sumea ruutu (videon ensimmaiset ruudut) ei saa maarata rajaa
 HACK_TYHJA_N = 8                    # moodikuvaan tarvitaan nain monta ruutua, joissa kaikki hackit ovat tyhjia ...
 HACK_MYOH_S = 240.0                 # ... tai kun ruutuja on luettu tahan asti (s alusta), riittaa ...
 HACK_MYOH_N = 4                     # ... nain monta (Julkunen: 270 s, 6 ruutua; 600 s:iin asti ei tullut lisaa) ...
@@ -516,12 +518,18 @@ def hack_jaan_vari(kuva):
 
 
 def hack_ei_jaata(leike, jaa_ref):
-    """Leikkeen ei-jaata-ala pikseleina: pikselit, jotka poikkeavat ruudun jaan variista vahintaan HACK_JAA_ERO (suurin kanava). None, jos ruudun jaan vari poikkeaa moodikuvan jaan
+    """Leikkeen ei-jaata-ala pikseleina: pikselit, jotka poikkeavat jaan variista samalla etaisyydella kamerasta vahintaan HACK_JAA_ERO (suurin kanava). Jaan savy muuttuu
+    etaisyyden mukaan (Turku: takaa kellertava, edesta sinertava), joten vari on kunkin sarakkeen (= etaisyys) mediaani tasoitettuna; jos se on kaukana koko leikkeen mediaanista (ihminen
+    peittaa yli puolet), kaytetaan koko leikkeen mediaania. None, jos ruudun jaan vari poikkeaa moodikuvan jaan
     variista jaa_ref yli HACK_JAA_POIKKEAMA (musta tai vaalennettu ruutu, grafiikka, toinen kamera: ruutu ei kelpaa, vaikka sen 'ei-jaata' olisi pieni)."""
     jaa = hack_jaan_vari(leike)
     if np.max(np.abs(jaa - jaa_ref)) > HACK_JAA_POIKKEAMA:
         return None
-    return int(np.count_nonzero(np.max(np.abs(leike.astype(np.int16) - jaa.astype(np.int16)), axis=2) >= HACK_JAA_ERO))
+    r = 9
+    e = np.pad(np.median(leike, axis=0).astype(np.float32), ((r, r), (0, 0)), mode="edge")
+    paik = np.column_stack([np.convolve(e[:, c], np.full(2 * r + 1, 1.0 / (2 * r + 1)), "valid") for c in range(3)])
+    paik = np.where((np.max(np.abs(paik - jaa), axis=1) > HACK_JAA_POIKKEAMA)[:, None], jaa, paik)
+    return int(np.count_nonzero(np.max(np.abs(leike.astype(np.float32) - paik[None]), axis=2) >= HACK_JAA_ERO))
 
 
 def tyhjat_jaksot(ajat, tarkistus_s=HACK_TARKISTUS_S):
@@ -565,21 +573,22 @@ def _ajat_tekstina(ajat):
 
 class TaustanKeruu:
     """Tyhjien hackien haku ruuduista (ks. TAUSTA): tarkistetut ajat ja niiden ei-jaata-alat, ruudut joissa kaikki hackit ovat tyhjia (JPEG, kiertamattomat puoliskot) ja kunkin puolen
-    tyhjan hackin leikkeet. Kun pienin ei-jaata-ala pienenee, raja tiukkenee: aiemmin tyhja voi muuttua ei-tyhjaksi, mutta ei painvastoin, joten ruudut, jotka eivat ole tyhjia
+    tyhjan hackin leikkeet. Kun vertailuala (HACK_VERTAILU_N:s pienin) pienenee, raja tiukkenee: aiemmin tyhja voi muuttua ei-tyhjaksi, mutta ei painvastoin, joten ruudut, jotka eivat ole tyhjia
     nykyisella rajalla, voidaan unohtaa.
     puolet: puoliskojen nimet, alueet = {puoli: (hack_laatikko, hack_skaala)}, jaa = {puoli: moodikuvan jaan vari hackin laatikossa}."""
 
     def __init__(self, puolet, alueet, jaa):
         self.puolet, self.alueet, self.jaa = tuple(puolet), alueet, jaa
         self.ala = {}                                      # t -> {puoli: ei-jaata-ala px | None}
-        self.pienin = {p: None for p in self.puolet}
+        self.pienimmat = {p: [] for p in self.puolet}      # HACK_VERTAILU_N pieninta alaa nousevassa jarjestyksessa
+        self.vara = HACK_TYHJA_VARA_TURKU_CM2 if kiviprofiilin_nimi() == "turku" else HACK_TYHJA_VARA_CM2
         self.kuvat = {}                                    # t -> [JPEG per puoli]: kaikki hackit tyhjia
         self.leikkeet = {p: {} for p in self.puolet}       # t -> hackin leike: puolen hack tyhja
 
     def raja(self, p):
-        if self.pienin[p] is None:
+        if len(self.pienimmat[p]) < HACK_VERTAILU_N:
             return math.inf
-        return self.pienin[p] + HACK_TYHJA_VARA_CM2 * self.alueet[p][1] ** 2
+        return self.pienimmat[p][-1] + self.vara * self.alueet[p][1] ** 2
 
     def rajat(self):
         return {p: self.raja(p) for p in self.puolet}
@@ -609,8 +618,8 @@ class TaustanKeruu:
         for t, (alat, leikkeet, jpeg) in tulokset:
             self.ala[t] = alat
             for p in self.puolet:
-                if alat[p] is not None and (self.pienin[p] is None or alat[p] < self.pienin[p]):
-                    self.pienin[p] = alat[p]
+                if alat[p] is not None:
+                    self.pienimmat[p] = sorted(self.pienimmat[p] + [alat[p]])[:HACK_VERTAILU_N]
                 if p in leikkeet:
                     self.leikkeet[p][t] = leikkeet[p]
             if jpeg is not None:
