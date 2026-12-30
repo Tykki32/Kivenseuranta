@@ -1,0 +1,1 @@
+Opetusketju sellaisena kuin se ajettiin 30.12.2026 (polut /home/claude/tyo): keruu.py (leikkeet videoista) -> g3.py / t2.py (merkinnät + opetus, JAX ja optax) -> vie.py (painot) ; sopu.py = testi, laki*.py = hidastumislaki.

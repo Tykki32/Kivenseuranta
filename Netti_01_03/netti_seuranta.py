@@ -50,6 +50,7 @@ import kivimalli
 import lepo_haku
 import merkki
 import liuku_irroitus as li
+import kierreverkko
 import netti_kierre as nk
 import netti_tausta
 import rata
@@ -607,6 +608,13 @@ def kierto_laske(m, args):
     (netti_kierre.arvioi_posteriori_kauko), m = puolen Mittari. omega_ennakko = (omega_deg_s, t_s, sd_deg_s) heittopaan varma mittaus (heikko ennakko, ratkaisee kaukopaan alias-minimien valilla; voi olla
     None). Palauttaa mittauksen dictin (tai dict(virhe=...))."""
     puoli, vari, havainnot, t_irr = args[:4]
+    if kierreverkko.kaytossa():                                # NETTI_KIERRE_VERKKO=1: neuroverkko molemmissa päissä; ellei se saa tulosta, nykyinen mittaus
+        try:
+            r = kierreverkko.arvioi(m.cam, vari, havainnot, t_irr, kauko=len(args) > 4, omega_ennakko=args[4] if len(args) > 4 else None)
+            if "virhe" not in r:
+                return r
+        except Exception as e:
+            print(f"kierreverkko: {e!r}, kaytetaan nykyista mittausta", file=sys.stderr, flush=True)
     try:
         muoto = kv.kivi_asetus(m.cam, "kahva_palkki", None)   # hallin kiviprofiilin kahvamalli (Turku: kannen yli ulottuva kahva) molemmissa paissa, muuten oletukset
         if len(args) <= 4:                                     # heittopaa: robusti posteriori kaikista ruuduista irroituksesta kuvan reunaan (netti_kierre.arvioi_posteriori)
@@ -2821,6 +2829,11 @@ class Analyysi:
             h.kauko_kierto = dict(virhe="aikaperusta epaonnistui")
             return
         kehykset = list(kh.kierto_kehykset)
+        torm = (h.kauko or {}).get("tormays") if kierreverkko.kaytossa() else None
+        if torm:                                                  # tormays muuttaa kierretta: vain sita edeltavat ruudut (jos niita on tarpeeksi)
+            ennen = [k for k in kehykset if k[0].f < float(torm["f"]) - 0.2 * self.fps]
+            if len(ennen) >= nk.MIN_RUUTUJA:
+                kehykset = ennen
         if len(kehykset) > KAUKO_KIERTO_KEHYKSIA:                 # tasainen otanta (sovituksen kesto kasvaa ruutumaaran mukana)
             idx = np.unique(np.round(np.linspace(0, len(kehykset) - 1, KAUKO_KIERTO_KEHYKSIA)).astype(int))
             kehykset = [kehykset[i] for i in idx]
@@ -2957,7 +2970,11 @@ class Analyysi:
         if T is None:
             h.kierre = None
             return
-        r = nk.yhdista(mn, mf, t1, t1 + T)
+        r = None
+        if kierreverkko.kaytossa() and v.get("nopeus_hog1"):
+            r = kierreverkko.yhdista_laki(mn, mf, t1, t1 + T, float(v["nopeus_hog1"]))          # hidastumislaki d omega / dt = -C omega / v
+        if r is None:
+            r = nk.yhdista(mn, mf, t1, t1 + T)
         if r is None:
             h.kierre = None
             return
