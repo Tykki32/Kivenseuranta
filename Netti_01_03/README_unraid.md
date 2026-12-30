@@ -86,6 +86,7 @@ Kaikki ovat valinnaisia. Tyhjä arvo tarkoittaa samaa kuin asettamatta jättämi
 | `NETTI_LATAUS` | automaattinen | YouTube / virta: esilatauspuskurin pituus (s). Oletus 30; alle 10 Gt:n muistilla 15, alle 6 Gt:lla 8. Puskurissa on pakattu video sellaisenaan (30 s ≈ 10–40 Mt) |
 | `NETTI_KIRI` | 10 | YouTube-videolle: katso `python netti_live.py --help` (`--kiri`) |
 | `NETTI_KIINNIOTTO` | 300 | Kun kone ei ehdi (esim. kaksi analyysia rinnakkain alkutreenin aikana), kuva ja analyysi saavat jäädä jälkeen enintään näin monta sekuntia ja ottavat sen kiinni kevyempinä hetkinä; kaikki ruudut analysoidaan. Jälkeen jäänyt video odottaa pakattuna eikä kasvata muistia: live-lähetyksessä muistissa enintään 64 Mt, loput levyllä tallennekansiossa (noin 1 Mt / s, poistuu itsestään). Live-lähetyksessä rajan yli ruutuja ohitetaan analyysista. 0 = pois |
+| `NETTI_PURKU` | auto | Analysoitavan videon purku: `auto` = näytönohjaimella (VA-API), jos kontilla on `--device=/dev/dri` ja näytönohjain purkaa videon (H.264), muuten prosessorilla; `gpu` = sama, mutta varoitus lokiin, jos ei onnistu; `cpu` = aina prosessorilla. Tulos on tavu tavulta sama ([GPU](#7-resurssit-ja-suorituskyky)) |
 | `NETTI_YT_FORMAATTI` | – | yt-dlp-formaattivalitsin, esim. `bestvideo[height<=1080][protocol=https][vcodec^=avc1]` |
 | `NETTI_EI_KIERRETTA`, `NETTI_EI_KELLOA`, `NETTI_HILJAA` | 0 | Ei kierteen mittausta / ei joukkueiden kelloa kuvassa / vähemmän tulostetta |
 | `NETTI_WEB_PORTTI` | 63884 | Selainnäkymän portti **kontin sisällä**; 0 = ei selainnäkymää. Jos portti on palvelimella varattu, vaihda portin yhdistyksessä vain palvelimen puoli (Unraid: *Host Port*, compose: `ports`-rivin vasen luku) ja jätä tämä ennalleen. Tämän muuttaminen on tarpeen vain, jos kontti ajetaan `host`-verkossa (silloin kontin portti on palvelimen portti) |
@@ -351,6 +352,10 @@ lukuoikeuden, ja vain tulostiedostoihin (`mp4`, `csv`, `json`, `txt`, `log` suor
   -rivin H.264:lle, ja ajon lokissa lukee `Tallennus: … (ffmpeg (h264_vaapi))`. Laitteistokooderin tallenne on samalla laatutasolla isompi kuin libx264:n. **Nvidia:** Unraidin Nvidia-ajuriliitännäinen, kontin lisäparametri `--runtime=nvidia` ja muuttujat
   `NVIDIA_VISIBLE_DEVICES=all`, `NVIDIA_DRIVER_CAPABILITIES=all`. **Intel (QSV):** laite `/dev/dri` kontille ja Intelin media-ajurit kuvaan (eivät ole mukana). Ohjelma kokeilee kooderin ennen
   käyttöä ja putoaa prosessorikoodaukseen, jos se ei toimi; lokista näkee valinnan (`Tallennus: … (ffmpeg (...))`).
+* **GPU-purku.** Analysoitava video puretaan oletuksena (`NETTI_PURKU=auto`) näytönohjaimella, kun kontilla on `--device=/dev/dri` (sama kuin GPU-koodauksessa): näytönohjain purkaa
+  kaikki ruudut (60 fps:n videossa myös analyysin väliin jäävät), ja prosessori hakee vain analysoitavat ruudut ja muuntaa ne BGR:ksi samoin kuin OpenCV, joten tulokset ovat samat.
+  Lokissa lukee `Videon purku: naytonohjain (VA-API /dev/dri/renderD128, h264 …)` tai syy, miksi purku tehdään prosessorilla (esim. HD 4000 ei pura VP9:ää). Tarkistus ja mittaus palvelimella:
+  `docker exec kivenseuranta python tools/testaa_gpu_purku.py` (vertaa ruudut prosessoripurkuun ja mittaa prosessoriajan; `--youtube <linkki>` lataa testiin 20 s YouTube-videota).
 * **Rajaa kontin käyttö** Unraidissa lisäparametreilla (`--cpus=4 --memory=8g`) tai CPU pinningillä.
 
 ---

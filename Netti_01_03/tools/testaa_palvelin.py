@@ -180,6 +180,15 @@ def testaa_komento():
         a2 = np_.Asetukset(dict(env, NETTI_LAHDE="hnTTLqHr5x8", NETTI_KIINNIOTTO="120"))
         c2 = np_.rakenna_komento(a2, a2.laji, a2.arvo, "x")
         tarkista("NETTI_KIINNIOTTO=120 -> --kiinniotto 120", c2[c2.index("--kiinniotto") + 1] == "120")
+        tarkista("ei NETTI_PURKU: netti_live:n oma oletus (auto)", "--purku" not in c)
+        a2 = np_.Asetukset(dict(env, NETTI_LAHDE="hnTTLqHr5x8", NETTI_PURKU="CPU"))
+        c2 = np_.rakenna_komento(a2, a2.laji, a2.arvo, "x")
+        tarkista("NETTI_PURKU=CPU -> --purku cpu", c2[c2.index("--purku") + 1] == "cpu")
+        try:
+            np_.Asetukset(dict(env, NETTI_PURKU="vaapi"))
+            tarkista("NETTI_PURKU=vaapi hylataan", False)
+        except np_.AsetusVirhe as e:
+            tarkista("NETTI_PURKU=vaapi hylataan", "NETTI_PURKU" in str(e), str(e))
         tarkista("ylimaaraiset valitsimet perassa (ensin ymparistomuuttujasta, sitten komentorivilta)", c[-3:] == ["--etumatka", "5", "--debug-viive"], str(c[-3:]))
         tarkista("yt-tunniste", np_.tunniste("youtube", "hnTTLqHr5x8") == "yt_hnTTLqHr5x8" and np_.tunniste("youtube", "https://www.youtube.com/watch?v=hnTTLqHr5x8&t=5") == "yt_hnTTLqHr5x8")
         tarkista("yt-tunniste kanavan live-osoitteesta puuttuu: 'yt'", np_.tunniste("youtube", "https://www.youtube.com/@kanava/live") == "yt")
@@ -2518,6 +2527,89 @@ def testaa_kiinniotto():
     tarkista("oletus: kiinniotto 300 s", nl.KIINNIOTTO_OLETUS_S == 300.0)
 
 
+def testaa_gpu_purku():
+    """--purku: netti_purku (cpp/netti_purku.cpp) purkaa naytonohjaimella; ilman naytonohjainta testataan samaa koodia prosessorilla (--purku-laite ohjelmisto, NV12-reitti
+    testi_nv12:lla). Ruudut tavu tavulta samat kuin OpenCV:lla (tiedosto ja pakattu virta, 60 fps:n harvennus); muoto, jota ei tueta -> OpenCV (virta aloitetaan alusta)."""
+    print("videon purku naytonohjaimella (netti_purku): ruudut samat kuin OpenCV:lla, paluu prosessoripurkuun")
+    import hashlib
+    import shutil
+    import subprocess
+    import tempfile
+    import cv2
+    import netti_live as nl
+    with open(nl.__file__, encoding="utf-8") as f:
+        tarkista("oletus --purku auto", 'ap.add_argument("--purku", choices=PURKU_VALINNAT, default="auto"' in f.read())
+    if nl._netti_purku is None:
+        print(f"  (ohitettu: netti_purku-moduulia ei ole kaannetty: {nl._netti_purku_virhe})")
+        return
+    exe = nl._etsi_ffmpeg()
+    if exe is None:
+        print("  (ohitettu: ffmpeg puuttuu)")
+        return
+    kansio = tempfile.mkdtemp()
+    try:
+        v60 = os.path.join(kansio, "v60.mp4")
+        subprocess.run([exe, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=60", "-t", "6", "-c:v", "libx264", "-preset", "ultrafast",
+                        "-g", "60", "-bf", "2", "-colorspace", "bt709", "-color_range", "tv", v60], check=True)
+        rgb = os.path.join(kansio, "rgb.mkv")
+        subprocess.run([exe, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30", "-t", "3", "-c:v", "libx264rgb", "-preset", "ultrafast", rgb],
+                       check=True)
+
+        def summat(lahde, n=10 ** 6):
+            out = []
+            for f, fr in lahde.ruudut():
+                out.append((f, hashlib.md5(fr.tobytes()).hexdigest()))
+                if len(out) >= n:
+                    break
+            lahde.sulje()
+            return out
+
+        for nv in (False, True):
+            p = nl._netti_purku.Purkaja(v60, "", nv)
+            g = nl.GpuKahva.__new__(nl.GpuKahva)
+            g.p, g.laite = p, ""
+            cap = cv2.VideoCapture(v60)
+            a, b = [], []
+            while True:
+                ok, fr = cap.read()
+                if not ok:
+                    break
+                a.append(hashlib.md5(fr.tobytes()).hexdigest())
+            while True:
+                ok, fr = g.read()
+                if not ok:
+                    break
+                b.append(hashlib.md5(fr.tobytes()).hexdigest())
+            tarkista(f"Purkaja (testi_nv12={nv}): kaikki ruudut samat kuin OpenCV:lla, fps ja ruutumaara", a == b and len(a) == 360 and p.fps == cap.get(cv2.CAP_PROP_FPS)
+                     and p.ruutuja == cap.get(cv2.CAP_PROP_FRAME_COUNT), f"{len(a)}/{len(b)}, fps {p.fps}, ruutuja {p.ruutuja}")
+            g.release()
+            tarkista("release: grab ei enaa anna ruutua", not g.grab() and g.read() == (False, None))
+        cpu = summat(nl.Lahde(tiedosto=v60, purku="cpu"))
+        l = nl.Lahde(tiedosto=v60, purku="gpu", purku_laite=nl.PURKU_OHJELMISTO)
+        tarkista("Lahde(tiedosto, purku gpu): GpuKahva kaytossa, harvennus 2", l.gpu and isinstance(l.cap, nl.GpuKahva) and l.harvennus == 2, f"{l.gpu}, {l.harvennus}")
+        tarkista("Lahde(tiedosto): ruudut ja numerot samat kuin OpenCV:lla", summat(l) == cpu and len(cpu) == 180, str(len(cpu)))
+        l = nl.Lahde(tiedosto=v60, alku_s=1.0, purku="gpu", purku_laite=nl.PURKU_OHJELMISTO)
+        tarkista("--alku: prosessoripurku (kelaus)", not l.gpu and not isinstance(l.cap, nl.GpuKahva))
+        l.sulje()
+        vanha_alku = nl.PakattuVirta.ALKURAJA
+        nl.PakattuVirta.ALKURAJA = 32 * 1024
+        try:
+            cpu = summat(nl.Lahde(url=v60, pakattu_s=4.0, purku="cpu"))
+            l = nl.Lahde(url=v60, pakattu_s=4.0, purku="auto", purku_laite=nl.PURKU_OHJELMISTO)
+            tarkista("Lahde(url, pakattu_s): GpuKahva lukee pakattua virtaa", l.gpu and l.virta is not None)
+            tarkista("pakattu virta: ruudut samat kuin OpenCV:lla", summat(l) == cpu and len(cpu) == 180, str(len(cpu)))
+            cpu = summat(nl.Lahde(url=rgb, pakattu_s=4.0, purku="cpu"))
+            l = nl.Lahde(url=rgb, pakattu_s=4.0, purku="gpu", purku_laite=nl.PURKU_OHJELMISTO)
+            tarkista("muoto, jota ei tueta (RGB): OpenCV, virta alusta", not l.gpu and l.virta is not None and not isinstance(l.cap, nl.GpuKahva))
+            tarkista("paluun jalkeen kaikki ruudut alusta", summat(l) == cpu and len(cpu) == 90, str(len(cpu)))
+        finally:
+            nl.PakattuVirta.ALKURAJA = vanha_alku
+        laite, syy = nl.purku_laite("/ei/laitetta")
+        tarkista("puuttuva laite -> syy, prosessoripurku", laite is None and "ei ole" in syy, syy)
+    finally:
+        shutil.rmtree(kansio, ignore_errors=True)
+
+
 def rakenna_komento_oletus(np_, env, a):
     return np_.rakenna_komento(np_.Asetukset(dict(env, NETTI_LAHDE="Matarmaa osa 1 (2).mp4")), "tiedostot", a.arvo["kuvio"], "x")
 
@@ -2537,7 +2629,7 @@ def testaa_vaapi_komento():
 
 def main():
     for t in (testaa_ymparisto, testaa_asetukset, testaa_komento, testaa_tiedostot_ja_muisti, testaa_silmukka, testaa_linkkilista, testaa_odotuksen_ylivuoto, testaa_hiljainen_odotus, testaa_lapsiprosessi, testaa_web, testaa_netti_live_palvelinosat,
-              testaa_videon_nimi_palvelin, testaa_web_resoluutio, testaa_web_videon_nimi, testaa_web_syote, testaa_web_syote_kuittaus, testaa_web_syote_ei_hukkaa, testaa_web_lisaviive, testaa_web_tilasto, testaa_joutilas, testaa_web_hls, testaa_rinnakkain, testaa_vaapi_komento, testaa_vapaa_muisti, testaa_kiinniotto):
+              testaa_videon_nimi_palvelin, testaa_web_resoluutio, testaa_web_videon_nimi, testaa_web_syote, testaa_web_syote_kuittaus, testaa_web_syote_ei_hukkaa, testaa_web_lisaviive, testaa_web_tilasto, testaa_joutilas, testaa_web_hls, testaa_rinnakkain, testaa_vaapi_komento, testaa_vapaa_muisti, testaa_kiinniotto, testaa_gpu_purku):
         t()
     print()
     if VIRHEITA:

@@ -135,6 +135,10 @@ class Asetukset:
         self.lataus = _luku(env, "NETTI_LATAUS", None, float, 0.0, 600.0)
         self.kiri = _luku(env, "NETTI_KIRI", None, float, 0.0, 600.0)
         self.kiinniotto = _luku(env, "NETTI_KIINNIOTTO", None, float, 0.0, 3600.0)
+        self.purku = _teksti(env, "NETTI_PURKU")                    # analysoitavan videon purku: auto (netti_live:n oletus: naytonohjain, jos toimii) / gpu / cpu
+        if self.purku is not None and self.purku.lower() not in ("auto", "gpu", "cpu"):
+            raise AsetusVirhe(f"NETTI_PURKU={self.purku!r}: odotettiin auto, gpu tai cpu")
+        self.purku = self.purku.lower() if self.purku else None
         self.yt_formaatti = _teksti(env, "NETTI_YT_FORMAATTI")
         self.ei_kierretta = _totuus(env, "NETTI_EI_KIERRETTA", False)
         self.ei_kelloa = _totuus(env, "NETTI_EI_KELLOA", False)
@@ -324,6 +328,8 @@ def rakenna_komento(a, laji, arvo, leima, tila_polku=None, muisti_gt=None, lisa=
             cmd += ["--kiri", f"{a.kiri:g}"]
     if a.kiinniotto is not None:
         cmd += ["--kiinniotto", f"{a.kiinniotto:g}"]
+    if a.purku:
+        cmd += ["--purku", a.purku]
     if a.yt_formaatti:
         cmd += ["--yt-formaatti", a.yt_formaatti]
     for lippu, paalla in (("--ei-kierretta", a.ei_kierretta), ("--ei-kelloa", a.ei_kelloa), ("--hiljaa", a.hiljaa)):

@@ -518,15 +518,90 @@ class PakattuVirta(io.BufferedIOBase):
             pass
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# VIDEON PURKU NAYTONOHJAIMELLA (VA-API): C++-moduuli netti_purku (cpp/netti_purku.cpp)
+# ---------------------------------------------------------------------------------------------------------------------
+PURKU_VALINNAT = ("auto", "gpu", "cpu")
+PURKU_OHJELMISTO = "ohjelmisto"          # --purku-laite: (testaus) netti_purku purkaa prosessorilla: sama koodi ilman naytonohjainta
+_netti_purku, _netti_purku_virhe = None, None
+try:
+    import netti_purku as _netti_purku
+except Exception as _e:                   # moduulia ei ole kaannetty (Windows / kehityskone): purku prosessorilla
+    _netti_purku_virhe = _e
+
+
+def purku_laite(valinta=None):
+    """(VA-API-laite tai None, syy). valinta: --purku-laite (None = ensimmainen /dev/dri/renderD*; PURKU_OHJELMISTO = testi ilman naytonohjainta -> "")."""
+    if _netti_purku is None:
+        return None, f"C++-moduuli netti_purku puuttuu ({_netti_purku_virhe})"
+    if valinta == PURKU_OHJELMISTO:
+        return "", None
+    if valinta:
+        return (valinta, None) if os.path.exists(valinta) else (None, f"laitetta {valinta} ei ole")
+    try:
+        laitteet = sorted(n for n in os.listdir("/dev/dri") if n.startswith("renderD"))
+    except OSError:
+        laitteet = []
+    if not laitteet:
+        return None, "naytonohjainta ei nay (/dev/dri/renderD*; kontille --device=/dev/dri)"
+    return os.path.join("/dev/dri", laitteet[0]), None
+
+
+class GpuKahva:
+    """cv2.VideoCapture-yhteensopiva kahva (Lahteen tarvittavat: isOpened, grab, retrieve, read, get, set, release) videon purkuun naytonohjaimella (netti_purku.Purkaja).
+    Naytonohjain purkaa videon; grab ei siirra kuvaa prosessorille (harvennuksen valiin jaavat ruudut), retrieve hakee ruudun ja muuntaa sen BGR:ksi samoin kuin OpenCV:
+    tulos on tavu tavulta sama kuin cv2.VideoCapture:lla. lahde: tiedoston polku tai PakattuVirta. Avaus purkaa ensimmaisen ruudun: jos naytonohjain ei sita pura, poikkeus."""
+
+    def __init__(self, lahde, laite):
+        self.p = _netti_purku.Purkaja(lahde, laite)
+        self.laite = laite
+
+    def kuvaus(self):
+        return (f"VA-API {self.laite}" if self.laite else "netti_purku prosessorilla (testi)") + f", {self.p.koodekki} {self.p.leveys}x{self.p.korkeus}"
+
+    def isOpened(self):
+        return self.p is not None
+
+    def grab(self):
+        p = self.p
+        return p is not None and p.grab()
+
+    def retrieve(self):
+        p = self.p
+        fr = None if p is None else p.retrieve()
+        return fr is not None, fr
+
+    def read(self):
+        if not self.grab():
+            return False, None
+        return self.retrieve()
+
+    def get(self, prop):
+        p = self.p
+        if p is None:
+            return 0.0
+        return {cv2.CAP_PROP_FPS: p.fps, cv2.CAP_PROP_FRAME_COUNT: p.ruutuja, cv2.CAP_PROP_FRAME_WIDTH: float(p.leveys),
+                cv2.CAP_PROP_FRAME_HEIGHT: float(p.korkeus)}.get(prop, 0.0)
+
+    def set(self, prop, arvo):
+        return False
+
+    def release(self):
+        p, self.p = self.p, None
+        if p is not None:
+            p.sulje()
+
+
 class Lahde:
     """Ruutujen lahde (tiedosto / YouTube) yhtena iteraattorina (ruutunumero, BGR-ruutu 1920 x 1080). Live-virrassa katkon jalkeen yritetaan avata uudelleen.
     pakattu_s > 0: verkkovirta luetaan pakattuun esilatauspuskuriin (PakattuVirta, enintaan pakattu_s sekuntia purun edelle); puskuri_s() = puskurissa oleva video (s).
     kiinniotto_s > 0 (live-virta): puskuri saa kasvaa enintaan kiinniotto_s + KIINNIOTTO_VARA_S sekuntiin, kun analyysi tai kuva on jaljessa, ja yli PakattuVirta.MUISTIRAJA_LEVY menevä osa
     on levylla (levy_kansio): virtaa luetaan koko ajan, joten jalkeen jaanyt osa ei katoa, vaikka live-lahetyksen palvelin ei sailyttaisi sita.
-    testi_live: (testaus) --url-lahde kuten live-virta: ffmpeg lukee sen 1x nopeudella (-re)."""
+    testi_live: (testaus) --url-lahde kuten live-virta: ffmpeg lukee sen 1x nopeudella (-re).
+    purku: auto / gpu = tiedosto ja pakattu verkkovirta puretaan naytonohjaimella (GpuKahva), jos se onnistuu, muuten OpenCV:lla; cpu = OpenCV (ks. --purku). purku_laite: --purku-laite."""
 
     def __init__(self, tiedosto=None, youtube=None, alku_s=0.0, loppu_s=None, yt_formaatti=YT_FORMAATTI, url=None, dekoodaus_saikeet=None, pakattu_s=0.0, ffmpeg=None,
-                 kiinniotto_s=0.0, levy_kansio=None, testi_live=False):
+                 kiinniotto_s=0.0, levy_kansio=None, testi_live=False, purku="cpu", purku_laite=None):
         self.tiedosto, self.youtube, self.yt_formaatti, self.url = tiedosto, youtube, yt_formaatti, url
         self.dekoodaus_saikeet = dekoodaus_saikeet            # FFmpegin dekoodaussaikeiden maara (None = FFmpegin oma: loogiset ytimet)
         self.pakattu_s = float(pakattu_s or 0.0)
@@ -543,6 +618,9 @@ class Lahde:
         self.fps = 30.0                                       # analyysin ruutunopeus (lahteen oma / harvennus)
         self.fps_lahde = 30.0                                 # lahteen oma ruutunopeus
         self.harvennus = 1                                    # analyysiin joka n:s lahteen ruutu (yli ANALYYSI_FPS_MAX: 60 fps -> 30 fps)
+        self.purku, self.purku_laite = purku or "cpu", purku_laite
+        self.gpu = False                                      # viimeisin avaus: purku naytonohjaimella (GpuKahva)
+        self._purku_ilmoitus = None                           # viimeksi tulostettu purkurivi (tulostetaan vain muuttuessa)
         self._avaa()
 
     def _avaa_cap(self, osoite, api):
@@ -554,6 +632,35 @@ class Lahde:
             cap.release()
         return cv2.VideoCapture(osoite, api) if api != cv2.CAP_ANY else cv2.VideoCapture(osoite)
 
+    def _ilmoita_purku(self, kahva, syy):
+        if kahva is not None:
+            rivi = f"Videon purku: naytonohjain ({kahva.kuvaus()}); prosessori vain muuntaa analysoitavat ruudut BGR:ksi (tulos sama kuin prosessoripurussa)"
+        elif self.purku == "gpu":
+            rivi = f"Huom: videon purku naytonohjaimella ei onnistunut ({syy}); puretaan prosessorilla"
+        else:
+            rivi = f"Videon purku: prosessori ({syy})"
+        if rivi != self._purku_ilmoitus:
+            print(rivi, file=sys.stderr if kahva is None and self.purku == "gpu" else sys.stdout, flush=True)
+            self._purku_ilmoitus = rivi
+
+    def _gpu_kahva(self, lahde):
+        """(GpuKahva tai None, yritetty): naytonohjainpurku lahteelle (polku tai PakattuVirta), jos se on valittu ja kaytettavissa. yritetty: Purkaja ehti lukea lahdetta (virta on kulutettu)."""
+        self.gpu = False
+        if self.purku == "cpu":
+            return None, False
+        laite, syy = purku_laite(self.purku_laite)
+        if laite is None:
+            self._ilmoita_purku(None, syy)
+            return None, False
+        try:
+            kahva = GpuKahva(lahde, laite)
+        except Exception as e:
+            self._ilmoita_purku(None, f"{e}")
+            return None, True
+        self.gpu = True
+        self._ilmoita_purku(kahva, None)
+        return kahva, True
+
     def _avaa_virta(self, osoite):
         """Verkkovirta: pakattu esilatauspuskuri (PakattuVirta), jos pakattu_s > 0 ja ffmpeg loytyy ja OpenCV osaa lukea Python-virrasta (OpenCV >= 4.11); muuten OpenCV lukee osoitteen suoraan."""
         self._sulje_virta()
@@ -561,8 +668,18 @@ class Lahde:
             exe = _etsi_ffmpeg(self.ffmpeg)
             if exe is not None:
                 kiinni = self.live and self.kiinniotto_s > 0
-                virta = PakattuVirta(exe, osoite, max(self.pakattu_s, self.kiinniotto_s + KIINNIOTTO_VARA_S) if kiinni else self.pakattu_s,
-                                     levy_kansio=self.levy_kansio if kiinni else None, reaaliaika=self.testi_live)
+
+                def uusi_virta():
+                    return PakattuVirta(exe, osoite, max(self.pakattu_s, self.kiinniotto_s + KIINNIOTTO_VARA_S) if kiinni else self.pakattu_s,
+                                        levy_kansio=self.levy_kansio if kiinni else None, reaaliaika=self.testi_live)
+                virta = uusi_virta()
+                kahva, yritetty = self._gpu_kahva(virta)
+                if kahva is not None:
+                    self.virta = virta
+                    return kahva
+                if yritetty:                                         # naytonohjain luki virran alkua: OpenCV aloittaa uudesta virrasta
+                    virta.sulje()
+                    virta = uusi_virta()
                 try:
                     cap = cv2.VideoCapture(virta, cv2.CAP_FFMPEG, [cv2.CAP_PROP_N_THREADS, int(self.dekoodaus_saikeet)] if self.dekoodaus_saikeet else [])
                 except (TypeError, cv2.error) as e:                  # vanha OpenCV: ei virtalahdetta
@@ -608,7 +725,14 @@ class Lahde:
             self.live = self.testi_live
             self.cap = self._avaa_virta(self.url)
         else:
-            self.cap = self._avaa_cap(self.tiedosto, cv2.CAP_ANY)
+            self.cap = None
+            if self.alku_s and self.purku != "cpu":
+                self.gpu = False
+                self._ilmoita_purku(None, "alkukohta --alku: kelaus vain prosessoripurussa")
+            elif self.purku != "cpu":
+                self.cap = self._gpu_kahva(self.tiedosto)[0]
+            if self.cap is None:
+                self.cap = self._avaa_cap(self.tiedosto, cv2.CAP_ANY)
         if not self.cap.isOpened():
             self._sulje_virta()
             raise SystemExit("Videolahdetta ei voitu avata")
@@ -2849,6 +2973,12 @@ def main():
     ap.add_argument("--dekoodaus-saikeet", type=int, default=None, help="videon dekoodauksen (FFmpeg) saikeiden enimmaismaara (CAP_PROP_N_THREADS); 0 = FFmpegin oma (loogiset ytimet). "
                     "Oletus: reaaliaikaajossa %d (dekoodaus kulkee omassa saikeessaan analyysin rinnalla; yksi saie vie vahiten prosessoria ja ehtii 1080p60:ssa ~5x reaaliaikaan), "
                     "--nopea-ajossa FFmpegin oma" % DEKOODAUS_SAIKEET_REAALIAIKA)
+    ap.add_argument("--purku", choices=PURKU_VALINNAT, default="auto",
+                    help="analysoitavan videon purku: auto = naytonohjaimella (VA-API: C++-moduuli netti_purku ja /dev/dri/renderD*; tiedosto ja YouTube / --url), jos se purkaa videon "
+                    "(H.264; Ivy Bridgen HD 4000 ei pura VP9:aa eika AV1:ta), muuten prosessorilla; gpu = sama, mutta varoitus, jos ei onnistu; cpu = aina prosessorilla (OpenCV). "
+                    "Naytonohjain purkaa videon ja prosessori muuntaa vain analysoitavat ruudut BGR:ksi: tulos on tavu tavulta sama kuin prosessoripurussa (tools/testaa_gpu_purku.py)")
+    ap.add_argument("--purku-laite", default=None, metavar="LAITE",
+                    help="--purku: VA-API-laite (oletus ensimmainen /dev/dri/renderD*); (testaus) %s = netti_purku purkaa prosessorilla" % PURKU_OHJELMISTO)
     ap.add_argument("--etumatka", type=float, default=6.0, help="kiri: analyysi saa olla kuvaa edella viiveen lisaksi enintaan taman verran (s); sen jalkeen se odottaa kuvaa (viivepuskurin muisti: "
                     "yuv-puskurissa 0,1 Gt / s). Oletus 6 s")
     ap.add_argument("--kiinniotto", type=float, default=KIINNIOTTO_OLETUS_S, metavar="S",
@@ -2957,7 +3087,8 @@ def main():
               + ("" if "C++" in sovitin else f" ({ns.netti_fit_selitys()})"), flush=True)
     pakattu_s = a.lataus if (not sim and not a.purettu_esilataus and a.esilataus > 0 and (a.youtube or a.url or getattr(a, "youtube_ladattu", None))) else 0.0
     lahde = Lahde(tiedosto=a.lahde, youtube=a.youtube, alku_s=a.alku, loppu_s=a.loppu, yt_formaatti=a.yt_formaatti, url=a.url, dekoodaus_saikeet=a.dekoodaus_saikeet,
-                  pakattu_s=pakattu_s, ffmpeg=a.ffmpeg, kiinniotto_s=0.0 if sim else a.kiinniotto, levy_kansio=kiinniotto_kansio(a), testi_live=a.testi_live)
+                  pakattu_s=pakattu_s, ffmpeg=a.ffmpeg, kiinniotto_s=0.0 if sim else a.kiinniotto, levy_kansio=kiinniotto_kansio(a), testi_live=a.testi_live,
+                  purku=a.purku, purku_laite=a.purku_laite)
     an.fps = lahde.fps
     if ladattu and yt:
         lahde.otsikko = yt["otsikko"]                        # ladattu YouTube-video: nimi yt_dlp:lta kuten virrassa

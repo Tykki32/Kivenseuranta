@@ -3,7 +3,7 @@
 #
 # Pohja: Ubuntu 24.04 (Python 3.12, sama versio kuin kehityskoneella). Kolme vaihetta:
 #   perus      ajonaikaiset paketit (Python, ffmpeg, OpenCV:n C++-kirjastot C++-sovittimelle)
-#   rakennus   Python-riippuvuudet venviin + netti_fit (C++, B-sovituksen nopea toteutus) kaannetaan talle Pythonille
+#   rakennus   Python-riippuvuudet venviin + netti_fit (C++, B-sovituksen nopea toteutus) ja netti_purku (C++, videon purku naytonohjaimella) kaannetaan talle Pythonille
 #   lopullinen perus + valmis venv + ohjelma
 ARG BASE_IMAGE=ubuntu:24.04
 
@@ -21,6 +21,7 @@ RUN apt-get update \
 FROM perus AS rakennus
 RUN apt-get update \
  && apt-get install -y --no-install-recommends g++ python3-dev libopencv-core-dev libopencv-imgproc-dev \
+        libavformat-dev libavcodec-dev libavutil-dev libswscale-dev pkg-config \
  && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt /tmp/requirements.txt
 RUN python3 -m venv /opt/venv \
@@ -33,10 +34,18 @@ RUN cd /tmp/cpp \
         netti_fit.cpp \
         -o "netti_fit$(/opt/venv/bin/python -c 'import sysconfig; print(sysconfig.get_config_var("EXT_SUFFIX"))')" \
         -lopencv_core -lopencv_imgproc -lpthread -ldl
+# netti_purku: analyysin videon purku naytonohjaimella (VA-API) jarjestelman FFmpegilla (6.1, sama kuin ffmpeg-ohjelma; ajonaikaiset kirjastot tulevat ffmpeg-paketin mukana)
+COPY cpp/netti_purku.cpp /tmp/cpp/netti_purku.cpp
+RUN cd /tmp/cpp \
+ && g++ -O3 -std=c++17 -shared -fPIC \
+        $(/opt/venv/bin/python -m pybind11 --includes) $(pkg-config --cflags libavformat libavcodec libavutil libswscale) \
+        netti_purku.cpp \
+        -o "netti_purku$(/opt/venv/bin/python -c 'import sysconfig; print(sysconfig.get_config_var("EXT_SUFFIX"))')" \
+        $(pkg-config --libs libavformat libavcodec libavutil libswscale)
 
 FROM perus AS lopullinen
 COPY --from=rakennus /opt/venv /opt/venv
-COPY --from=rakennus /tmp/cpp/netti_fit*.so /app/
+COPY --from=rakennus /tmp/cpp/netti_fit*.so /tmp/cpp/netti_purku*.so /app/
 COPY . /app/
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
@@ -55,7 +64,8 @@ RUN sed -i 's/\r$//' /app/entrypoint.sh \
  && chmod -R a+rX /app \
  && python -m compileall -q /app \
  && python cpp/tarkista_moduuli.py netti_fit \
- && python -c "import cv2, numpy, scipy, yt_dlp, netti_fit; print('Python-paketit ok:', 'OpenCV', cv2.__version__, 'numpy', numpy.__version__, 'scipy', scipy.__version__, 'yt-dlp', yt_dlp.version.__version__)"
+ && python cpp/tarkista_moduuli.py netti_purku \
+ && python -c "import cv2, numpy, scipy, yt_dlp, netti_fit, netti_purku; print('Python-paketit ok:', 'OpenCV', cv2.__version__, 'numpy', numpy.__version__, 'scipy', scipy.__version__, 'yt-dlp', yt_dlp.version.__version__)"
 
 VOLUME ["/data"]
 EXPOSE 63884
