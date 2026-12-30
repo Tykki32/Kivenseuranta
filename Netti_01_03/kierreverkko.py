@@ -15,7 +15,7 @@ import numpy as np
 import kivi_netti as kv
 import kulmaverkko as ku
 
-HIDASTUMINEN_A, HIDASTUMINEN_B = 0.87, 0.0102   # (astetta/s) m/s^2 ja m/s^2; 1514 heittoa, 19 peliä (README_kierreverkko.md)
+HIDASTUMINEN_A, HIDASTUMINEN_B = 0.57, 0.0157   # (astetta/s) m/s^2 ja m/s^2; 1056 heittoa, 12 peliä, suuntaneutraali sovitus (README_kierreverkko.md)
 KOKO, PX_CM, Z_CM = 56, 1.75, 20.0          # verkon syöte: 56 x 56 px, 1,75 px / cm, kahvan palkin taso z = 20 cm
 KANSI_RIVI, KANSI_SARAKE = 45.0, 27.5       # matalan kameran halli (kivi_asetus kahva_tumma: Turku): kahvan kannen yläosa tuodaan tähän kohtaan leikettä, koska seurannan paikka heiluu +-8 cm
 MAX_RUUTUJA = 90

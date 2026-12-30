@@ -14,17 +14,18 @@ Jos verkko ei saa tulosta (liian vähän ruutuja, virhe), ohjelma käyttää nyk
 
 ## Hidastumislaki
 
-    d |omega| / dt = -(A + B |omega|) / v,   A = 0,87,   B = 0,0102      (omega astetta/s, v = kiven vauhti m/s)
+    d |omega| / dt = -(A + B |omega|) / v,   A = 0,57,   B = 0,0157      (omega astetta/s, v = kiven vauhti m/s)
 
-Vauhdilla 1 m/s kierre hidastuu 2,0 % sekunnissa, kun kierre on 90 astetta/s, ja 3,9 % sekunnissa, kun se on 30 astetta/s; vauhdilla 2 m/s puolet näistä. Alkuperäinen oletus oli vakio 2,1 %/s, ja 30.12. aamun malli (A = 0, B = 0,0246) antoi saman
-prosentin kaikille kierteille.
+Vauhdilla 1 m/s kierre hidastuu 2,2 % sekunnissa, kun kierre on 90 astetta/s, ja 3,5 % sekunnissa, kun se on 30 astetta/s; vauhdilla 2 m/s puolet näistä. Alkuperäinen oletus oli vakio 2,1 %/s.
 
-* **Sovitus:** 1514 heittoa 19 Hyvinkään pelistä, kummankin pään kierre mitattu verkolla toisistaan riippumatta, virhe sallittu molemmissa päissä. 90 %:n välit (pelit arpoen) A 0,76-1,03 ja B 0,008-0,012.
-* **Testi pelillä, joka ei ollut sovituksessa** (yksi peli kerrallaan sivussa): log-uskottavuus / heitto -2,665, aamun malli -2,862, pelkkä A -2,740. Ero on 298 yksikköä koko aineistossa. Vauhdin eksponentiksi tuli 0,95-0,97, joten 1/v sopii.
-  Kitka, kiven väri ja kierteen suunta eivät selitä jäännöstä.
-* **Pelkästä kaukopäästä** (980 sarjaa, ei heittopäätä) näkyy sama: suhteellinen hidastuminen vauhdilla 1 m/s on 3,5 %/s kierteellä 15-25 astetta/s ja 1,6 %/s yli 70 astetta/s. Taso on siellä noin neljänneksen lakia pienempi; syytä ei tiedetä.
-* **Pelien välinen ero** kutistui: kerroin lakiin on 0,69-1,24 (aamun mallissa vakio vaihteli 0,017-0,041). Suurin osa pelin Hakala-Rissanen poikkeavasta arvosta johtui siis hitaista kierteistä, ei jäästä (kerroin nyt 1,2).
-* `yhdista_laki` sovittaa kertoimen heittokohtaisesti (hajonta 30 %, jolla ilmoitettu epävarmuus vastaa toteutunutta: suhde 1,04), kun kumpikin pää on mitattu.
+* **Sovitus** (`laki12.py`): 1056 heittoa 12 Hyvinkään pelistä, joita mittaava verkko ei ollut nähnyt. Tosi alkukierre on tuntematon ja integroidaan pois, molemmissa päissä on mittausvirhe ja laki saa vaihdella heitoittain (hajonta 25 %),
+  joten tulos ei riipu siitä, kumpaan suuntaan päitä verrataan.
+* **Testi pelillä, joka ei ollut sovituksessa** (yksi peli kerrallaan sivussa, log-uskottavuus / heitto): vakio %/s -8,396, vain B (hidastuminen verrannollinen kierteeseen) -8,285, vain A -8,341, A + B -8,223. A + B on parempi kuin vain B
+  yhteensä 66 yksikköä (90 %:n väli pelit arpoen 18-118), 8 pelissä 12:sta.
+* **Käytännössä ero vain B -malliin (B = 0,0246) on pieni:** korrelaatio lasketun ja mitatun kaukopään kierteen välillä on 0,86 molemmilla (vakio 2,1 %/s 0,85; ilman 12 poikkeavaa heittoa 0,95) ja tyypillinen ero 4,2 ja 4,4 astetta/s.
+* **Korjaus:** 30.12. illan versio (A = 0,87, B = 0,0102) yliarvioi hitaiden kierteiden hidastumisen, koska sovitus vastasi laskentaa kaukopäästä heittopäähän. Sen "15 % yli 25 % pielessä" päti vain siihen suuntaan; toiseen suuntaan luku oli 21 %.
+* **Pelkästä kaukopäästä** (980 sarjaa, ei heittopäätä) näkyy sama ilmiö: suhteellinen hidastuminen vauhdilla 1 m/s on 3,5 %/s kierteellä 15-25 astetta/s ja 1,6 %/s yli 70 astetta/s.
+* `yhdista_laki` sovittaa kertoimen heittokohtaisesti (hajonta 30 %), kun kumpikin pää on mitattu.
 
 ## Verkko ja opetus
 
@@ -51,31 +52,31 @@ Totuutta ei ole, joten mittari on päiden sopu: heitto- ja kaukopää mitataan e
 
 **Pelit, joita testattu verkko ei ollut nähnyt.** Testattu verkko on edellinen versio (opetettu 7 pelillä), koska lopullisen verkon opetuksessa ovat mukana kaikki pelit. Koodi ja verkko on arvioitu samalla uudella lailla:
 
-| Peli | Heittoja | Koodi: yli 25 % pielessä | Verkko: yli 25 % pielessä | Suunta eri päissä: koodi -> verkko |
+Yli 25 % pielessä, laskettuna molempiin suuntiin (heittopäästä kaukopäähän / kaukopäästä heittopäähän):
+
+| Peli | Heittoja | Koodi | Verkko | Suunta eri päissä: koodi -> verkko |
 |---|---|---|---|---|
-| 01 Kalpamaa-Kauste | 102 | 58 % | 26 % | 4 -> 1 |
-| 02 Uusipaavalniemi-Vähälä | 110 | 68 % | 21 % | 7 -> 2 |
-| 03 Kiiskinen-Vähälä | 75 | 33 % | 21 % | 3 -> 0 |
-| 04 Äikiä-Siltanen | 111 | 49 % | 23 % | 1 -> 0 |
-| 05 Isoniemi-Wickström | 73 | 45 % | 12 % | 0 -> 4 (väärä kohde, ks. yllä) |
-| 06 Kiiskinen-Rantamäki | 91 | 42 % | 6 % | 2 -> 0 |
-| 07 Hakala-Rissanen | 93 | 46 % | 25 % | 2 -> 3 |
-| 08 Nilhamn-Kuosmanen - Isoniemi | 100 | 41 % | 11 % | 0 -> 2 |
-| 09 Julkunen - Nilhamn-Kuosmanen | 88 | 31 % | 7 % | 0 -> 0 |
-| 11 FiBa - Craig's Shoes | 93 | 33 % | 6 % | 0 -> 0 |
-| 12 VHCC - Team Åland | 72 | 67 % | 21 % | 5 -> 1 |
-| Rantamäki-Ahrenberg | 110 | 24 % | 4 % | 0 -> 1 |
-| **Yhteensä** | **1118** | **45 %** | **15 %** | **24 -> 14** |
+| 01 Kalpamaa-Kauste | 102 | 71 / 64 % | 26 / 21 % | 4 -> 1 |
+| 02 Uusipaavalniemi-Vähälä | 110 | 74 / 70 % | 24 / 23 % | 7 -> 2 |
+| 03 Kiiskinen-Vähälä | 75 | 39 / 33 % | 23 / 20 % | 3 -> 0 |
+| 04 Äikiä-Siltanen | 111 | 56 / 47 % | 31 / 23 % | 1 -> 0 |
+| 05 Isoniemi-Wickström | 73 | 52 / 45 % | 19 / 14 % | 0 -> 4 |
+| 06 Kiiskinen-Rantamäki | 91 | 45 / 43 % | 7 / 7 % | 2 -> 0 |
+| 07 Hakala-Rissanen | 93 | 52 / 47 % | 39 / 28 % | 2 -> 3 |
+| 08 Nilhamn-Kuosmanen - Isoniemi | 100 | 49 / 43 % | 15 / 13 % | 0 -> 2 |
+| 09 Julkunen - Nilhamn-Kuosmanen | 88 | 38 / 32 % | 8 / 5 % | 0 -> 0 |
+| 11 FiBa - Craig's Shoes | 93 | 41 / 38 % | 14 / 10 % | 0 -> 0 |
+| 12 VHCC - Team Åland | 72 | 75 / 67 % | 29 / 19 % | 5 -> 1 |
+| Rantamäki-Ahrenberg | 110 | 28 / 25 % | 4 / 4 % | 0 -> 1 |
+| **Yhteensä** | 1118 | 52 / 46 % | 20 / 15 % | 24 -> 14 |
 
-Aamun lailla samat luvut olivat koodi 50 % ja verkko 20 %. Kun lain kertoimet sovitetaan ilman testattavaa peliä, verkon luku on 14,8 %. Hajonta (ln-suhde) on 0,31 -> 0,12.
+**Mistä loput ristiriidat tulevat?**
 
-**Mistä loput 15 % tulevat?**
-
-* Heitoissa, jotka ohjelma merkitsee varmoiksi (1054), osuus on 12 %. Raja on suhteellinen, joten se on tiukka hitaille kierteille: ero päiden välillä on tyypillisesti 5 astetta/s.
+* Heitoissa, jotka ohjelma merkitsee varmoiksi (1054), osuus on 17 / 13 %. Raja on suhteellinen, joten se on tiukka hitaille kierteille: ero päiden välillä on tyypillisesti 5 astetta/s.
 * Heittopään kulmista ei löytynyt järjestelmällistä virhettä (kulma, puoli, etäisyys; peli kerrallaan sivussa), eikä ikkunan rajaaminen auta. Kivi näkyy siellä noin 1,4 s, ja kulmat ovat noin 1-2 asteen tarkkoja.
 * Yksittäisissä heitoissa syynä on heittäjän käsi kahvassa koko ikkunan ajan, osuma toiseen kiveen, jota ohjelma ei tunnistanut, tai kahvan peittyminen kaukopäässä. Keltaiset kivet ovat osassa peleistä selvästi huonompia (peli 01: 33 % / punaiset 10 %).
-* **Vaikutus kierrosmäärään:** kahdesta päästä mitattuna ilmoitettu epävarmuus on tyypillisesti 3,7 % (noin 0,08 kierrosta). Pelkästä heittopäästä ennustettuna ero kahden pään tulokseen on tyypillisesti 4,3 % (vakio 2,1 %/s: 5,8 %, aamun laki 4,2 %), eli
-  uusi laki ei tarkenna kierrosmäärää enää käytännössä.
+* **Vaikutus kierrosmäärään:** kahdesta päästä mitattuna ilmoitettu epävarmuus on tyypillisesti 3,7 % (noin 0,08 kierrosta). Pelkästä heittopäästä ennustettuna ero kahden pään tulokseen on tyypillisesti 4,2 %
+  (vakio 2,1 %/s: 5,8 %, vain B -malli: 4,1 %).
 
 **Auttoiko lisäaineisto?** Hyvin vähän. Verkko, jonka opetukseen lisättiin viisi uutta peliä, ja edellinen verkko mitattiin samoilla 597 heitolla seitsemästä pelistä, joita kumpikaan ei ollut nähnyt: yli 25 % pielessä 17,6 % vs 18,9 %,
 keskivirhe 0,165 vs 0,168 (eron 90 %:n väli -0,000...0,007). Turussa sama koe (`halli2_N6` 2200 s alkaen, 61 heittoa): 46 % vs 49 %, suunta väärin 2 vs 5, mutta hajonta 0,34 vs 0,29, eli selvää eroa ei ole. Koodi samoilla heitoilla: 57 %, 7 ja 0,42.
