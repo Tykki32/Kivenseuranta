@@ -35,7 +35,7 @@ Turussa kamera on matalammalla ja paikka heiluu, joten leike keskitetään kahva
 | Aineisto (lopulliset painot) | Pelejä | Sarjoja | Ruutuja |
 |---|---|---|---|
 | Hyvinkää | 19: kaikki alkuperäiset videot 01-15, Immonen-Suuripää sekä Rantamäki-Häkkinen, Saarelainen-Rantamäki ja Rantamäki-Ahrenberg | 3565 | 259 065 |
-| Turku | 2: `halli2_N6` ja `halli2_bLgm` kokonaan | 325 | 26 079 |
+| Turku | 2: `halli2_N6` ja `halli2_bLgm` kokonaan (jälkimmäisestä päät yhdistetty vain ensimmäisiltä 15 minuutilta) | 331 | 26 454 |
 
 Käsitelty on kaikki pelit kokonaan; videoista on ohitettu vain heittojen väliset tauot. Opetukseen kelpaavat sarjat, joissa verkon ruutukulmat noudattavat yhtä kiertorataa. `halli2_bLgm`:stä kaukopää mitattiin vain noin joka viidennestä heitosta,
 koska videon puoliskot ovat eri ajassa (ks. Rajoitukset). Annotoituja `kivenseuranta_*.mp4`-videoita ei käytetty, koska niissä on grafiikkaa kivien päällä.
@@ -89,7 +89,9 @@ keskivirhe 0,165 vs 0,168 (eron 90 %:n väli -0,000...0,007). Turussa sama koe (
 * Törmäys kaukopäässä muuttaa kierrettä. Jos ohjelma ei tunnista törmäystä, päät ovat ristiriidassa (`kierre_lahde = ristiriita`, `kierre_varma = 0`).
 * Turku on selvästi Hyvinkäätä epävarmempi, ja syy on pääosin heittopäässä: kivi näkyy siellä vain 0,8 s (Hyvinkäällä 1,1-1,4 s, kaukopäässä 6 s). Laskettu epävarmuus oli Turun heittopäässä 1,5 kertaa liian pieni, joten se kerrotaan nyt
   (`LAHI_SD_MATALA`) ja kaukopää saa enemmän painoa. Hyvinkäällä laskettu epävarmuus vastaa toteutunutta hajontaa (suhde 0,9-1,0).
-* Turun toisessa videossa (`halli2_bLgm`) kuvan vasen ja oikea puolisko ovat eri ajassa, ja ero vaihtelee videon aikana (hog-hog-aika 4-44 s, kun se on `halli2_N6`:ssa 8-18 s). Siksi ohjelma ei löydä kiveä kaukopäästä neljässä heitossa viidestä, eikä videosta
-  saa oikeita hog-hog-aikoja. Vika on tallenteessa, ei seurannassa.
+* **Turun toisessa videossa (`halli2_bLgm`) vasen iso kamera jää jälkeen muusta kuvasta.** Alussa (0-15 min) puoliskot ovat samassa ajassa, sen jälkeen ero kasvaa tasaisesti noin 6 s / 100 s: 93 s kohdassa 0:40, 216 s kohdassa 1:13 ja 368 s kohdassa 1:53.
+  Mitattu vertaamalla isoa kuvaa saman pesän yläkameraan (tarkistettu kivien paikoista); kohdan 2:09 jälkeen vasen yläkamera puuttuu, joten eroa ei voi enää mitata. Oikea kamera ja sen yläkamera pysyvät samassa ajassa koko videon (ero enintään noin 1,5 s).
+  Videosta ei siis saa hog-hog-aikoja, ja ohjelman kaukopäästä löytämä kivi on 15 minuutin jälkeen eri heitosta. Vika on tallenteessa, ei seurannassa.
+* Muissa 20 pelissä puoliskot ovat samassa ajassa: ero 0,00-0,14 s (heitot vasemmalta oikealle ja oikealta vasemmalle erikseen, mitattu aika verrattuna matkaan ja vauhteihin).
 * Kaukopään väärä kohde (ihmisen pää) tunnistetaan vain punaisilla kivillä.
 * Uuden hallin tai kameran tarkkuutta ei ole mitattu.
