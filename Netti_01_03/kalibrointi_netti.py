@@ -1045,12 +1045,44 @@ def _sininen_rengas(blue_mask):
     return b_out, b_in, alkup_mask, f"sininen rengas katki maskissa (yli {RENGAS_SULKEMISET_PX[-1]} px rako): haettiin saateittain, {syy}"
 
 
-def _ilman_reunan_sinista(blue_mask):
-    """Maski ilman kuvan reunaan ulottuvia sinisia alueita (pressu, seina) tai None, ellei niita ole. (Hakukuva on kierretty: videon ylareuna on sen vasen reuna.)"""
-    n, L = cv2.connectedComponents((blue_mask > 0).astype(np.uint8))
-    r = np.unique(np.concatenate([L[:3].ravel(), L[-3:].ravel(), L[:, :3].ravel(), L[:, -3:].ravel()]))
-    r = r[r > 0]
-    return None if len(r) == 0 else np.where(np.isin(L, r), 0, blue_mask).astype(blue_mask.dtype)
+def _sininen_rengas_reiasta(frame, blue_mask):
+    """Sininen rengas reikansa perusteella, kun muu sininen (pressu, tuoli, pelaaja) on renkaassa kiinni tai sita suurempi: ei-sininen alue, joka on ellipsi ja jonka sisalla
+    on punainen rengas. Ulkoreuna haetaan reiasta ulospain; kohdat, joissa muu sininen jatkaa rengasta, hylataan. Palauttaa (sin_ulko, sin_sisa, pun_ulko, pun_sisa) tai None."""
+    b = blue_mask > 0
+    H, W = b.shape
+    n, L, st, _ = cv2.connectedComponentsWithStats((~b).astype(np.uint8), connectivity=4)
+    suhde = RINGS_CM["sin_ulko"] / RINGS_CM["sin_sisa"]
+    for k in np.argsort(-st[:, 4]):
+        x, y, w, h, ala = st[k]
+        if k == 0 or ala < 3000 or x <= 2 or y <= 2 or x + w >= W - 2 or y + h >= H - 2:
+            continue
+        ks, _h = cv2.findContours((L == k).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        sisa = cv2.fitEllipse(max(ks, key=len))
+        if not 0.85 < ala / (np.pi / 4 * sisa[1][0] * sisa[1][1]) < 1.1:
+            continue
+        r_out, r_in = _punainen_rengas(frame, sisa)
+        if r_out is None:
+            continue
+        # Ulkoreuna sateittain: sateen t = 1 on sisaellipsilla, odotettu ulkoreuna kohdassa t = suhde
+        (cx, cy), (a, c), kulma = sisa
+        q, fi = np.radians(kulma), np.linspace(0, 2 * np.pi, 360, endpoint=False)
+        dx = a / 2 * np.cos(fi) * np.cos(q) - c / 2 * np.sin(fi) * np.sin(q)
+        dy = a / 2 * np.cos(fi) * np.sin(q) + c / 2 * np.sin(fi) * np.cos(q)
+        t = np.arange(1.0, 1.6 * suhde, 0.01)
+        X, Y = np.rint(cx + np.outer(dx, t)).astype(int), np.rint(cy + np.outer(dy, t)).astype(int)
+        M = b[np.clip(Y, 0, H - 1), np.clip(X, 0, W - 1)] & (X >= 0) & (Y >= 0) & (X < W) & (Y < H)
+        P = []
+        for i in range(len(fi)):
+            s = np.where(M[i])[0]
+            if len(s) == 0 or t[s[0]] > 1.0 + 0.5 * (suhde - 1.0):
+                continue
+            loppu = s[0] + int(np.argmax(~M[i, s[0]:])) if (~M[i, s[0]:]).any() else None
+            if loppu is not None and abs(t[loppu] - suhde) < 0.35 * (suhde - 1.0) + 0.1:
+                P.append((cx + dx[i] * t[loppu], cy + dy[i] * t[loppu]))
+        if len(P) < 180:
+            continue
+        return cv2.fitEllipse(np.array(P, np.float32)), sisa, r_out, r_in
+    return None
 
 
 def _punainen_rengas(frame, b_out):
@@ -1070,16 +1102,11 @@ def etsi_renkaat(frame):
     maskit = (("tavallinen", kp.create_blue_mask), ("haalea", sininen_matala_maski))
     for i_maski, (nimi, maski) in enumerate(maskit):
         bm = maski(frame)
+        r_out = None
         for _yritys in range(RENGAS_MUU_SININEN_N + 1 if _hallin_varahaut() else 1):
             b_out, b_in, _m, huom = _sininen_rengas(bm)
             if b_out is None:
-                bm_ = _ilman_reunan_sinista(bm) if _hallin_varahaut() else None      # suurin sininen oli pressu (Turku 1080p, 12/2026): rengas ei koskaan ulotu kuvan reunaan
-                if bm_ is None:
-                    break
-                bm = bm_
-                b_out, b_in, _m, huom = _sininen_rengas(bm)
-                if b_out is None:
-                    break
+                break
             r_out, r_in = _punainen_rengas(frame, b_out)
             if r_out is not None:
                 break
@@ -1088,6 +1115,11 @@ def etsi_renkaat(frame):
             pois = np.zeros(bm.shape, np.uint8)
             cv2.ellipse(pois, b_out, 255, -1)
             bm = cv2.bitwise_and(bm, cv2.bitwise_not(pois))
+        if _hallin_varahaut() and (b_out is None or r_out is None):
+            # Suurin sininen oli pressu tai se on kiinni renkaassa (Turku, 11-12/2026): haetaan rengas sen reiasta, jonka sisalla on punainen rengas.
+            reika = _sininen_rengas_reiasta(frame, maski(frame))
+            if reika is not None:
+                (b_out, b_in, r_out, r_in), huom = reika, None
         if b_out is None:
             syyt.append(f"{nimi} maski: sinista ei loytynyt saateittainkaan ({huom})")
             continue

@@ -8,7 +8,7 @@ Käyttöön ympäristömuuttujalla `NETTI_KIERRE_VERKKO=1` (Unraid: kontin asetu
 | `kierreverkko_paino.npz` | verkon painot, samat Hyvinkäälle ja Turkuun (vanhaa tiedostoa `kierreverkko_paino_matala.npz` ei enää käytetä, sen voi poistaa) |
 | `kulmaverkko.py` | verkon laskenta (NumPy), sama kuin `Netti_01_01`:ssä |
 | `netti_seuranta.py` | kytkentä: `kierto_laske`, `_paivita_kierre`, `_kauko_kierto_aloita` (törmäyksen jälkeiset ruudut pois) |
-| `kalibrointi_netti.py` | tyhjän hackin tunnistus sietää Turun jään sävyn, naarmut ja sumeat ruudut; pesän rengas löytyy, vaikka kuvassa on sininen pressu (treenipeli 7.12.2026: aiemmin kalibrointi epäonnistui eikä yhtään heittoa löytynyt). **Tämä on käytössä aina**, myös ilman muuttujaa |
+| `kalibrointi_netti.py` | tyhjän hackin tunnistus sietää Turun jään sävyn, naarmut ja sumeat ruudut; pesän rengas löytyy, vaikka kuvassa on sininen pressu tai renkaassa on kiinni jotain sinistä (treenipeli 7.12.2026: aiemmin kalibrointi epäonnistui eikä yhtään heittoa löytynyt). **Tämä on käytössä aina**, myös ilman muuttujaa |
 
 Jos verkko ei saa tulosta (liian vähän ruutuja, virhe), ohjelma käyttää nykyistä sapluunamittausta.
 
