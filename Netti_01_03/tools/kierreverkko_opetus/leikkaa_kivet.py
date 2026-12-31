@@ -23,9 +23,15 @@ def valmis_lataus(tunnus):
     return bool(re.search(r"100(\.0)?% of.* in |has already been downloaded", s)) and os.path.exists(os.path.join(ULOS, f"hd_{tunnus}.mp4"))
 
 
+def leikattu(x):
+    """Valmis, jos kiviä löytyi (tyhjä tulos yritetään kerran uudelleen: kalibrointi on voinut korjaantua ohjelman päivityksessä)."""
+    p = os.path.join(ULOS, f"leikkeet_{x}.txt")
+    return os.path.exists(p) and (os.path.getsize(p) > 100000 or os.path.exists(os.path.join(TILAP, x + ".tyhja")))
+
+
 def pelit():
     t = [os.path.basename(p)[3:-4] for p in glob.glob(os.path.join(ULOS, "hd_*.mp4"))]
-    return sorted((x for x in t if valmis_lataus(x) and not os.path.exists(os.path.join(ULOS, f"leikkeet_{x}.txt")) and not os.path.exists(os.path.join(TILAP, x + ".virhe"))), key=lambda x: os.path.getmtime(os.path.join(ULOS, f"hd_{x}.mp4")), reverse=True)
+    return sorted((x for x in t if valmis_lataus(x) and not leikattu(x) and not os.path.exists(os.path.join(TILAP, x + ".virhe"))), key=lambda x: os.path.getmtime(os.path.join(ULOS, f"hd_{x}.mp4")), reverse=True)
 
 
 def leikkaa(tunnus):
@@ -83,14 +89,17 @@ def leikkaa(tunnus):
 
 def main():
     os.makedirs(TILAP, exist_ok=True); tyhja = 0
-    while tyhja < 60:                               # lopettaa, kun uusia valmiita latauksia ei ole tullut tuntiin
+    while tyhja < 240:                              # lopettaa, kun uusia valmiita latauksia ei ole tullut neljään tuntiin
         q = pelit()
         if not q:
             tyhja += 1; time.sleep(60); continue
         tyhja = 0; print(time.strftime("%H:%M:%S"), "aloitetaan", q[0], f"(jonossa {len(q)})", flush=True)
         if subprocess.run([sys.executable, os.path.abspath(__file__), "--peli", q[0]]).returncode != 0:
             open(os.path.join(TILAP, q[0] + ".virhe"), "w").close(); print("  epäonnistui, siirrytään seuraavaan", flush=True)
-    print("ei uusia pelejä tuntiin: lopetetaan", flush=True)
+        p = os.path.join(ULOS, f"leikkeet_{q[0]}.txt")
+        if os.path.exists(p) and os.path.getsize(p) <= 100000:
+            open(os.path.join(TILAP, q[0] + ".tyhja"), "w").close(); print("  kiviä ei löytynyt", flush=True)
+    print("ei uusia pelejä neljään tuntiin: lopetetaan", flush=True)
 
 
 if __name__ == "__main__":
