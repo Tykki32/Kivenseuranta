@@ -1045,6 +1045,14 @@ def _sininen_rengas(blue_mask):
     return b_out, b_in, alkup_mask, f"sininen rengas katki maskissa (yli {RENGAS_SULKEMISET_PX[-1]} px rako): haettiin saateittain, {syy}"
 
 
+def _ilman_reunan_sinista(blue_mask):
+    """Maski ilman kuvan reunaan ulottuvia sinisia alueita (pressu, seina) tai None, ellei niita ole. (Hakukuva on kierretty: videon ylareuna on sen vasen reuna.)"""
+    n, L = cv2.connectedComponents((blue_mask > 0).astype(np.uint8))
+    r = np.unique(np.concatenate([L[:3].ravel(), L[-3:].ravel(), L[:, :3].ravel(), L[:, -3:].ravel()]))
+    r = r[r > 0]
+    return None if len(r) == 0 else np.where(np.isin(L, r), 0, blue_mask).astype(blue_mask.dtype)
+
+
 def _punainen_rengas(frame, b_out):
     inside = np.zeros(frame.shape[:2], np.uint8)
     cv2.ellipse(inside, b_out, 255, -1)
@@ -1065,7 +1073,13 @@ def etsi_renkaat(frame):
         for _yritys in range(RENGAS_MUU_SININEN_N + 1 if _hallin_varahaut() else 1):
             b_out, b_in, _m, huom = _sininen_rengas(bm)
             if b_out is None:
-                break
+                bm_ = _ilman_reunan_sinista(bm) if _hallin_varahaut() else None      # suurin sininen oli pressu (Turku 1080p, 12/2026): rengas ei koskaan ulotu kuvan reunaan
+                if bm_ is None:
+                    break
+                bm = bm_
+                b_out, b_in, _m, huom = _sininen_rengas(bm)
+                if b_out is None:
+                    break
             r_out, r_in = _punainen_rengas(frame, b_out)
             if r_out is not None:
                 break

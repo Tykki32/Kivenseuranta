@@ -62,8 +62,12 @@ def kannet(kuvat, vari, koko=(33.0, 24.0)):
 
 
 def _tasoita(t, x, ok):
-    """Robusti paikallinen suora (0,3 s hajonta): kannen rata ilman ruutukohtaista kohinaa, aukot täytetään."""
-    T, Z, y = t[ok], x[ok], np.empty(len(t))
+    """Kannen rata ilman ruutukohtaista kohinaa, aukot täytetään: robusti polynomi koko ikkunaan + jäännöksen robusti paikallinen suora (0,3 s hajonta).
+    Ilman polynomia paikallisen suoran vakautus loiventaa radan ikkunan päissä, ja leike liukuu nopean kiven päältä (heittopäässä jopa 40 px)."""
+    T, Z, y = t[ok], x[ok], np.empty(len(t)); u = np.polynomial.Polynomial; w = np.ones(len(T)); aste = min(3, max(1, len(T) // 6)) if len(T) > 3 else 1
+    for _ in range(6):
+        k = u.fit(T, Z, aste, w=w); r = Z - k(T); w = 1.0 / np.maximum(1.0, np.abs(r) / (2.0 * (1.5 * np.median(np.abs(r)) + 0.5)))
+    trendi = k(np.clip(t, T.min(), T.max())) + k.deriv()(np.clip(t, T.min(), T.max())) * (t - np.clip(t, T.min(), T.max())); Z = Z - k(T)
     for i, ti in enumerate(t):
         w = np.exp(-0.5 * ((T - ti) / 0.3) ** 2) + 1e-6; ww = w.copy()
         for _ in range(4):
@@ -71,7 +75,7 @@ def _tasoita(t, x, ok):
             b = (ww * (T - ti - m) * (Z - z)).sum() / W / ((ww * (T - ti - m) ** 2).sum() / W + 0.02); a = z - b * m; r = Z - (a + b * (T - ti))
             s = 1.5 * np.median(np.abs(r[w > 0.2])) if (w > 0.2).sum() > 3 else 2.0; ww = w / np.maximum(1.0, np.abs(r) / (1.5 * s + 0.8))
         y[i] = a
-    return y
+    return y + trendi
 
 
 def _leikkeet_matala(cam, vari, t, X, Y, hav):
