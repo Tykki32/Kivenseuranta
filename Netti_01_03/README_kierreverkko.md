@@ -124,6 +124,8 @@ Hyvinkään luvut on laskettu kaukopäästä heittopäähän kuten ennenkin; hei
 | + kaksi peliä lisää | 20 % | 7,6 | 55 |
 | + yhdeksän Hyvinkään peliä | 20 % | 7,2 | 55 |
 
+* **31.12. illan opetuskierrokset eivät parantaneet kulmaverkkoa**, joten se on sama kuin aiemmin. Kokeiltiin vaihemallia (käsi / välivaihe / vapaa, `opeta5.py`) sekä viittä uutta peliä ja sinisiä kiviä. Tyypillinen ero (varmat heitot, nykyinen ->
+  uusin): treenipeli 7.12. 1,9 -> 2,1, `Nru4oxJjcR4` 4,2 -> 4,6, Kalmari - Sinnemäki 5,5 -> 4,9, Hyvinkää 06 2,8 -> 2,9, 02 4,5 -> 5,0, 09 3,8 -> 3,9 astetta/s.
 * Eivät muuttaneet tulosta mitattavasti: kuvan kierron poisto, värin arvonta, kirkkauden ja kontrastin tasaus sekä Kalmari - Sinnemäen lisääminen opetukseen (viimeinen kierros).
 * **Epävarmuus:** Turun heittopään toteutunut hajonta on 0,8 (1080p) ja 1,2 (720p) kertaa laskettu; kerroin `LAHI_SD_MATALA` on 1,1.
 
