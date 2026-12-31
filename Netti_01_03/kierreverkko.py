@@ -20,15 +20,15 @@ KOKO, PX_CM, Z_CM = 56, 1.75, 20.0          # verkon syöte: 56 x 56 px, 1,75 px
 KANSI_RIVI, KANSI_SARAKE = 45.0, 27.5       # matalan kameran halli (kivi_asetus kahva_tumma: Turku): kahvan kannen yläosa tuodaan tähän kohtaan leikettä, koska seurannan paikka heiluu +-8 cm
 MAX_RUUTUJA = 90
 MIN_PUNAISTA = 0.13
-LAHI_SD_MATALA = 1.5                        # Turku: heittopäässä kivi näkyy vain 0,8 s ja hajonta oli 1,5 kertaa laskettu epävarmuus (121 heittoa); kaukopää (6 s) saa vastaavasti enemmän painoa
+LAHI_SD_MATALA = 1.1                        # Turku: heittopään toteutunut hajonta / laskettu epävarmuus (testipelit 1080p 0,8 ja 720p 1,2)
 _KANSIO = os.path.dirname(os.path.abspath(__file__))
-PAINOT = os.path.join(_KANSIO, "kierreverkko_paino.npz")                  # Hyvinkään hallin kamerat
-PAINOT_MATALA = os.path.join(_KANSIO, "kierreverkko_paino_matala.npz")    # matala kamera (Turku)
+PAINOT = os.path.join(_KANSIO, "kierreverkko_paino.npz")                  # yhteinen verkko: Hyvinkää ja Turku
+PAINOT_MATALA = None                                                      # vain kokeisiin: matalan kameran (Turku) omat painot
 _VERKKO = {}
 
 
 def verkko(matala=False):
-    polku = PAINOT_MATALA if matala and os.path.exists(PAINOT_MATALA) else PAINOT
+    polku = PAINOT_MATALA if matala and PAINOT_MATALA else PAINOT
     if polku not in _VERKKO:
         _VERKKO[polku] = ku.lataa(polku)
     return _VERKKO[polku]

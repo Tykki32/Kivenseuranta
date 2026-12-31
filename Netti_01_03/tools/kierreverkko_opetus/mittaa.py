@@ -1,7 +1,15 @@
 """Heittokohtaiset omegat verkolla molemmista päistä erikseen (ei tietoa päiden välillä) + vertailu CSV:n nykykoodiin."""
 import pickle,numpy as np,pandas as pd,rata2 as r2,kulmaverkko as kv,opeta as op,os,sys
 C=.022
-def lataa(nimi): return pickle.load(open(f'keruu/{nimi}.pkl','rb'))
+def lataa(nimi):
+    """keruu/<nimi>.pkl tai palvelimella leikattu tuodut/<id>.npz (nimi = Turku_<id>)"""
+    import os,json
+    p=f'keruu/{nimi}.pkl'; q=f"tuodut/{nimi.replace('Turku_','',1)}.npz"
+    if not os.path.exists(p) and os.path.exists(q):
+        d=np.load(q,allow_pickle=False); m=json.loads(bytes(d['meta']).decode()); L=[]
+        for k,s in enumerate(m['sarjat']): A=d[f'A{k}']; L.append(dict(s,t=A[:,0],f=A[:,1].astype(int),X=A[:,2],Y=A[:,3],ulk=A[:,4],kuvat=d[f'K{k}']))
+        return dict(video=m['tunnus'],kansio='palvelin',fps=m['fps'],leikkeet=L,heitot={h['tunnus']:h for h in m['heitot']},valmis=True)
+    return pickle.load(open(p,'rb'))
 def jarjesta(d):
     """yhdista lähi- ja kaukosarjat heittoihin: lähisarja h, kaukosarja saman värin hog2-ajalla"""
     H=list(d['heitot'].values()); fps=d['fps']; out=[]

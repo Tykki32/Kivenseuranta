@@ -18,15 +18,9 @@ def kannet(K,vari,koko=(33.,24.)):
         r=(L==b[1]); cr=np.cumsum(r.sum(1)); j=int(np.searchsorted(cr,Ay)); y=j-(cr[j]-Ay)/max(r[j].sum(),1); xs=np.where(r[max(0,j-6):j+6].any(0))[0]; out[i]=((xs.min()+xs.max())/2,y)
     return out
 def tasoita(t,x,ok,jaksot=2.0):
-    """robusti tasoitus: paikallinen suora 0,6 s ikkunassa (Huber), aukot interpoloidaan."""
-    y=np.empty(len(t)); T=t[ok]; Z=x[ok]
-    if len(T)<4: return np.full(len(t),np.nan)
-    for i,ti in enumerate(t):
-        w=np.exp(-.5*((T-ti)/.3)**2)+1e-6; ww=w.copy()
-        for _ in range(4):
-            W=ww.sum(); m=(ww*(T-ti)).sum()/W; z=(ww*Z).sum()/W; sxx=(ww*(T-ti-m)**2).sum()/W+.02; b=(ww*(T-ti-m)*(Z-z)).sum()/W/sxx; a=z-b*m; r=Z-(a+b*(T-ti)); s=1.5*np.median(np.abs(r[w>.2])) if (w>.2).sum()>3 else 2.; ww=w/np.maximum(1,np.abs(r)/(1.5*s+.8))
-        y[i]=a
-    return y
+    """Sama kuin kierreverkko._tasoita (polynomi + jäännöksen paikallinen suora)."""
+    import sys; sys.path.append('/home/claude/tyo/app'); import kierreverkko as KV
+    return KV._tasoita(t,x,ok) if ok.sum()>=4 else np.full(len(t),np.nan)
 def keskita(s,rivi=54.,sarake=39.5):
     """112 px -> 80 px niin, että kansi on kohdassa (sarake, rivi). Palauttaa (kuvat, onnistuneiden osuus)."""
     K=s['kuvat']; t=s['t']; P=kannet(K,s['vari']); ok=np.isfinite(P[:,0]); mx=-s['X']*1.75; my=s['Y']*1.75     # leikkeen keskipiste maassa (px, sarake/rivi-suunta)

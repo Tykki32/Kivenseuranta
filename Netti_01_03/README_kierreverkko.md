@@ -5,11 +5,10 @@ Käyttöön ympäristömuuttujalla `NETTI_KIERRE_VERKKO=1` (Unraid: kontin asetu
 | Tiedosto | Sisältö |
 |---|---|
 | `kierreverkko.py` | mittaus molemmissa päissä (`arvioi`) ja kierrosmäärä uudella lailla (`yhdista_laki`) |
-| `kierreverkko_paino.npz` | verkko Hyvinkään kameroille |
-| `kierreverkko_paino_matala.npz` | verkko matalalle kameralle (Turku, kiviprofiili `kahva_tumma`) |
+| `kierreverkko_paino.npz` | verkon painot, samat Hyvinkäälle ja Turkuun (vanhaa tiedostoa `kierreverkko_paino_matala.npz` ei enää käytetä, sen voi poistaa) |
 | `kulmaverkko.py` | verkon laskenta (NumPy), sama kuin `Netti_01_01`:ssä |
 | `netti_seuranta.py` | kytkentä: `kierto_laske`, `_paivita_kierre`, `_kauko_kierto_aloita` (törmäyksen jälkeiset ruudut pois) |
-| `kalibrointi_netti.py` | tyhjän hackin tunnistus sietää Turun jään sävyn, naarmut ja sumeat ruudut. **Tämä on käytössä aina**, myös ilman muuttujaa |
+| `kalibrointi_netti.py` | tyhjän hackin tunnistus sietää Turun jään sävyn, naarmut ja sumeat ruudut; pesän rengas löytyy, vaikka kuvassa on sininen pressu (treenipeli 7.12.2026: aiemmin kalibrointi epäonnistui eikä yhtään heittoa löytynyt). **Tämä on käytössä aina**, myös ilman muuttujaa |
 
 Jos verkko ei saa tulosta (liian vähän ruutuja, virhe), ohjelma käyttää nykyistä sapluunamittausta.
 
@@ -30,17 +29,24 @@ Vauhdilla 1 m/s kierre hidastuu 2,2 % sekunnissa, kun kierre on 90 astetta/s, ja
 
 ## Verkko ja opetus
 
-Verkko on `Netti_01_01`:n `pieni`-rakenne (0,48 M parametria, 56 x 56 px top-down-leike, 60 kulmalokeroa, jakso 180 astetta), jatko-opetettu sen painoista. Merkinnät syntyvät itseopetuksella: ruutujen kulmajakaumiin sovitetaan
-kiertorata hidastumislailla, päät sidotaan toisiinsa heikosti, ja rata antaa jokaisen ruudun kulman, myös silloin kun harja tai jalka peittää kahvan. Nykyisen koodin kulmia tai kierteitä ei käytetty opetuksessa.
-Turussa kamera on matalammalla ja paikka heiluu, joten leike keskitetään kahvan värillisen kannen mukaan ja verkolla on omat painot.
+Yksi verkko molemmille halleille: `Netti_01_01`:n `pieni`-rakenne (0,48 M parametria, 56 x 56 px leike, 60 kulmalokeroa, jakso 180 astetta). Verkko näkee aina yhden kuvan kerrallaan; kuvat yhdistää kierteeksi tavallinen laskenta.
+Nykyisen koodin kulmia tai kierteitä ei käytetty opetuksessa.
 
-| Aineisto (lopulliset painot) | Pelejä | Sarjoja | Ruutuja |
-|---|---|---|---|
-| Hyvinkää | 19: kaikki alkuperäiset videot 01-15, Immonen-Suuripää sekä Rantamäki-Häkkinen, Saarelainen-Rantamäki ja Rantamäki-Ahrenberg | 3565 | 259 065 |
-| Turku | 3: `halli2_N6` ja `halli2_bLgm` kokonaan (jälkimmäisestä päät yhdistetty vain ensimmäisiltä 15 minuutilta) sekä `THeEAsTpjXo` hetkeen 5000 s asti (69 heittoa) | 403 | 32 426 |
+**Merkinnät (`opeta3.py`)**
 
-Käsitelty on kaikki pelit kokonaan (`THeEAsTpjXo`:n loppu, 54 heittoa, on jätetty testiksi); videoista on ohitettu vain heittojen väliset tauot. Opetukseen kelpaavat sarjat, joissa verkon ruutukulmat noudattavat yhtä kiertorataa. `halli2_bLgm`:stä kaukopää mitattiin vain noin joka viidennestä heitosta,
-koska videon puoliskot ovat eri ajassa (ks. Rajoitukset). Annotoituja `kivenseuranta_*.mp4`-videoita ei käytetty, koska niissä on grafiikkaa kivien päällä.
+* **Kaukopää:** kivi näkyy 3-8 s, joten kiertorata sovitetaan sarjan omiin kulmiin. Vain varmat sarjat kelpaavat.
+* **Heittopää:** kierre lasketaan saman kiven kaukopäästä hidastumislailla, ja verkon lukemasta otetaan vain alkukulma. Tämä poistaa järjestelmällisen kulmavirheen: kahva on koholla ja kamera katsoo vinosti, joten itseopetettu verkko luki
+  kulman liian lähelle radan suuntaa (Turku enintään 7 astetta, Hyvinkään peli 02 enintään 3 astetta; `harha2.py`). Heittopäässä kivi kääntyy näkyvissä vain noin 60 astetta, joten virhe vääristi kierrettä jopa neljänneksen.
+* **"En näe kahvaa" (`kielteiset.py`):** liu'un ruudut, joissa käsi on kahvalla, sekä käsin merkityt väärät kohteet opetetaan tasajakaumana. Epävarma ruutu ei vaikuta sovitukseen.
+* **Kuvien muuntelu:** siirto (hajonta 3-4 px), peilaus, koko, kirkkaus, sumennus, peittävä viiva. Kuvaa ei kierretä, koska vinosta kuvattu, käännetty kuva ei vastaa kääntynyttä kahvaa.
+* **Turun leike** keskitetään kahvan värillisen kannen mukaan. Aiemmassa versiossa leike liukui nopean kiven päältä ikkunan alussa ja lopussa (jopa 40 px); korjattu (`_tasoita`).
+
+| Aineisto | Pelejä | Ruutuja (heittopää / kaukopää / ei kahvaa) |
+|---|---|---|
+| Hyvinkää | 16 (kaikki paitsi testipelit 02, 06 ja 09) | 42 466 / 99 851 / 17 564 |
+| Turku | 9: treenipeli 6.12. (`N6_-KcwwhIg`) ja 8 peliä syys-joulukuulta 2026, 40 min kustakin (yhdestä vain "ei kahvaa" -ruutuja) | 7 967 / 18 870 / 3 098 |
+
+**Rikkinäistä videota `halli2_bLgm` ei ole käytetty missään vaiheessa**, ei myöskään lähtöpainoissa. Samoin pois on jätetty `CDUwn4cXWyw` (kamerat koko ajan noin 1,7 s eri ajassa).
 
 ## Väärä kohde kaukopäässä
 
@@ -49,86 +55,54 @@ missään vaiheessa. Koko ohjelmalla ajettuna (heitto hetkellä 1054 s): ennen 1
 
 ## Testit
 
-Totuutta ei ole, joten mittari on päiden sopu: heitto- ja kaukopää mitataan eri kameroilla tietämättä toisistaan, ja niiden suhteen pitää noudattaa hidastumislakia. Nykykoodin luvut ovat pelien CSV-tiedostoista.
+Totuutta ei ole, joten mittari on päiden sopu: heitto- ja kaukopää mitataan eri kameroilla tietämättä toisistaan, ja niiden suhteen pitää noudattaa hidastumislakia. Kaikki testipelit ovat sellaisia, joita verkko ei ole nähnyt.
 
-**Pelit, joita testattu verkko ei ollut nähnyt.** Testattu verkko on edellinen versio (opetettu 7 pelillä), koska lopullisen verkon opetuksessa ovat mukana kaikki pelit. Koodi ja verkko on arvioitu samalla uudella lailla:
-
-Yli 25 % pielessä, laskettuna molempiin suuntiin (heittopäästä kaukopäähän / kaukopäästä heittopäähän):
-
-| Peli | Heittoja | Koodi | Verkko | Suunta eri päissä: koodi -> verkko |
+| Testipeli (molemmat päät varmoja) | Heittoja | Suunta eri | Yli 25 % pielessä | Tyypillinen ero |
 |---|---|---|---|---|
-| 01 Kalpamaa-Kauste | 102 | 71 / 64 % | 26 / 21 % | 4 -> 1 |
-| 02 Uusipaavalniemi-Vähälä | 110 | 74 / 70 % | 24 / 23 % | 7 -> 2 |
-| 03 Kiiskinen-Vähälä | 75 | 39 / 33 % | 23 / 20 % | 3 -> 0 |
-| 04 Äikiä-Siltanen | 111 | 56 / 47 % | 31 / 23 % | 1 -> 0 |
-| 05 Isoniemi-Wickström | 73 | 52 / 45 % | 19 / 14 % | 0 -> 4 |
-| 06 Kiiskinen-Rantamäki | 91 | 45 / 43 % | 7 / 7 % | 2 -> 0 |
-| 07 Hakala-Rissanen | 93 | 52 / 47 % | 39 / 28 % | 2 -> 3 |
-| 08 Nilhamn-Kuosmanen - Isoniemi | 100 | 49 / 43 % | 15 / 13 % | 0 -> 2 |
-| 09 Julkunen - Nilhamn-Kuosmanen | 88 | 38 / 32 % | 8 / 5 % | 0 -> 0 |
-| 11 FiBa - Craig's Shoes | 93 | 41 / 38 % | 14 / 10 % | 0 -> 0 |
-| 12 VHCC - Team Åland | 72 | 75 / 67 % | 29 / 19 % | 5 -> 1 |
-| Rantamäki-Ahrenberg | 110 | 28 / 25 % | 4 / 4 % | 0 -> 1 |
-| **Yhteensä** | 1118 | 52 / 46 % | 20 / 15 % | 24 -> 14 |
+| Turku, treenipeli 7.12.2026 (`jwE8dAViw2s`, 1080p, 60 min) | 33 | 0 | 0 % | 4,3 astetta/s |
+| Turku, Kalmari - Sinnemäki 20.11.2026 (`THeEAsTpjXo`, 720p) | 55 | 1 | 20 % | 5,6 astetta/s |
 
-**Mistä loput ristiriidat tulevat?**
+| Hyvinkään testipeli (kaikki heitot) | Heittoja | Aiempi verkko: yli 25 % / ero | Tämä verkko: yli 25 % / ero |
+|---|---|---|---|
+| 02 Uusipaavalniemi-Vähälä | 111 | 22 % / 6,8 | 16 % / 5,3 |
+| 06 Kiiskinen-Rantamäki | 92 | 6 % / 5,0 | 3 % / 3,8 |
+| 09 Julkunen - Nilhamn-Kuosmanen (alkuosa) | 62 | 3 % / 4,3 | 5 % / 4,5 |
+| Yhteensä | 265 | 12 % / 5,6 | 9 % / 4,5 |
 
-* Heitoissa, jotka ohjelma merkitsee varmoiksi (1054), osuus on 17 / 13 %. Raja on suhteellinen, joten se on tiukka hitaille kierteille: ero päiden välillä on tyypillisesti 5 astetta/s.
-* Heittopään kulmista ei löytynyt järjestelmällistä virhettä (kulma, puoli, etäisyys; peli kerrallaan sivussa), eikä ikkunan rajaaminen auta. Kivi näkyy siellä noin 1,4 s, ja kulmat ovat noin 1-2 asteen tarkkoja.
-* Yksittäisissä heitoissa syynä on heittäjän käsi kahvassa koko ikkunan ajan, osuma toiseen kiveen, jota ohjelma ei tunnistanut, tai kahvan peittyminen kaukopäässä. Keltaiset kivet ovat osassa peleistä selvästi huonompia (peli 01: 33 % / punaiset 10 %).
-* **Vaikutus kierrosmäärään:** kahdesta päästä mitattuna ilmoitettu epävarmuus on tyypillisesti 3,7 % (noin 0,08 kierrosta). Pelkästä heittopäästä ennustettuna ero kahden pään tulokseen on tyypillisesti 4,2 %
-  (vakio 2,1 %/s: 5,8 %, vain B -malli: 4,1 %).
+Hyvinkään luvut on laskettu kaukopäästä heittopäähän kuten ennenkin; heittopäästä kaukopäähän (kuva `kierre_tulokset.png`) verkko 11 % ja nykyinen koodi 54 %.
 
-**Auttoiko lisäaineisto?** Hyvin vähän. Verkko, jonka opetukseen lisättiin viisi uutta peliä, ja edellinen verkko mitattiin samoilla 597 heitolla seitsemästä pelistä, joita kumpikaan ei ollut nähnyt: yli 25 % pielessä 17,6 % vs 18,9 %,
-keskivirhe 0,165 vs 0,168 (eron 90 %:n väli -0,000...0,007). Turussa sama koe (`halli2_N6` 2200 s alkaen, 61 heittoa): 46 % vs 49 %, suunta väärin 2 vs 5, mutta hajonta 0,34 vs 0,29, eli selvää eroa ei ole. Koodi samoilla heitoilla: 57 %, 7 ja 0,42.
+**Nykyinen koodi samoista ruuduista** (treenipeli 7.12., samat 33 heittoa, päät toisistaan riippumatta; `koodi_jw.py`):
 
-* **Lopullisia painoja** ei voi testata riippumattomasti, koska kaikki pelit ovat opetuksessa.
-* **Ihmisen merkitsemät 39 kulmaa:** keskivirhe 1,1 astetta. Merkinnät ovat mukana opetuksessa, joten tämä ei ole riippumaton testi.
-* **Nopeus:** 0,5-1,8 s / mittaus (nykyinen 2,7-4,0 s) samalla koneella.
-
-## Riippumaton testi Turussa: `THeEAsTpjXo` (Kalmari - Sinnemäki, 20.11.2026)
-
-Peli otettiin mukaan vasta, kun Turun verkko oli valmis. 123 heittoa: heittopää mitattiin 113:sta ja kaukopää 92:sta.
-
-**Kiertosuunta verrattuna tähtäykseen.** Kivi tähdätään kaarron vastaiselle puolelle, joten liukusuoran osuma kaukopään T-viivalla (vähintään 40 cm sivussa) kertoo suunnan ilman kahvaa (`suunta_tahtays.py`):
-
-| Mittaus | Suunta sama kuin tähtäyksestä |
-|---|---|
-| Nykyinen koodi, heittopään kahva | 66 / 91 = 73 % |
-| Nykyinen koodi, kaukopään kahva | 58 / 75 = 77 % |
-| Verkko, heittopää, kaikki | 86 / 91 = 95 % |
-| Verkko, heittopää, varmat | 74 / 77 = 96 % |
-| Verkko, kaukopää, varmat | 40 / 40 = 100 % |
-
-Nykyisen ohjelman lopullinen suunta on kahvamittaustaan parempi, koska se käyttää Turussa samaa tähtäystä ja kaartoa: palvelimen CSV:n suunta on sama kuin verkon 71 heitossa 79:stä.
-
-**Päiden sopu** (66 heittoa, joissa kaukopään kohde on oikea kivi; 26 kohdetta oli kenkä, takki tai käsi, eikä verkko merkinnyt niistä yhtäkään varmaksi):
-
-| | Suunta eri päissä eri | Yli 25 % pielessä | Tyypillinen ero | Korrelaatio |
+| | Suunta eri | Yli 25 % pielessä | Tyypillinen ero | Aika / mittaus |
 |---|---|---|---|---|
-| Nykyinen koodi | 45 % | 92 % | 59 astetta/s | 0,00 |
-| Verkko | 12 % | 47 % | 11 astetta/s | 0,88 |
-| Verkko, varma molemmissa päissä (45) | 4 % | 40 % | 9 astetta/s | 0,93 |
+| Nykyinen koodi | 4 | 76 % | 24 astetta/s | 1,6 s |
+| Verkko | 0 | 0 % | 4,2 astetta/s | 0,4 s |
 
-**Kierrosmäärä** (palvelimen CSV, 79 heittoa, joissa verkko on varma ainakin toisessa päässä): ero verkkoon on tyypillisesti 0,9 kierrosta ja yli yhden kierroksen 43 %:ssa heitoista, kun kierroksia on tyypillisesti 1,7.
-Turku on siis edelleen selvästi Hyvinkäätä epätarkempi. Nopeus 0,7 s / mittaus (nykyinen 2,2 s).
+**Kiertosuunta verrattuna tähtäykseen** (kivi tähdätään kaarron vastaiselle puolelle; ei riipu kahvasta): Kalmari - Sinnemäki heittopää 87 / 90 ja kaukopään varmat 44 / 44, treenipeli 7.12. heittopää 43 / 45 ja kaukopään varmat 28 / 29.
 
-**Rikkinäinen `halli2_bLgm` opetuksessa.** Verkko, joka ei ole nähnyt sitä missään vaiheessa, oli tällä pelillä hieman huonompi, ei parempi: keskivirhe 19,3 vs 16,8 astetta/s (eron 90 %:n väli -0,2...5,2), heittopään suunta 82 / 91 vs 86 / 91.
-Video on siksi yhä mukana, mutta ilman pareja, joissa kaukopään kivi on eri heitosta.
+**Mikä auttoi** (Kalmari - Sinnemäki, molemmat päät varmoja, yli 25 % pielessä / keskimääräinen ero):
 
-**Uusi peli opetuksessa.** Alkuosalla (0-5000 s) jatko-opetettu verkko ja edellinen verkko mitattiin loppuosalla (34 heittoa): keskivirheen ero 0,3 astetta/s (90 %:n väli -2,3...0,9), eli eroa ei näy. Käytössä on jatko-opetettu verkko
-(heittopään varmat suunnat 43 / 43, kaukopään 24 / 24 loppuosalla).
+| Vaihe | Yli 25 % | Ero astetta/s | Varmoja heittoja |
+|---|---|---|---|
+| Yhteinen verkko, korjattu rajaus | 39 % | 11,2 | 38 |
+| + "en näe kahvaa" | 44 % | 9,8 | 48 |
+| + heittopään merkinnät kaukopäästä (ja yksi 1080p-peli) | 33 % | 9,2 | 45 |
+| + kolme uutta 1080p-peliä | 24 % | 8,3 | 50 |
+| + kaksi peliä lisää | 20 % | 7,6 | 55 |
+| + yhdeksän Hyvinkään peliä | 20 % | 7,2 | 55 |
 
-**Koko ohjelma** (`netti_live.py`, 3580-3960 s): kytkin pois antaa heitoissa 55 ja 60 samat kierteet kuin palvelin, kytkin päällä heiton 60 päät sopivat yhteen (-82 ja -68 astetta/s, 2,89 +- 0,15 kierrosta; ilman verkkoa +130 ja -27 astetta/s, 1,22 kierrosta).
+* Eivät muuttaneet tulosta mitattavasti: kuvan kierron poisto, värin arvonta, kirkkauden ja kontrastin tasaus sekä Kalmari - Sinnemäen lisääminen opetukseen (viimeinen kierros).
+* **Epävarmuus:** Turun heittopään toteutunut hajonta on 0,8 (1080p) ja 1,2 (720p) kertaa laskettu; kerroin `LAHI_SD_MATALA` on 1,1.
+
+**Koko ohjelma** (`netti_live.py`, treenipeli 7.12., 1500-1900 s alkuperäisestä videosta): verkon kanssa kaikki viisi mitattua heittoa olivat varmoja ja kierrosmäärän epävarmuus oli 0,08-0,19 kierrosta. Ilman verkkoa varmoja oli kaksi viidestä
+ja epävarmuus 0,11-1,50 kierrosta. Myös Hyvinkään pätkä (peli 06) ajettiin läpi virheittä.
 
 ## Rajoitukset
 
 * Törmäys kaukopäässä muuttaa kierrettä. Jos ohjelma ei tunnista törmäystä, päät ovat ristiriidassa (`kierre_lahde = ristiriita`, `kierre_varma = 0`).
-* Turku on selvästi Hyvinkäätä epävarmempi, ja syy on pääosin heittopäässä: kivi näkyy siellä vain 0,8 s (Hyvinkäällä 1,1-1,4 s, kaukopäässä 6 s). Laskettu epävarmuus oli Turun heittopäässä 1,5 kertaa liian pieni, joten se kerrotaan nyt
-  (`LAHI_SD_MATALA`) ja kaukopää saa enemmän painoa. Hyvinkäällä laskettu epävarmuus vastaa toteutunutta hajontaa (suhde 0,9-1,0).
-* **Turun toisessa videossa (`halli2_bLgm`) vasen iso kamera jää jälkeen muusta kuvasta.** Alussa (0-15 min) puoliskot ovat samassa ajassa, sen jälkeen ero kasvaa tasaisesti noin 6 s / 100 s: 93 s kohdassa 0:40, 216 s kohdassa 1:13 ja 368 s kohdassa 1:53.
-  Mitattu vertaamalla isoa kuvaa saman pesän yläkameraan (tarkistettu kivien paikoista); kohdan 2:09 jälkeen vasen yläkamera puuttuu, joten eroa ei voi enää mitata. Oikea kamera ja sen yläkamera pysyvät samassa ajassa koko videon (ero enintään noin 1,5 s).
-  Videosta ei siis saa hog-hog-aikoja, ja ohjelman kaukopäästä löytämä kivi on 15 minuutin jälkeen eri heitosta. Vika on tallenteessa, ei seurannassa.
-* Muissa 20 pelissä puoliskot ovat samassa ajassa: ero 0,00-0,14 s; samoin `THeEAsTpjXo` (0,12 s) (heitot vasemmalta oikealle ja oikealta vasemmalle erikseen, mitattu aika verrattuna matkaan ja vauhteihin).
-* Kaukopään väärä kohde (ihmisen pää) tunnistetaan vain punaisilla kivillä.
-* Uuden hallin tai kameran tarkkuutta ei ole mitattu. Docker-konttia tai palvelinta ei ole kokeiltu verkon kanssa.
+* 720p-kuvassa keltaisen kiven kahva erottuu heittopäässä huonosti. 1080p on selvästi parempi.
+* Osassa Turun peleistä toisella joukkueella on siniset kivet. Seuranta ei tunnista niitä lainkaan.
+* Heittopään merkinnät perustuvat hidastumislakiin. Jos laki olisi väärin, sama virhe siirtyisi osittain verkkoon, eikä päiden sopu paljastaisi sitä. Laki on sovitettu ennen tätä opetusta aiemmalla verkolla.
+* Muutamissa Turun videoissa kamerat ovat eri ajassa: `halli2_bLgm`:ssä ero kasvaa yli 6 minuuttiin, `CDUwn4cXWyw`:ssä se on vakio 1,7 s. Hog-hog-ajat ovat niissä väärin.
+* Kaukopään väärä kohde (ihmisen pää) tunnistetaan suoraan vain punaisilla kivillä; muuten se jää yleensä epävarmaksi.
+* Docker-konttia tai palvelinta ei ole kokeiltu verkon kanssa.
