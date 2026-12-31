@@ -89,8 +89,8 @@ def tallenna(polku, arch, P, blocks=2, kierrot=None):
     np.savez_compressed(polku, arch=arch, blocks=blocks, **lisa, **{k: np.asarray(v, np.float32) for k, v in P.items()})
 
 
-def etenemista(malli, x):
-    """Verkon läpivienti: x (B, 56, 56, 3) float32 [-0,5 ... 0,5] -> softmax (B, 60)."""
+def piirteet(malli, x):
+    """Verkon toiseksi viimeinen kerros: x (B, 56, 56, 3) float32 [-0,5 ... 0,5] -> (B, D)."""
     P = malli["P"]
     if malli["arch"] == "pieni":
         for nimi in ("c1a", "c1b", "c2a", "c2b", "c3a", "c3b"):
@@ -106,11 +106,22 @@ def etenemista(malli, x):
                 h = _relu(_konv(x, P[f"s{s}_b{b}_c1/w"], P[f"s{s}_b{b}_c1/b"]))
                 x = _relu(x + _konv(h, P[f"s{s}_b{b}_c2/w"], P[f"s{s}_b{b}_c2/b"]))
             s += 1
-    x = _relu(x.reshape(len(x), -1) @ P["d1/w"] + P["d1/b"])
-    z = x @ P["d2/w"] + P["d2/b"]
+    return _relu(x.reshape(len(x), -1) @ P["d1/w"] + P["d1/b"])
+
+
+def etenemista(malli, x):
+    """Verkon läpivienti: x (B, 56, 56, 3) float32 [-0,5 ... 0,5] -> softmax (B, 60)."""
+    P = malli["P"]
+    z = piirteet(malli, x) @ P["d2/w"] + P["d2/b"]
     z = z - z.max(axis=1, keepdims=True)
     e = np.exp(z)
     return e / e.sum(axis=1, keepdims=True)
+
+
+def kivi_luku(malli, leikkeet, erakoko=64):
+    """Kivi / ei kivi -verkko (parametrit k/w, k/b): leikkeet (n, 56, 56, 3, uint8) -> (n,) luku, > 0 = kivi, < 0 = ei kivi (logit, kuvan ja peilikuvan keskiarvo)."""
+    x = np.asarray(leikkeet, np.uint8).astype(np.float32) / 255.0 - 0.5; P = malli["P"]
+    return np.concatenate([(piirteet(malli, x[j:j + erakoko]) @ P["k/w"] + P["k/b"] + piirteet(malli, x[j:j + erakoko, :, ::-1]) @ P["k/w"] + P["k/b"]) / 2.0 for j in range(0, len(x), erakoko)])
 
 
 def _ennusta_yksi(malli, leikkeet, tta, kierrot, peilaus, erakoko):

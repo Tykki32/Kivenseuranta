@@ -56,6 +56,8 @@ def main():
     if not kansio:
         import kalibrointi_valinta as kval
         kansio,sel=kval.valitse(kalvideo,uusi=True); print('kalibrointi',kansio,sel[:300],flush=True)
+    if os.environ.get('LANE'): kv.LANE_Y_CM=(-430.,float(os.environ['LANE']))
+    if os.environ.get('YMAX'): ns.KIERTO_Y_MAX_CM=ns.KAUKO_KIERTO_Y_MAX_CM=float(os.environ['YMAX']); ns.KIERTO_MAX_RUUTUJA=ns.KAUKO_KIERTO_MAX_RUUTUJA=400
     T=[]; nyk={}
     def kaappaa(m,args):
         puoli,vari,hav,t0=args[:4]; kauko=len(args)>4; L=[]; K=112 if kv.kivi_asetus(m.cam,'kahva_tumma',False) else KOKO
@@ -92,5 +94,8 @@ def main():
         an.syota(f,r); n+=1
         if n%9000==0: print(time.strftime('%H:%M'),'f',f,'s %.0f'%(f/fps),'heittoja',len(an.heitot),'leikesarjoja',len(T),'%.1fx'%(n/fps/(time.time()-t0)),flush=True)
         if n%9000==0: tallenna()
-    an.viimeistele(); tallenna(True); an.sulje(); print('VALMIS heittoja',len(an.heitot),'sarjoja',len(T),'leikkeita',sum(len(x['t']) for x in T),'%.0f s'%(time.time()-t0),flush=True)
+    an.viimeistele()
+    [print('EI_KIVI',x,flush=True) for x in an.tapahtumat if x[0]=='ei_kivi']
+    if os.environ.get('SYY'): [print('SYY',h.tunnus,h.vari,getattr(h,'loppu_syy',None),getattr(h,'loppu_Y',None),h.hog1_f,h.f_loppu,[(n.f,None if n.paikka() is None else round(float(n.paikka()[1]))) for n in h.naytteet[-22:]],flush=True) for h in an.heitot]
+    tallenna(True); an.sulje(); print('VALMIS heittoja',len(an.heitot),'sarjoja',len(T),'leikkeita',sum(len(x['t']) for x in T),'%.0f s'%(time.time()-t0),flush=True)
 if __name__=='__main__': main()

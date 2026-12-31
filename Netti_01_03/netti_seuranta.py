@@ -183,6 +183,7 @@ KOPIO_KAISTOJA = 4               # kopioruututesti kay kuvan vaakakaistoissa ja 
 # kierre, hog-viivat, numerointi
 KIERTO_Y_MIN_CM = 200.0          # kierteen mittauksen ruudut (leikkeet) kerataan kun kiven Y on taman ja KIERTO_Y_MAX_CM:n valilla (irroitus on tavallisesti Y = 360-610)
 KIERTO_Y_MAX_CM = 800.0          # kuvan reuna ~ 750 cm: kiven keskipiste on kuvassa (ja kierre mitataan) siihen asti (aiemmin 720: ikkuna katkesi ennen kuvan reunaa)
+KIERTO_Y_MAX_VERKKO_CM = 1150.0  # neuroverkko (NETTI_KIERRE_VERKKO=1): leikkeet kuvan reunaan asti molemmissa paissa (Turku ~1120 cm, Hyvinkaa ~910 cm); pidempi ikkuna = tarkempi kierre
 KIERTO_LEIKE_R = 72              # talteen otettavan leikkeen puolikas (px): kierre tarvitsee 56 px + varaa (paikka tarkentuu B:lla jalkikateen)
 KIERTO_MAX_RUUTUJA = 240
 KIVI_R_CM = 14.55                # kiven sade (suurin halkaisija 29,1 cm): etureunan etaisyys akselista
@@ -1502,7 +1503,7 @@ class Heittopaa(_Seuranta):
             esi = None
         h.naytteet.append(n)
         self.an.pyyda_b(self, h, n, ruutu, X0, Y0, (Xp, Yp) if luotettava else None, laaja=True, esi=esi)
-        if KIERTO_Y_MIN_CM <= Y0 <= KIERTO_Y_MAX_CM and len(h.kierto_kehykset) < KIERTO_MAX_RUUTUJA:
+        if KIERTO_Y_MIN_CM <= Y0 <= (KIERTO_Y_MAX_VERKKO_CM if kierreverkko.kaytossa() else KIERTO_Y_MAX_CM) and len(h.kierto_kehykset) < KIERTO_MAX_RUUTUJA:
             self._kierto_leike(h, n, ruutu, X0, Y0)
         # paikan puute: viimeisin ruutu, jolla on jokin paikka (A tai B; B voi saapua myohemmin)
         f_paikka = max([m.f for m in h.naytteet[-60:] if m.paikka() is not None] or [self.f_liike])
@@ -1663,6 +1664,8 @@ class _Rata(list):
         self.f_b = -10 ** 9                               # viimeisimman B-pyynnon ruutu
         self.pyynnot = 0                                  # B-pyyntojen maara (graniittirata)
         self.kahva_n = 0                                  # niista pyynnot, joissa kiven varinen kahva on radan pisteen kohdalla (graniittirata: todiste kivesta)
+        self.kivikuvat = []                               # viimeisimmat leikkeet kivi / ei kivi -tarkistukseen (kierreverkko.kivi_radasta)
+        self.kivi_f, self.kivi_z = None, None             # viimeisin tarkistettu ruutu ja sen tulos
         self.lahde = lahde                                # "kahva" (kahvan variblobi) | "graniitti" (kiven runko, kivi_haku)
 
     def lisaa(self, q):
@@ -1811,12 +1814,39 @@ class Saapuminen:
                         r.pyynnot += 1
                         r.kahva_n += self._kahva_lahella(ruutu, r[-1][1], r[-1][2])
                     self.an.pyyda_b(self, r.heitto, r.heitto.naytteet[-1], ruutu, r[-1][1], r[-1][2])
+                    if kierreverkko.kaytossa():
+                        self._kivikuva(r, f, ruutu)
         for radat, b_raja in ((self.radat, SAAP_B_HYVAKSY), (self.radat_g, SAAP_B_HYVAKSY_G)):
             for r in radat:
-                if len(r) >= SAAP_PISTEITA_B and sum(1 for q in r.heitto.naytteet if q.kivi()) >= b_raja and (r.lahde == "kahva" or r.kahva_n >= max(SAAP_KAHVA_G, SAAP_KAHVA_OSUUS_G * r.pyynnot)) and self._kulkee(r):
+                if len(r) >= SAAP_PISTEITA_B and sum(1 for q in r.heitto.naytteet if q.kivi()) >= b_raja and (r.lahde == "kahva" or r.kahva_n >= max(SAAP_KAHVA_G, SAAP_KAHVA_OSUUS_G * r.pyynnot)) and self._kulkee(r) and self._on_kivi(r):
                     self._hyvaksy(r)
                     return False
         return True
+
+    def _kivikuva(self, r, f, ruutu):
+        """Leike radan uusimman pisteen ymparilta kivi / ei kivi -tarkistusta varten (viimeiset 6 talteen)."""
+        X, Y = r[-1][1], r[-1][2]
+        u, v = self.m.maa_oikaistuun(X, Y, self.m.ast["z0_cm"])
+        uc, vc = int(round(float(u[0]))), int(round(float(v[0])))
+        roi, cx0, cy0 = self.m.kuvain.leike(ruutu, uc - KIERTO_LEIKE_R, vc - KIERTO_LEIKE_R, uc + KIERTO_LEIKE_R, vc + KIERTO_LEIKE_R)
+        if roi is not None:
+            r.kivikuvat = (r.kivikuvat + [(f / self.an.fps, f, X, Y, roi.copy(), cx0, cy0)])[-6:]
+
+    def _on_kivi(self, r):
+        """Neuroverkon kivi / ei kivi -tarkistus ennen radan hyvaksymista (NETTI_KIERRE_VERKKO=1): paa, hattu, takki tai kasivarsinauha ei kelpaa kiveksi. Ilman verkkoa tai kuvia: kelpaa."""
+        if not kierreverkko.kaytossa() or not r.kivikuvat:
+            return True
+        if r.kivi_f != r.kivikuvat[-1][1]:
+            r.kivi_f = r.kivikuvat[-1][1]
+            try:
+                r.kivi_z = kierreverkko.kivi_radasta(self.m.cam, self.h.vari, r.kivikuvat)
+            except Exception as e:
+                r.kivi_z = None
+                print(f"kivi_radasta: {e!r}", file=sys.stderr, flush=True)
+            if r.kivi_z is not None and r.kivi_z < kierreverkko.KIVI_RAJA and not getattr(r, "kerrottu", False):
+                r.kerrottu = True
+                self.an.tapahtumat.append(("ei_kivi", self.h.tunnus, r[-1][0], f"kaukopaan rata hylatty: ei kivi ({r.kivi_z:.1f}), X {r[-1][1]:.0f} Y {r[-1][2]:.0f}"))
+        return r.kivi_z is None or r.kivi_z >= kierreverkko.KIVI_RAJA
 
     def _kahva_lahella(self, ruutu, X, Y):
         """Heiton kiven varinen kahva (blobi >= 12 px) on pisteen (X, Y) kohdalla (<= SAAP_KAHVA_CM): kivella on kahva kiven keskella, sweeperin paidalla ei."""
@@ -2062,7 +2092,7 @@ class KaukoSeuranta(_Seuranta):
         vali = KAUKO_B_LIIKKUU_RUUTUA if v > 1.0 else (KAUKO_B_HIDAS_RUUTUA if v > 0.1 else KAUKO_B_LEPO_RUUTUA)
         if self.n_ruutu % vali == 0:
             self.an.pyyda_b(self, kh, n, ruutu, X0, Y0, (Xp, Yp) if luotettava else None, laaja=v > 1.0, esi=esi)
-        if KAUKO_KIERTO_Y_MIN_CM <= Y0 <= KAUKO_KIERTO_Y_MAX_CM and len(kh.kierto_kehykset) < KAUKO_KIERTO_MAX_RUUTUJA and (a is not None or luotettava):
+        if KAUKO_KIERTO_Y_MIN_CM <= Y0 <= (KIERTO_Y_MAX_VERKKO_CM if kierreverkko.kaytossa() else KAUKO_KIERTO_Y_MAX_CM) and len(kh.kierto_kehykset) < KAUKO_KIERTO_MAX_RUUTUJA and (a is not None or luotettava):
             self._kierto_leike(kh, n, ruutu, X0, Y0)
         f_paikka = max([m.f for m in kh.naytteet[-400:] if m.kivi()] or [self.f_alku])
         self.hukka = f - f_paikka

@@ -19,11 +19,18 @@ HIDASTUMINEN_A, HIDASTUMINEN_B = 0.57, 0.0157   # (astetta/s) m/s^2 ja m/s^2; 10
 KOKO, PX_CM, Z_CM = 56, 1.75, 20.0          # verkon syöte: 56 x 56 px, 1,75 px / cm, kahvan palkin taso z = 20 cm
 KANSI_RIVI, KANSI_SARAKE = 45.0, 27.5       # matalan kameran halli (kivi_asetus kahva_tumma: Turku): kahvan kannen yläosa tuodaan tähän kohtaan leikettä, koska seurannan paikka heiluu +-8 cm
 MAX_RUUTUJA = 90
+HAKURAJA, HAKURAJA_NOPEA = 420.0, 1080.0      # astetta/s; nopeampaa haetaan vain, jos mikään hitaampi ei istu lukemiin
+ALKU_ETU_S = 0.6         # heittopää: osa pelaajista irrottaa aikaisin, joten mittaus alkaa näin paljon ennen ohjelman irrotushetkeä (verkko jättää itse pois kuvat, joissa käsi on kahvalla)
+PYSAHTYNYT_CM = 8.0      # kaukopää: ruudut, joissa kivi on enintään näin lähellä lopullista paikkaansa, jätetään pois
+HIDAS_SD = 4.0           # hidas kierre: mittaus on varma myös ilman varmaa suuntaa, kun hajonta (astetta/s) on enintään tämä
 MIN_PUNAISTA = 0.13
 LAHI_SD_MATALA = 1.1                        # Turku: heittopään toteutunut hajonta / laskettu epävarmuus (testipelit 1080p 0,8 ja 720p 1,2)
 _KANSIO = os.path.dirname(os.path.abspath(__file__))
 PAINOT = os.path.join(_KANSIO, "kierreverkko_paino.npz")                  # yhteinen verkko: Hyvinkää ja Turku
 PAINOT_MATALA = None                                                      # vain kokeisiin: matalan kameran (Turku) omat painot
+PAINOT_KIVI = os.path.join(_KANSIO, "kivi_paino.npz")                       # kivi / ei kivi: hylkää väärät kohteet (pää, hattu, takki, käsivarsi, nauha)
+KIVI_RAJA = -1.0                            # keskiarvo tämän alle = ei kivi (ristiintestaus: 64 / 72 väärää kohdetta löytyi, 2060 selvästä kivestä ei yhtään hylätty)
+KIVI_KUVIA = 16                             # näin monta tasavälein valittua kuvaa riittää
 _VERKKO = {}
 
 
@@ -32,6 +39,33 @@ def verkko(matala=False):
     if polku not in _VERKKO:
         _VERKKO[polku] = ku.lataa(polku)
     return _VERKKO[polku]
+
+
+def kivi_luku(kuvat):
+    """Kivi / ei kivi: kuvien (56 x 56) keskiarvo (> 0 kivi, < KIVI_RAJA ei kivi) tai None, ellei painoja ole."""
+    if len(kuvat) == 0 or not os.path.exists(PAINOT_KIVI):
+        return None
+    if PAINOT_KIVI not in _VERKKO:
+        _VERKKO[PAINOT_KIVI] = ku.lataa(PAINOT_KIVI)
+    j = np.unique(np.linspace(0, len(kuvat) - 1, KIVI_KUVIA).astype(int))
+    return float(ku.kivi_luku(_VERKKO[PAINOT_KIVI], np.array([kuvat[k] for k in j], np.uint8)).mean())
+
+
+def kivi_radasta(cam, vari, hav):
+    """Kaukopäähän saapuvan radan tarkistus ennen hyväksymistä: hav = [(t, f, X, Y, leike, cx0, cy0)] -> kivi_luku tai None (liian vähän kuvia)."""
+    hav = [h for h in hav if h[4] is not None]
+    if len(hav) < 3:
+        return None
+    kl = [leike(cam, h[2], h[3], h[4], h[5], h[6], koko=80) for h in hav]; kl = [k for k, u in kl if u <= 0.4]
+    if len(kl) < 3:
+        return None
+    if kv.kivi_asetus(cam, "kahva_tumma", False):                              # matala kamera: kannen paikka leikkeessä heiluu, joten kohdistus tehdään kuva kerrallaan
+        P = kannet(kl, vari); out = []
+        for k, p in zip(kl, P):
+            dx, dy = (p[0] - KANSI_SARAKE, p[1] - KANSI_RIVI) if np.isfinite(p[0]) else (12.0, 27.0)
+            out.append(cv2.warpAffine(k, np.float32([[1, 0, -np.clip(dx, 0, 24)], [0, 1, -np.clip(dy, 0, 24)]]), (KOKO, KOKO), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE))
+        return kivi_luku(out)
+    return kivi_luku([k[12:68, 12:68] for k in kl])
 
 
 def kaytossa():
@@ -148,11 +182,15 @@ def _ennakko(om, mediaani=65.0, sigma=0.8):
 
 def arvioi(cam, vari, havainnot, t_alku, kauko=False, omega_ennakko=None):
     matala = bool(kv.kivi_asetus(cam, "kahva_tumma", False))
-    hav = [h for h in havainnot if kauko or h[0] >= t_alku]
+    hav = [h for h in havainnot if kauko or h[0] >= t_alku - ALKU_ETU_S]
     if len(hav) < 8:
         return dict(virhe=f"liian vahan kelvollisia ruutuja ({len(hav)})", ruutuja=len(hav))
     hav = sorted(hav, key=lambda h: h[0])
     t = np.array([h[0] for h in hav], float); f = np.array([h[1] for h in hav], float); X = np.array([h[2] for h in hav], float); Y = np.array([h[3] for h in hav], float)
+    if kauko and PYSAHTYNYT_CM > 0 and len(t) >= 16:                                          # pysähtynyt kivi ei pyöri: ruudut pysähtymisen jälkeen pois sovituksesta
+        kaukana = np.hypot(Y - np.median(Y[-7:]), X - np.median(X[-7:])) > PYSAHTYNYT_CM; j = int(np.nonzero(kaukana)[0][-1]) + 2 if kaukana.any() else len(t)
+        if 8 <= j < len(t):
+            t, f, X, Y, hav = t[:j], f[:j], X[:j], Y[:j], hav[:j]
     i = np.arange(len(t)) if len(t) <= MAX_RUUTUJA else np.unique(np.linspace(0, len(t) - 1, MAX_RUUTUJA).astype(int))
     kansi = _leikkeet_matala(cam, vari, t[i], X[i], Y[i], [hav[k] for k in i]) if matala else None
     if kansi is not None:
@@ -161,29 +199,47 @@ def arvioi(cam, vari, havainnot, t_alku, kauko=False, omega_ennakko=None):
         kl = [leike(cam, X[k], Y[k], hav[k][4], hav[k][5], hav[k][6]) for k in i]; ok = np.array([u <= 0.3 for _, u in kl]); i = i[ok]; kuvat = [im for (im, _), o in zip(kl, ok) if o]
         if len(i) < 8:
             return dict(virhe=f"liian vahan kelvollisia ruutuja ({len(i)})", ruutuja=len(i))
+    z_kivi = kivi_luku(kuvat)
+    if z_kivi is not None and z_kivi < KIVI_RAJA:
+        return dict(virhe="seurattu kohde ei ole kivi", ruutuja=len(i), ei_kivi=True, kivi_luku=z_kivi)
     if not matala and vari == "punainen" and punaista(kuvat) < MIN_PUNAISTA:
         return dict(virhe="seurattu kohde ei ole punainen kivi", ruutuja=len(i), ei_kivi=True)
     v = vauhti(t, Y)
     p = ku.ennusta([verkko(matala)], np.array(kuvat, np.uint8), kierrot=(0,))
     luot = np.sort(p, axis=1)[:, -7:].sum(axis=1); hyva = luot > 0.5
     ref = float(np.average(t[i], weights=luot ** 2)); T = float(max(t[i][-1] - t[i][0], 0.3))
-    d = max(min(3.0, 8.0 / T), 0.8); om = np.arange(-420.0, 420.0 + d, d); P = _rangaistus(p); kerroin = min(1.0, 60.0 / len(i))      # peräkkäiset ruudut eivät ole riippumattomia
+    d = max(min(3.0, 8.0 / T), 0.8); P = _rangaistus(p); kerroin = min(1.0, 60.0 / len(i))      # peräkkäiset ruudut eivät ole riippumattomia
     rata = lambda o: np.stack([np.interp(t[i], t, x) for x in kierreradat(t, v, ref, o)]) if len(i) < len(t) else kierreradat(t, v, ref, o)
-    J = _pinta(P, rata(om)) * kerroin + _ennakko(om)[:, None]
-    if omega_ennakko is not None and abs(float(omega_ennakko[0])) > 1:                         # heittopään varma mittaus: heikko ennakko (sama suunta, suuruus hidastumislaista)
-        dt = ref - float(omega_ennakko[1]); vm = max(float(np.interp(ref, t, v)), 0.3); mu = np.log(max(float(kierre_myohemmin(float(omega_ennakko[0]), dt / max((vm + 2.0) / 2, 0.5))), 2.0))
-        J = J + np.minimum(0.5 * ((np.log(np.maximum(np.abs(om), 1.0)) - mu) / 0.3) ** 2 + np.where(om * float(omega_ennakko[0]) < 0, 4.0, 0.0), 6.0)[:, None]
-    o2 = np.unique(np.round(np.concatenate([om[k] + np.linspace(-d, d, 17) for k in np.argsort(J.min(axis=1))[:40]]), 3))                     # tarkennus huippujen ympäriltä
-    lw = -J; lw -= lw.max(); w = np.exp(lw); w /= w.sum(); po = w.sum(axis=1)
-    p_ccw = float(po[om > 0].sum()); s = 1 if p_ccw >= 0.5 else -1; m = om * s > 0; q = po[m] / max(po[m].sum(), 1e-300)
-    mu_om = float((q * om[m]).sum()); sd = float(np.sqrt((q * (om[m] - mu_om) ** 2).sum())); J2 = _pinta(P, rata(o2)) * kerroin + _ennakko(o2)[:, None]; J2[o2 * s <= 0] = np.inf
-    a, b = np.unravel_index(int(np.argmin(J2)), J2.shape); om_ml, th0 = float(o2[a]), float(ku.KUL[b])
-    kulma = (th0 + rata(np.array([om_ml]))[0]) % 180.0; res = np.abs(ku.ero180(ku.KUL[p.argmax(axis=1)], kulma)); nh = int(hyva.sum())
-    med = float(np.median(res[hyva])) if nh >= 4 else 99.0; osuus = float((res[hyva] < 12).mean()) if nh >= 4 else 0.0; ok = nh >= 8 and med < 7.0 and osuus >= 0.65
+
+    def hae(raja):
+        om = np.arange(-raja, raja + d, d)
+        J = _pinta(P, rata(om)) * kerroin + _ennakko(om)[:, None]
+        if omega_ennakko is not None and abs(float(omega_ennakko[0])) > 1:                         # heittopään varma mittaus: heikko ennakko (sama suunta, suuruus hidastumislaista)
+            dt = ref - float(omega_ennakko[1]); vm = max(float(np.interp(ref, t, v)), 0.3); mu = np.log(max(float(kierre_myohemmin(float(omega_ennakko[0]), dt / max((vm + 2.0) / 2, 0.5))), 2.0))
+            J = J + np.minimum(0.5 * ((np.log(np.maximum(np.abs(om), 1.0)) - mu) / 0.3) ** 2 + np.where(om * float(omega_ennakko[0]) < 0, 4.0, 0.0), 6.0)[:, None]
+        o2 = np.unique(np.round(np.concatenate([om[k] + np.linspace(-d, d, 17) for k in np.argsort(J.min(axis=1))[:40]]), 3))                     # tarkennus huippujen ympäriltä
+        lw = -J; lw -= lw.max(); w = np.exp(lw); w /= w.sum(); po = w.sum(axis=1)
+        p_ccw = float(po[om > 0].sum()); s = 1 if p_ccw >= 0.5 else -1; m = om * s > 0; q = po[m] / max(po[m].sum(), 1e-300)
+        mu_om = float((q * om[m]).sum()); sd = float(np.sqrt((q * (om[m] - mu_om) ** 2).sum())); J2 = _pinta(P, rata(o2)) * kerroin + _ennakko(o2)[:, None]; J2[o2 * s <= 0] = np.inf
+        a, b = np.unravel_index(int(np.argmin(J2)), J2.shape); om_ml, th0 = float(o2[a]), float(ku.KUL[b])
+        kulma = (th0 + rata(np.array([om_ml]))[0]) % 180.0; res = np.abs(ku.ero180(ku.KUL[p.argmax(axis=1)], kulma)); nh = int(hyva.sum())
+        med = float(np.median(res[hyva])) if nh >= 4 else 99.0; osuus = float((res[hyva] < 12).mean()) if nh >= 4 else 0.0; ok = nh >= 8 and med < 7.0 and osuus >= 0.65
+        mu0 = float((po * om).sum()); sd0 = float(np.sqrt((po * (om - mu0) ** 2).sum()))
+        return mu0, sd0, mu_om, sd, om_ml, th0, om, q, m, s, p_ccw, nh, med, osuus, ok
+
+    tulos = hae(HAKURAJA)
+    if tulos[-4] >= 8 and (not tulos[-1] or abs(tulos[4]) > 0.9 * HAKURAJA):                                                     # lukemat eivät istu radalle: kokeile tavallista nopeampia kierteitä
+        nopea = hae(HAKURAJA_NOPEA)
+        if nopea[-1] and abs(nopea[4]) > 0.9 * HAKURAJA:
+            tulos = nopea
+    mu0, sd0, mu_om, sd, om_ml, th0, om, q, m, s, p_ccw, nh, med, osuus, ok = tulos
+    hidas = bool(ok and np.hypot(sd0, 2.0) <= HIDAS_SD and abs(mu0) < 27.0)
+    if hidas and max(p_ccw, 1.0 - p_ccw) < 0.99:
+        mu_om, sd = mu0, sd0
     p_s = max(p_ccw, 1.0 - p_ccw); sd = float(np.hypot(sd, 2.0)) * (1.0 if ok else 2.0) * (LAHI_SD_MATALA if matala and not kauko else 1.0)
     return dict(omega_deg_s=mu_om, omega_sd_deg_s=sd, omega_ml_deg_s=om_ml, omega_sovitus_deg_s=om_ml, omega_theilsen_deg_s=mu_om, theta0_deg=th0, p_suunta=p_s, suunta=int(s), p_ccw=p_ccw,
                 t_keski=ref, f_keski=float(np.interp(ref, t, f)), ruutuja=int(len(i)), ruutuja_puhdas=nh, hylatty_kasi=int(len(i) - nh), n_eff=float(nh), keskittyneisyys=float(q[np.abs(om[m] - om_ml) <= max(3 * sd, 3.0)].sum()),
-                ikkuna_s=T, varma=bool(p_s >= 0.99 and ok and (not kauko or sd / max(abs(mu_om), 1.0) <= 0.15)), marginaali=float("nan"), jaannos_deg=med, sopivia=osuus, vauhti=float(np.interp(ref, t, v)),
+                ikkuna_s=T, varma=bool(hidas or (p_s >= 0.99 and ok and (not kauko or sd / max(abs(mu_om), 1.0) <= 0.15))), hidas=hidas, marginaali=float("nan"), jaannos_deg=med, sopivia=osuus, vauhti=float(np.interp(ref, t, v)),
                 muoto=None, menetelma="verkko_kauko" if kauko else "verkko")
 
 

@@ -6,6 +6,7 @@ vaaristyma (k1) korjataan ja kuvaa verrataan moodikuvaan (tausta). Kiven graniit
 V-valilla [G_VMIN, G_VMAX] erottaa kiven. Paikka ja mitat sovitetaan kiven 3D-mallin siluettiin kameran asennolla (K, R, t).
 """
 import json
+import os
 
 import cv2
 import numpy as np
@@ -38,7 +39,7 @@ def graniitti_harmaa(cam, frame, hsv):
 
 
 LANE_X_CM = (-130.0, 130.0)
-LANE_Y_CM = (-430.0, 900.0)
+LANE_Y_CM = (-430.0, 1150.0 if os.environ.get("NETTI_KIERRE_VERKKO", "").strip().lower() in ("1", "on", "kylla") else 900.0)     # 900 cm katkaisi kiven seurannan ennen kuvan reunaa (Turku 1120 cm); pidempi raja vain neuroverkon kanssa
 
 
 class Kamera:

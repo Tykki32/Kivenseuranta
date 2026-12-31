@@ -6,7 +6,9 @@ Käyttöön ympäristömuuttujalla `NETTI_KIERRE_VERKKO=1` (Unraid: kontin asetu
 |---|---|
 | `kierreverkko.py` | mittaus molemmissa päissä (`arvioi`) ja kierrosmäärä uudella lailla (`yhdista_laki`) |
 | `kierreverkko_paino.npz` | verkon painot, samat Hyvinkäälle ja Turkuun (vanhaa tiedostoa `kierreverkko_paino_matala.npz` ei enää käytetä, sen voi poistaa) |
-| `kulmaverkko.py` | verkon laskenta (NumPy), sama kuin `Netti_01_01`:ssä |
+| `kivi_paino.npz` | toinen verkko: onko seurattu kohde kivi vai ei (ks. Ei kivi) |
+| `kulmaverkko.py` | verkkojen laskenta (NumPy); pohjana `Netti_01_01`:n tiedosto |
+| `kivi_netti.py` | kiven seurannan raja 900 cm -> 1150 cm, kun verkko on käytössä (`LANE_Y_CM`) |
 | `netti_seuranta.py` | kytkentä: `kierto_laske`, `_paivita_kierre`, `_kauko_kierto_aloita` (törmäyksen jälkeiset ruudut pois) |
 | `kalibrointi_netti.py` | tyhjän hackin tunnistus sietää Turun jään sävyn, naarmut ja sumeat ruudut; pesän rengas löytyy, vaikka kuvassa on sininen pressu tai renkaassa on kiinni jotain sinistä (treenipeli 7.12.2026: aiemmin kalibrointi epäonnistui eikä yhtään heittoa löytynyt). **Tämä on käytössä aina**, myös ilman muuttujaa |
 
@@ -48,12 +50,35 @@ Nykyisen koodin kulmia tai kierteitä ei käytetty opetuksessa.
 
 **Rikkinäistä videota `halli2_bLgm` ei ole käytetty missään vaiheessa**, ei myöskään lähtöpainoissa. Samoin pois on jätetty `CDUwn4cXWyw` (kamerat koko ajan noin 1,7 s eri ajassa).
 
-## Väärä kohde kaukopäässä
+## Ei kivi (31.12.2026)
 
-Pelissä Isoniemi-Wickström seuranta oli seitsemässä punaisen kiven heitossa kaukopäässä ihmisen päässä eikä kivessä, ja nykyinen koodi antoi osalle niistä silti kierteen. `kierreverkko.punaista` hylkää mittauksen, jos punaista kantta ei näy
-missään vaiheessa. Koko ohjelmalla ajettuna (heitto hetkellä 1054 s): ennen 1,59 kierrosta "kahdesta mittauksesta", nyt 2,04 kierrosta heittopään mittauksesta. Vika on seurannassa, ei kierteen mittauksessa: myös kiven rata on noissa heitoissa väärä.
+Kaukopään seuranta etsii kiven väristä, joten se tarttui joskus ihmiseen: vaaleisiin hiuksiin, hattuun, oranssiin tai keltaiseen takkiin, paljaaseen käsivarteen, raitapaidan nauhaan tai punaiseen pirunsarveen (peli 05). Vääriä kohteita oli
+treenipelissä 7.12. 8 / 43 ja Kalmari - Sinnemäessä noin 24 / 90 kaukopään seurannasta, muissa peleissä vähän tai ei yhtään.
 
-## Testit
+* **Verkko:** kulmaverkko hienosäädettynä yhteen vastaukseen, kivi vai ei (`eikivi2.py`, `eikivi4.py`). Merkinnät: sarjat, joissa kahvaa ei nähdä kääntymässä tasaisesti, katsottiin silmin (244 sarjaa, joista 72 vääriä). Pyörimätön kivi ja jalkojen
+  taakse jäävä kivi ovat kiviä.
+* **Testi peleillä, jotka eivät olleet opetuksessa** (neljä ryhmää): 64 / 72 väärää kohdetta tunnistettiin, 2060 selvästä kivestä ei hylätty yhtään, 74 vaikeasta 1. Viisi kahdeksasta ohi menneestä oli pirunsarvia. Toimitettu verkko on opetettu
+  kaikilla, joten sen tunnistuskyvystä uusiin asusteisiin kertoo vain tämä testi.
+* **Käyttö:** `Saapuminen._on_kivi` tarkistaa 3-6 kuvaa ennen kuin saapuva kivi hyväksytään. Jos kohde ei ole kivi, haku jatkuu (tapahtuma `ei_kivi`). `kierreverkko.arvioi` hylkää kierteen, jos seuranta osuu väärään kohteeseen myöhemmin.
+
+## Pidempi mittausmatka (31.12.2026)
+
+* **Heittopää:** osa pelaajista irrottaa kivestä aikaisin (39-86 % heitoista yli 0,3 s ennen ohjelman irrotushetkeä), joten mittaus alkaa 0,6 s aiemmin (`ALKU_ETU_S`); verkko jättää itse pois kuvat, joissa käsi on kahvalla. Lisäksi kivi seurataan
+  kuvan reunaan asti (Turku noin 1120 cm, Hyvinkää noin 910 cm; ennen 800 cm).
+* **Kaukopää:** pysähtyneen kiven kuvat jätetään pois (`PYSAHTYNYT_CM`). Lähes pyörimätön kivi voi olla varma tulos (`HIDAS_SD`).
+* **Nopea kierre:** haku ulottuu tarvittaessa 1080 asteeseen sekunnissa (ennen 420). Hyvinkään pelissä 06 yksi kivi pyöri 465 astetta sekunnissa.
+* **Sivuvaikutus:** pidempi seuranta muuttaa heittolinjan arviota muutaman sentin T-viivalla (10 heittoa: -7 ... +2 cm), mikä on arvion oman epävarmuuden luokkaa. Ilman kytkintä mikään ei muutu (CSV tavulleen sama).
+
+| Treenipeli 7.12. (60 min), sama kulmaverkko | Aiempi paketti | Tämä paketti |
+|---|---|---|
+| Kaukopäässä väärä kohde | 8 / 43 | 2 / 47, molemmat hylätään mittauksessa |
+| Molemmat päät varmoja | 32 heittoa | 36 heittoa |
+| Tyypillinen / keskimääräinen ero päiden välillä (nämä 36 heittoa) | 4,7 / 4,9 astetta/s | 1,9 / 3,3 astetta/s |
+| Heittopään tyypillinen epävarmuus | 8 astetta/s | 3 astetta/s |
+
+Muissa testipeleissä uusia kuvia kauempaa ei vielä ole; niissä pelkkä aikaisempi aloitus muutti tyypillistä eroa näin: Kalmari - Sinnemäki 5,7 -> 5,3, Hyvinkää 06 3,2 -> 2,8, Hyvinkää 02 4,4 -> 4,5.
+
+## Testit (aiempi paketti, sama kulmaverkko)
 
 Totuutta ei ole, joten mittari on päiden sopu: heitto- ja kaukopää mitataan eri kameroilla tietämättä toisistaan, ja niiden suhteen pitää noudattaa hidastumislakia. Kaikki testipelit ovat sellaisia, joita verkko ei ole nähnyt.
 
@@ -104,5 +129,5 @@ ja epävarmuus 0,11-1,50 kierrosta. Myös Hyvinkään pätkä (peli 06) ajettiin
 * Osassa Turun peleistä toisella joukkueella on siniset kivet. Seuranta ei tunnista niitä lainkaan.
 * Heittopään merkinnät perustuvat hidastumislakiin. Jos laki olisi väärin, sama virhe siirtyisi osittain verkkoon, eikä päiden sopu paljastaisi sitä. Laki on sovitettu ennen tätä opetusta aiemmalla verkolla.
 * Muutamissa Turun videoissa kamerat ovat eri ajassa: `halli2_bLgm`:ssä ero kasvaa yli 6 minuuttiin, `CDUwn4cXWyw`:ssä se on vakio 1,7 s. Hog-hog-ajat ovat niissä väärin.
-* Kaukopään väärä kohde (ihmisen pää) tunnistetaan suoraan vain punaisilla kivillä; muuten se jää yleensä epävarmaksi.
-* Docker-konttia tai palvelinta ei ole kokeiltu verkon kanssa.
+* Uudenlainen asuste voi yhä huijata "ei kivi" -verkkoa, kunnes siitä on kuvia opetuksessa.
+* Docker-konttia ei ole kokeiltu verkon kanssa live-käytössä. Sama seuranta ja "ei kivi" -verkko pyörivät palvelimella kivien leikkauksessa (`leikkaa_kivet2.py`).
