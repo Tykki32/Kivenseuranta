@@ -1,6 +1,8 @@
 """Kahvan kannen (keltainen / punainen) paikka leikkeestä: leikkeen keskitys kuvan mukaan, kun seurannan paikka on kohinainen (Turku)."""
 import numpy as np,cv2
 def maski(im,vari):
+    if vari=='sininen':
+        import sys; sys.path.append('/home/claude/tyo/app'); import kivi_netti; return (kivi_netti.sininen_maski(im)>0).astype(np.uint8)
     h=cv2.cvtColor(im,cv2.COLOR_BGR2HSV); H,S,V=h[...,0],h[...,1],h[...,2]
     return (((H>=17)&(H<=40)&(S>85)&(V>85)) if vari=='keltainen' else (((H<=8)|(H>=168))&(S>100)&(V>55))).astype(np.uint8)
 def kannet(K,vari,koko=(33.,24.)):

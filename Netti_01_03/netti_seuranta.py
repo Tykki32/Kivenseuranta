@@ -319,6 +319,7 @@ class Mittari:
     def __init__(self, kansio, puoli, runko=True):
         self.puoli = puoli
         self.cam = kv.Kamera(puoli, os.path.join(kansio, f"kalibrointi_{puoli}.json"), netti_tausta.kaytettava(kansio, puoli))
+        self.varit = kv.kivivarit(self.cam)                         # kivien varit, joita hackista etsitaan (Turku ja neuroverkko: myos sininen)
         self.kahva_z = float(kv.kivi_asetus(self.cam, "kahva_z", KAHVA_Z))      # kahvan sentroidin korkeus (hallin kivet: Turun iso kahvakupu ~13 cm)
         self.kuvain = Kuvain(self.cam)
         self.runko = _lataa_runko(kansio, puoli) if runko else None
@@ -1078,7 +1079,7 @@ class _Seuranta:
         s = self.m.skaala(Xp, Yp)
         r_px = float(np.clip(45.0 + 0.25 * gate_cm * s, 45.0, 140.0))
         blobit = self.m.kahva(ruutu, self.m.alue_kuvasta(up[0], vp[0], r_px), self.vari, (up[0], vp[0]), max_etaisyys_px=gate_cm * s,
-                              taustaero=(self.vari == "punainen" and abs(Yp) < 110.0), kaikki=True)
+                              taustaero=((self.vari == "punainen" and abs(Yp) < 110.0) or self.vari == "sininen"), kaikki=True)      # sininen: pesan rengas, viivat ja pressu ovat samanvarisia
         for u, v, ala, bb in blobit:
             if tarkka_ala and self.ala_norm:
                 odotus = float(np.median(self.ala_norm)) * s * s
@@ -1217,7 +1218,7 @@ class Heittopaa(_Seuranta):
             return None
         paras = None
         with self.m.jaettu_leike(ruutu, self.hack_alue):                      # sama alue molemmille vareille: yksi remap
-            for vari in ("keltainen", "punainen"):
+            for vari in self.m.varit:
                 for c in self.m.kahva(ruutu, self.hack_alue, vari, None, min_ala=4, taustaero=False):
                     if not (RUNKO_KAHVA_ALA_SUHDE * KAHVA_ALA_CM2[0] * self.hack_skaala2 <= c[2] <= KAHVA_ALA_CM2[1] * self.hack_skaala2):
                         continue
@@ -1256,7 +1257,7 @@ class Heittopaa(_Seuranta):
         pois = (vari, X, Y): taman varin ehdokkaat enintaan VAIHTO_ETAISYYS_CM paassa (X, Y):sta ohitetaan (jo viritetty kahva)."""
         loytyi = {}
         with self.m.jaettu_leike(ruutu, self.hack_alue):                      # sama alue molemmille vareille: yksi remap
-            for vari in ("keltainen", "punainen"):
+            for vari in self.m.varit:
                 for c in self.m.kahva(ruutu, self.hack_alue, vari, None, min_ala=max(int(KAHVA_ALA_CM2[0] * self.hack_skaala2) // 2, 4), taustaero=False):
                     if not (KAHVA_ALA_CM2[0] * self.hack_skaala2 <= c[2] <= KAHVA_ALA_CM2[1] * self.hack_skaala2):
                         continue
@@ -1269,7 +1270,7 @@ class Heittopaa(_Seuranta):
                     if pois is not None and vari == pois[0] and np.hypot(X - pois[1], Y - pois[2]) <= VAIHTO_ETAISYYS_CM:
                         continue
                     loytyi.setdefault(vari, []).append((f, X, Y, c[0], c[1], c[2]))
-        for vari in ("keltainen", "punainen"):
+        for vari in self.m.varit:
             lista = self.kandidaatit.setdefault(vari, [])
             uusi = loytyi.get(vari, [])
             # jatka kandidaattia jos sama paikka (<= LEPO_CM) kuin viimeisin, muuten aloita alusta
@@ -1716,6 +1717,8 @@ class Saapuminen:
         if self.h.vari == "keltainen":
             lab = cv2.cvtColor(roi, cv2.COLOR_BGR2Lab)                        # b* - 128 >= 16 ja a* - 128 <= 10
             m = cv2.inRange(lab, (0, 0, 128 + 16), (255, 128 + 10, 255))
+        elif self.h.vari == "sininen":
+            m = kv.sininen_maski(roi)
         else:
             hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
             m = kv.punainen_maski(hsv, self.m.cam)
@@ -3127,6 +3130,16 @@ class Analyysi:
             return True
         return (not self.laske_kierre) or h.hog1_f is None or h.saapuminen == "ei_loytynyt" or (h.lopullinen and h.viivat is None)
 
+    def pelin_varit(self):
+        """Pelin kahden joukkueen kivien varit: keltainen ja punainen, ellei heitoissa ole ollut sinisia (Turku: sininen + se toinen, jota on heitetty enemman; ennen kuin toista on nahty, punainen)."""
+        n = {}
+        for h in self.heitot:
+            if self.mukana(h):
+                n[h.vari] = n.get(h.vari, 0) + 1
+        if not n.get("sininen") or n["sininen"] < min(n.get("keltainen", 0), n.get("punainen", 0)):
+            return ("keltainen", "punainen")
+        return ("keltainen", "sininen") if n.get("keltainen", 0) > n.get("punainen", 0) else ("punainen", "sininen")
+
     def kello_nyt(self, f_out):
         """Kellon tila videon hetkella f_out (piirtajalle): dict(yht={vari: aika s}, kay=joukkueen vari tai None, juokseva_s, viim=viimeisin heitto, jonka kello on pysahtynyt, viim_aika_s). Kayva
         kello = edellisen heiton kivi on pysahtynyt (pysahtyi_f <= f_out), seuraava heitetty kivi ei ole viela osunut T-viivaan (kello kay myos silloin, kun kivi on jo lahtenyt hackista) ja
@@ -3143,10 +3156,10 @@ class Analyysi:
         if viim is not None and k[viim.tunnus]["heitto_paassa"] < 2 * KIVIA_PAASSA:
             f_pys = self.pysahtyi_f(viim)
             if f_pys is not None and f_out >= f_pys:
-                kay = "punainen" if viim.vari == "keltainen" else "keltainen"
+                kay = next((v for v in self.pelin_varit() if v != viim.vari), None)
                 juokseva = float(f_out - f_pys) / self.fps
                 yht[kay] = yht.get(kay, 0.0) + juokseva
-        return dict(yht=yht, kay=kay, juokseva_s=juokseva, viim=viim, viim_aika_s=(k[viim.tunnus]["aika_s"] if viim is not None else None))
+        return dict(varit=self.pelin_varit(), yht=yht, kay=kay, juokseva_s=juokseva, viim=viim, viim_aika_s=(k[viim.tunnus]["aika_s"] if viim is not None else None))
 
     def _loppujen_tarkistus(self):
         for h in list(self.valmiit):

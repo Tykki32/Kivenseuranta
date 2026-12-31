@@ -74,6 +74,8 @@ def kaytossa():
 
 def _maski(im, vari):
     h = cv2.cvtColor(im, cv2.COLOR_BGR2HSV); H, S, V = h[..., 0], h[..., 1], h[..., 2]
+    if vari == "sininen":
+        return (kv.sininen_maski(im) > 0).astype(np.uint8)
     return (((H >= 17) & (H <= 40) & (S > 85) & (V > 85)) if vari == "keltainen" else (((H <= 8) | (H >= 168)) & (S > 100) & (V > 55))).astype(np.uint8)
 
 

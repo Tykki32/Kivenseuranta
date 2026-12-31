@@ -113,6 +113,10 @@ def havainto(crop, mode, vari):
         f, fm = b, bm
         ei_valia = ((a > 10) & (b > 4)) | (L < 30)                       # iho, hanska
         karkea = ((b - bm) >= 14) & (a <= 10)
+    elif vari == "sininen":
+        f, fm = -b, -bm
+        ei_valia = (L < 12) | ((L > 52) & (b > 8) & (a > 8))
+        karkea = ((bm - b) >= 14) & (b <= -20)
     else:
         f, fm = a, am
         ei_valia = (L < 25) | ((L > 52) & (b > 8) & (a > 8))             # hanska, iho
@@ -147,6 +151,9 @@ def palkki_kannella(crop, mode, vari):
     if vari == "keltainen":
         karkea = ((b - bm) >= 14) & (a <= 10)
         iho = (a > 10) & (b > 4) & ~karkea
+    elif vari == "sininen":
+        karkea = ((bm - b) >= 14) & (b <= -20)
+        iho = (L > 52) & (b > 8) & (a > 8) & ~karkea
     else:
         karkea = ((a - am) >= 18) & (L <= 65)
         iho = (L > 52) & (b > 8) & (a > 8) & ~karkea

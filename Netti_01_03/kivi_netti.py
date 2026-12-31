@@ -396,12 +396,35 @@ def punainen_maski(hsv, cam=None):
     return m
 
 
+SININEN_B = 25                    # sininen kivi: Lab b* - 128 <= -SININEN_B ...
+SININEN_H = (98, 136)             # ... ja HSV-savy talla valilla, S >= SININEN_SMIN (pesan rengas ja viivat poistuvat taustaerolla)
+SININEN_SMIN = 100
+
+
+def siniset_kaytossa():
+    """Sinisten kivien seuranta: vain neuroverkon kanssa (NETTI_KIERRE_VERKKO=1), koska sininen takki tai harja erotetaan kivesta "ei kivi" -verkolla. NETTI_SINISET=0 poistaa."""
+    return os.environ.get("NETTI_KIERRE_VERKKO", "").strip().lower() in ("1", "on", "kylla") and os.environ.get("NETTI_SINISET", "1").strip() != "0"
+
+
+def kivivarit(cam):
+    """Kivien varit, joita tassa hallissa etsitaan: keltainen ja punainen, Turussa (kiviprofiili kahva_tumma) myos sininen."""
+    return ("keltainen", "punainen", "sininen") if kivi_asetus(cam, "kahva_tumma", False) and siniset_kaytossa() else ("keltainen", "punainen")
+
+
+def sininen_maski(frame):
+    """Sinisen kannen maski (uint8 0/255)."""
+    m = cv2.inRange(cv2.cvtColor(frame, cv2.COLOR_BGR2LAB), (0, 0, 0), (255, 255, 128 - SININEN_B))
+    return cv2.bitwise_and(m, cv2.inRange(cv2.cvtColor(frame, cv2.COLOR_BGR2HSV), (SININEN_H[0], SININEN_SMIN, 30), (SININEN_H[1], 255, 255)))
+
+
 def kahva_maski(frame, vari="keltainen", cam=None):
     """Kahvan varin maski (uint8 0/1): yksi varimuunnos ja cv2.inRange (kynnykset kuten ennen: keltainen b* - 128 >= 16 ja a* - 128 <= 10, punainen H <= 8 tai >= 170, S, V)."""
     if vari == "keltainen":
         # Lab: muovi on keltainen myos vaalealla/varjoisella reunalla (b* >= 16) mutta ei punertava (iho a* > 10): tayttaa
         # kaaren paat, joita HSV-kynnys (S >= 45, V >= 165) leikkasi pois
         m = cv2.inRange(cv2.cvtColor(frame, cv2.COLOR_BGR2LAB), (0, 0, 128 + 16), (255, 128 + 10, 255))
+    elif vari == "sininen":
+        m = sininen_maski(frame)
     else:
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
         m = punainen_maski(hsv, cam)
@@ -615,6 +638,9 @@ def kahva_silhuetti(frame, uv0, puolikas=40, Z=KAHVA_YLINAYTE, vari="keltainen",
     if vari == "keltainen":
         feat = b
         coarse = (b >= 16) & (a <= 10) & (dE >= 8)
+    elif vari == "sininen":
+        feat = -b
+        coarse = (b <= -20) & (dE >= 12)
     else:
         feat = a
         coarse = (a >= 24) & (L <= 60) & (dE >= 15)
@@ -630,6 +656,8 @@ def kahva_silhuetti(frame, uv0, puolikas=40, Z=KAHVA_YLINAYTE, vari="keltainen",
     du = cv2.resize(dE, (cw * Z, ch * Z), interpolation=cv2.INTER_CUBIC)
     if vari == "keltainen":
         mu = (fu >= level) & (au <= 10) & (du >= 8)
+    elif vari == "sininen":
+        mu = (fu >= level) & (du >= 10)
     else:
         mu = (fu >= level) & (Lu <= 70) & (du >= 12)
     mu = cv2.morphologyEx(mu.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))

@@ -78,6 +78,14 @@ treenipelissä 7.12. 8 / 43 ja Kalmari - Sinnemäessä noin 24 / 90 kaukopään 
 
 Muissa testipeleissä uusia kuvia kauempaa ei vielä ole; niissä pelkkä aikaisempi aloitus muutti tyypillistä eroa näin: Kalmari - Sinnemäki 5,7 -> 5,3, Hyvinkää 06 3,2 -> 2,8, Hyvinkää 02 4,4 -> 4,5.
 
+## Siniset kivet (Turku, 31.12.2026)
+
+Turun peleissä toisella joukkueella voi olla siniset kivet. Verkon kanssa ohjelma etsii myös ne (`kivi_netti.kivivarit`, `sininen_maski`; pois `NETTI_SINISET=0`). Pesän rengas, viivat ja pressu ovat samanvärisiä, joten sininen luetaan vain taustasta
+poikkeavista kohdista, ja saapuva kivi tarkistetaan "ei kivi" -verkolla. Kello näyttää pelin kaksi väriä (`pelin_varit`). Testi (`cszlyeuK7IE`, 22 min): 13 punaista ja 9 sinistä heittoa. Verkko, joka ei ollut nähnyt sinisiä kiviä, oli varma
+kaikista 22:sta heittopäässä ja 18 / 19 kaukopäässä; tyypillinen ero päiden välillä oli punaisilla 3,0 ja sinisillä 5,6 astetta/s. Peleissä, joissa ei ole sinisiä, tulos ei muuttunut.
+
+**Kalibrointi** hyväksytään myös, kun sinisen renkaan ulkoreunan edessä on esine (`renkaan_osumat`): vähintään 75 % reunasta kohdallaan ja kolme muuta rengasta enintään 0,6 cm:n virheellä. Aiemmin mestaruussarjan peli 29.11. hylättiin tästä syystä.
+
 ## Testit (aiempi paketti, sama kulmaverkko)
 
 Totuutta ei ole, joten mittari on päiden sopu: heitto- ja kaukopää mitataan eri kameroilla tietämättä toisistaan, ja niiden suhteen pitää noudattaa hidastumislakia. Kaikki testipelit ovat sellaisia, joita verkko ei ole nähnyt.
@@ -126,7 +134,6 @@ ja epävarmuus 0,11-1,50 kierrosta. Myös Hyvinkään pätkä (peli 06) ajettiin
 
 * Törmäys kaukopäässä muuttaa kierrettä. Jos ohjelma ei tunnista törmäystä, päät ovat ristiriidassa (`kierre_lahde = ristiriita`, `kierre_varma = 0`).
 * 720p-kuvassa keltaisen kiven kahva erottuu heittopäässä huonosti. 1080p on selvästi parempi.
-* Osassa Turun peleistä toisella joukkueella on siniset kivet. Seuranta ei tunnista niitä lainkaan.
 * Heittopään merkinnät perustuvat hidastumislakiin. Jos laki olisi väärin, sama virhe siirtyisi osittain verkkoon, eikä päiden sopu paljastaisi sitä. Laki on sovitettu ennen tätä opetusta aiemmalla verkolla.
 * Muutamissa Turun videoissa kamerat ovat eri ajassa: `halli2_bLgm`:ssä ero kasvaa yli 6 minuuttiin, `CDUwn4cXWyw`:ssä se on vakio 1,7 s. Hog-hog-ajat ovat niissä väärin.
 * Uudenlainen asuste voi yhä huijata "ei kivi" -verkkoa, kunnes siitä on kuvia opetuksessa.

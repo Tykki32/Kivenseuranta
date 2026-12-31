@@ -52,7 +52,7 @@ class PesaKartta:
         """[(X', Y', ala_px)]: kiven varisten kahvablobien paikat pesan alueella. ala_med: odotettu ala (px / (px / cm)^2), rajaa pois liian pienet ja suuret blobit."""
         m = self.m
         out = []
-        for u, v, ala, bb in m.kahva(ruutu, self.alue, vari, taustaero=(vari == "punainen")):
+        for u, v, ala, bb in m.kahva(ruutu, self.alue, vari, taustaero=(vari != "keltainen")):
             X, Y = m.oikaistu_maahan(u, v)
             if not (abs(X) <= LEPO_X_CM and LEPO_Y_CM[0] <= Y <= LEPO_Y_CM[1]):
                 continue

@@ -3,6 +3,7 @@
 
 Käsittelee kansion /data/ulos valmiiksi ladatut tiedostot hd_<tunnus>.mp4 yksi kerrallaan: kalibroi videon, seuraa kiviä kuten ohjelma normaalisti ja tallentaa kiven pienet kuvat
 (112 x 112 px), ajat ja paikat tiedostoon /data/ulos/leikkeet2_<tunnus>.txt (NumPyn pakattu npz; pääte .txt, jotta tiedosto näkyy sivulla). Kierrettä ei mitata eikä videota tallenneta.
+Versio 3: myös siniset kivet; kalibrointi sietää esineen renkaan reunan edessä.
 Versio 2: kivi seurataan kuvan reunaan asti ja väärät kohteet (pää, takki, nauha) hylätään verkolla. Asennettuun ohjelmaan ei kosketa: ohjelmasta (/app) tehdään
 tilapäinen kopio, johon vaihdetaan kansion uusi_ohjelma tiedostot. Leikkaa myös aiemmin leikatut pelit uudelleen; vanhat leikkeet_-tiedostot jäävät ennalleen.
 Ei muuta eikä poista mitään: videot, youtube.txt, käsiteltyjen lista ja ohjelman asetukset jäävät ennalleen. Kalibroinnit kirjoitetaan tilapäiskansioon.
@@ -14,6 +15,7 @@ import glob, json, os, re, shutil, subprocess, sys, time
 ULOS = os.environ.get("LEIKKAUS_KANSIO", "/data/ulos"); TILAP = os.environ.get("LEIKKAUS_TILAP", "/tmp/leikkaus2"); ASENNETTU = os.environ.get("LEIKKAUS_APP", "/app"); APP = os.path.join(TILAP, "app"); UUSI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uusi_ohjelma")
 ALKU_S, KESTO_S, KOKO, PXCM, Z_CM = 1200.0, 2400.0, 112, 1.75, 20.0
 KOKONAAN = {"jwE8dAViw2s", "THeEAsTpjXo"}        # testipelit: koko peli
+SINISET = {"cszlyeuK7IE", "6_RkW1Q52Zc", "05uWa1kedD8"}      # siniset kivet: leikataan kertaalleen uudelleen versiolla 3
 
 
 def valmis_lataus(tunnus):
@@ -28,6 +30,8 @@ def valmis_lataus(tunnus):
 def leikattu(x):
     """Valmis, jos kiviä löytyi (tyhjä tulos yritetään kerran uudelleen: kalibrointi on voinut korjaantua ohjelman päivityksessä)."""
     p = os.path.join(ULOS, f"leikkeet2_{x}.txt")
+    if x in SINISET and not os.path.exists(os.path.join(TILAP, x + ".siniset")):
+        return False
     return os.path.exists(p) and (os.path.getsize(p) > 100000 or os.path.exists(os.path.join(TILAP, x + ".tyhja")))
 
 
@@ -83,7 +87,7 @@ def leikkaa(tunnus):
         an.sulje()
     except Exception:
         pass
-    meta = dict(versio=2, ei_kivi=[[str(q) for q in x] for x in an.tapahtumat if x[0] == "ei_kivi"], tunnus=tunnus, fps=float(l.fps), kesto=kesto, alku=a, loppu=b, heitot=H, sarjat=[{k: (None if x[k] is None else x[k] if isinstance(x[k], (bool, str)) else float(x[k])) for k in ("kauko", "puoli", "vari", "t_irr")} for x in S])
+    meta = dict(versio=3, ei_kivi=[[str(q) for q in x] for x in an.tapahtumat if x[0] == "ei_kivi"], tunnus=tunnus, fps=float(l.fps), kesto=kesto, alku=a, loppu=b, heitot=H, sarjat=[{k: (None if x[k] is None else x[k] if isinstance(x[k], (bool, str)) else float(x[k])) for k in ("kauko", "puoli", "vari", "t_irr")} for x in S])
     D = {"meta": np.frombuffer(json.dumps(meta).encode(), np.uint8)}
     for k, x in enumerate(S):
         D[f"A{k}"], D[f"K{k}"] = x["A"], x["kuvat"]
@@ -104,6 +108,8 @@ def valmistele_ohjelma():
 
 def main():
     os.makedirs(TILAP, exist_ok=True); tyhja = 0; valmistele_ohjelma()
+    for p in glob.glob(os.path.join(TILAP, "*.tyhja")) + glob.glob(os.path.join(TILAP, "*.virhe")):       # uusi versio: aiemmin epäonnistuneet pelit yritetään uudelleen
+        os.remove(p)
     while tyhja < 240:                              # lopettaa, kun uusia valmiita latauksia ei ole tullut neljään tuntiin
         q = pelit()
         if not q:
@@ -111,6 +117,8 @@ def main():
         tyhja = 0; print(time.strftime("%H:%M:%S"), "aloitetaan", q[0], f"(jonossa {len(q)})", flush=True)
         if subprocess.run([sys.executable, os.path.abspath(__file__), "--peli", q[0]]).returncode != 0:
             open(os.path.join(TILAP, q[0] + ".virhe"), "w").close(); print("  epäonnistui, siirrytään seuraavaan", flush=True)
+        elif q[0] in SINISET:
+            open(os.path.join(TILAP, q[0] + ".siniset"), "w").close()
         p = os.path.join(ULOS, f"leikkeet2_{q[0]}.txt")
         if os.path.exists(p) and os.path.getsize(p) <= 100000:
             open(os.path.join(TILAP, q[0] + ".tyhja"), "w").close(); print("  kiviä ei löytynyt", flush=True)

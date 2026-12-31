@@ -350,6 +350,7 @@ RENGAS_MUU_SININEN_N = 2            # sininen "rengas", jonka sisalla ei ole pun
 # yli, renkaan paalla kivia): k1 -0,94...-1,18, sinisen ulkoreunan RMS 3,8-4,0 cm, hoglinea ei loytynyt.
 K1_MAX = 0.3
 SIN_ULKO_RMS_MAX_CM = 1.5
+SIN_ULKO_RMS_OSITTAIN_CM, SIN_ULKO_OSUUS = 2.5, 0.75      # ... paitsi jos vain pieni osa kehasta on pielessa (epauskottava_kalibrointi)
 
 # T-viivan ja keskiviivan ehdokassegmenttien suoran suurin etaisyys napin (punaisen sisaellipsin) keskipisteesta. Oikeat viivat: 0-6 px; vaarat valinnat
 # Seniorien SM 12/2026 moodikuvissa: 25-49 px napin ohi.
@@ -1633,13 +1634,26 @@ def piirra_overlay(td):
 
 
 # =====================================================================================================================
-def epauskottava_kalibrointi(k1, resr):
-    """Syy (teksti), jos kalibrointi on epauskottava (K1_MAX, SIN_ULKO_RMS_MAX_CM), muuten None. resr: residuaalit_reunat (avain -> (rms_cm, mediaani_cm, n))."""
+def renkaan_osumat(malli, d, nimi="sin_ulko"):
+    """Osuus renkaan reunapisteista, jotka ovat enintaan 1 cm paassa oikeasta sateesta (0...1); jos pienella osalla kehaa on jotain edessa, loput osuvat silti kohdalleen."""
+    pts, sc = d["rengas"].get(nimi, ((), None))
+    if not len(pts):
+        return 0.0
+    xy = malli.kuva_fyysiseksi(pts); sign = 1.0 if RENGAS_REUNAT[nimi][2] else -1.0
+    return float(np.mean(np.abs(np.hypot(xy[:, 0], xy[:, 1]) - RINGS_CM[nimi] - sign * d["g"] * sc) <= 1.0))
+
+
+def epauskottava_kalibrointi(k1, resr, osumat=None):
+    """Syy (teksti), jos kalibrointi on epauskottava (K1_MAX, SIN_ULKO_RMS_MAX_CM), muuten None. resr: residuaalit_reunat (avain -> (rms_cm, mediaani_cm, n)).
+    osumat (renkaan_osumat): sinisen ulkoreunan RMS saa ylittaa rajan (enintaan SIN_ULKO_RMS_OSITTAIN_CM), jos vahintaan SIN_ULKO_OSUUS pisteista on kohdallaan ja kaikki kolme muuta rengasta ovat tarkkoja:
+    silloin virhe tulee pienesta osasta kehaa (pelaaja, pressu tai varjo reunan paalla), ei kalibroinnista (Turku 28.-29.11.2026)."""
     syyt = []
     if abs(k1) > K1_MAX:
         syyt.append(f"objektiivin vaaristyma k1 {k1:+.2f} (sallittu +-{K1_MAX:.1f}; hyvissa kalibroinneissa noin 0)")
     sin = resr.get("sin_ulko")
-    if sin is not None and sin[0] > SIN_ULKO_RMS_MAX_CM:
+    ositt = (osumat is not None and sin is not None and sin[0] <= SIN_ULKO_RMS_OSITTAIN_CM and sin[2] >= 120 and osumat >= SIN_ULKO_OSUUS
+             and all(resr.get(k) is not None and resr[k][0] <= 0.6 and resr[k][2] >= 150 for k in ("sin_sisa", "pun_ulko", "pun_sisa")))
+    if sin is not None and sin[0] > SIN_ULKO_RMS_MAX_CM and not ositt:
         syyt.append(f"sinisen ulkoreunan sovitusvirhe {sin[0]:.1f} cm (sallittu {SIN_ULKO_RMS_MAX_CM:.1f} cm; hyvissa alle 0,6 cm)")
     return "; ".join(syyt) or None
 
@@ -1666,7 +1680,10 @@ def kalibroi_puoli(video, puoli, ulos, k1_vapaa=True, koko_video=0, moodi=None):
     print("  reunasovitus, residuaalit (cm RMS / mediaani / n): "
           + ", ".join(f"{k} {v[0]:.2f}/{v[1]:+.2f}/{v[2]}" for k, v in resr.items()))
     res = {k: {"rms_cm": v[0], "mediaani_cm": v[1], "n": v[2]} for k, v in resr.items()}
-    syy = epauskottava_kalibrointi(malli.k1, resr)
+    osumat = renkaan_osumat(malli, d) if d else None
+    if osumat is not None:
+        print(f"  sinisen ulkoreunan pisteista {osumat:.0%} enintaan 1 cm paassa")
+    syy = epauskottava_kalibrointi(malli.k1, resr, osumat)
     if syy:
         print(f"  HYLATTY: kalibrointi ({puoli}) ei ole uskottava: {syy}", flush=True)
         raise RuntimeError(f"kalibrointi ({puoli}) ei ole uskottava: {syy}")

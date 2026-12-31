@@ -32,7 +32,7 @@ VARI_KIERRE = (255, 215, 110)            # vaalea sininen
 VARI_IRROITUSPISTE = (0, 0, 0)           # irroituksen kohdan ympyra: musta (valkoinen reuna nakyy tummallakin jaalla)
 IRROITUSPISTE_R = 11                     # ympyran sade (px) ja viivan paksuus
 VARI_PANEELI = (30, 30, 30)
-VARI_NIMI = {"keltainen": (60, 220, 255), "punainen": (120, 120, 255)}        # kiven nimen vari kuvassa (BGR)
+VARI_NIMI = {"keltainen": (60, 220, 255), "punainen": (120, 120, 255), "sininen": (255, 170, 90)}        # kiven nimen vari kuvassa (BGR)
 VARI_HARMAA = (170, 170, 170)
 VARI_VALKOINEN = (255, 255, 255)
 FONTTI = cv2.FONT_HERSHEY_SIMPLEX
@@ -214,7 +214,7 @@ def kello_rivit(kt):
     heittokohtainen aika: kayva kello -> kuluva aika, muuten viimeisimman heiton aika. Kello kay, kun edellisen heiton kivet ovat pysahtyneet, ja pysahtyy kun heitto lahtee liikkeelle;
     paan ensimmaiselle heitolle ei aikaa."""
     rivit = [("Kello", VARI_VALKOINEN, f"{kt['kay'].capitalize()} käy" if kt["kay"] else "seis")]
-    for vari in ("keltainen", "punainen"):
+    for vari in kt.get("varit", ("keltainen", "punainen")):
         rivit.append((f"{vari.capitalize()}: {_aika(kt['yht'].get(vari, 0.0))}", VARI_NIMI[vari], "käy" if kt["kay"] == vari else ""))
     if kt["kay"] is not None:
         rivit.append((f"Heitto: {_aika(kt['juokseva_s'])}", VARI_VALKOINEN, "kuluva aika"))
