@@ -31,7 +31,7 @@ Vauhdilla 1 m/s kierre hidastuu 2,2 % sekunnissa, kun kierre on 90 astetta/s, ja
 
 ## Verkko ja opetus
 
-Yksi verkko molemmille halleille: `Netti_01_01`:n `pieni`-rakenne (0,48 M parametria, 56 x 56 px leike, 60 kulmalokeroa, jakso 180 astetta). Verkko näkee aina yhden kuvan kerrallaan; kuvat yhdistää kierteeksi tavallinen laskenta.
+Yksi verkko molemmille halleille: `Netti_01_01`:n `pieni`-rakenne kaksinkertaisilla leveyksillä (1,9 M parametria, 56 x 56 px leike, 60 kulmalokeroa, jakso 180 astetta; käytössä oleva verkko: ks. Verkko 2.1.2027). Verkko näkee aina yhden kuvan kerrallaan; kuvat yhdistää kierteeksi tavallinen laskenta.
 Nykyisen koodin kulmia tai kierteitä ei käytetty opetuksessa.
 
 **Merkinnät (`opeta3.py`)**
@@ -99,12 +99,35 @@ jäivät 10–20 % liian pieniksi. Nyt kopioruutujen osuus lasketaan vain ruudui
 
 Aiemmin analysoidut Turun pelit voi ajaa uudelleen; virheen tunnistaa siitä, että 21,945 m / `hog_hog_s` on selvästi suurempi kuin nopeuksien `nopeus_hog1_m_s` ja `nopeus_hog2_m_s` keskiarvo.
 
-## Uusi kulmaverkko 1.1.2027 (pitkä opetus näytönohjaimella)
+## Verkko 2.1.2027 (iso7) – KÄYTÖSSÄ
+
+Rakenne sama kuin ennen, leveydet kaksinkertaiset (1,9 M parametria). Opetus Colabin L4:llä 2,5 h, 340 000 kuvaa, kukin noin 368 kertaa. Opetuskoodi: `tools/kierreverkko_opetus/colab/`.
+
+* **Merkinnät:** kulmasta palkitaan ja rangaistaan vain kuvissa, joiden oikea kulma tiedetään heiton käyrältä, ja silloin aina samalla tavalla: varma oikea on paras, "en näe" keskellä ja varma väärä huonoin.
+* **Keinotekoiset peitot:** jalka, käsivarsi tai harja kahvan päällä. Tavoite riippuu siitä, kuinka iso osa kahvasta jää näkyviin. Aiemmissa opetuksissa harjakuvan tavoite oli aina "en näe", mikä teki verkosta turhan aran.
+* **Värit:** 45 %:ssa kuvista satunnaiset värit tai harmaasävy, 30 %:ssa selvästi eri valoisuus.
+
+Testi peleillä, joita verkko ei ole nähnyt (02, 06, 09, 7.12. Turku, `Nru4oxJjcR4`, `mlPgS6GWABg`, `THeEAsTpjXo`); noin 74 000 kuvaa, joiden oikea kulma tiedetään. Käyrä on sovitettu kolmannen verkon lukemiin:
+
+| | pieni5 | **iso7** |
+|---|---|---|
+| Varmoja lukemia (raja 0,7) | 96,6 % | 97,7 % |
+| Tyypillinen virhe | 1,60° | 1,52° |
+| Varmoista yli 15° pielessä | 0,24 % | 0,19 % |
+| Varmoja, kun kahvasta näkyy 40–80 % (keinotekoinen peitto) | 43 % | 82 % |
+| Varmoja, kun kahvasta näkyy alle 10 % | 5 % | 2 % |
+| Harmaasävykuvista varmoja | 56 % | 96 % |
+| Heittoja, joissa molemmat päät varmoja | 395 | 401 |
+| Päiden ero samoissa 393 heitossa, keskiarvo | 4,63 °/s | 4,70 °/s |
+
+Kuvakohtainen parannus on selvä kaikissa ryhmissä. Päiden ero ei muuttunut (muutos -0,07, 95 % väli -0,20 ... 0,07): se tulee lähinnä heittojen omasta vaihtelusta, ei lukemisesta. Laskenta on noin kaksi kertaa hitaampaa (noin 3,5 s heittoa kohti, pieni verkko 1,8 s).
+
+## Kulmaverkko 1.1.2027 (pitkä opetus näytönohjaimella, korvattu 2.1.2027)
 
 Samankokoinen verkko (0,48 M parametria) opetettiin Colabin T4:llä 305 000 kuvalla (36 aineistoa, kukin kuva 77 kertaa) ja vuorotellen hidastumismallin kanssa. Testipelit eivät olleet opetuksessa (02, 06, 09, 7.12. Turku, `Nru4oxJjcR4`,
 `mlPgS6GWABg`, `THeEAsTpjXo`). Vertailussa myös kaksi kertaa leveämpi verkko (1,9 M parametria, 2,4 kertaa hitaampi), jota ei otettu käyttöön, koska sen hyöty jäi pieneksi.
 
-| | Aiempi | **Käytössä** | Leveämpi |
+| | Aiempi | Pieni (1.1.2027) | Leveämpi |
 |---|---|---|---|
 | Yhden kuvan kulmavirhe, vapaa kivi | 1,6° | 1,3° | 1,2° |
 | Yhden kuvan kulmavirhe, 0,6 s ennen irrotusta | 4,0° | 2,8° | 2,7° |
@@ -171,7 +194,7 @@ Pelaaja pitää kahvaa ensin lähes paikallaan ja antaa kierteen vasta irrotukse
 
 Ellei tulos ole varma, mittaus alkaa kuten ennen. Käytetty alku on tuloksessa `t_irti`. Painoissa on myös tulos "käsi kahvalla" (`h/w`, `h/b`), mutta ohjelma ei käytä sitä: yhdestä kuvasta ei näe, onko kierre jo alkanut.
 
-**Verkko 1.1.2027 (pieni5).** Opetus Colabissa: heittopään merkinnät heiton omasta kierteestä (kaukopään arvo vain ennakkona), heitot ilman kaukopäätä mukaan, käsi kahvalla kolmantena tuloksena. Yhdeksän pelin osaa, joita verkko ei ole nähnyt:
+**Verkko 1.1.2027 (pieni5, korvattu 2.1.2027).** Opetus Colabissa: heittopään merkinnät heiton omasta kierteestä (kaukopään arvo vain ennakkona), heitot ilman kaukopäätä mukaan, käsi kahvalla kolmantena tuloksena. Yhdeksän pelin osaa, joita verkko ei ole nähnyt:
 
 | | Edellinen verkko | Uusi verkko, `LUKU_RAJA` 0,7 |
 |---|---|---|
