@@ -99,7 +99,22 @@ jäivät 10–20 % liian pieniksi. Nyt kopioruutujen osuus lasketaan vain ruudui
 
 Aiemmin analysoidut Turun pelit voi ajaa uudelleen; virheen tunnistaa siitä, että 21,945 m / `hog_hog_s` on selvästi suurempi kuin nopeuksien `nopeus_hog1_m_s` ja `nopeus_hog2_m_s` keskiarvo.
 
-## Testit (aiempi paketti, sama kulmaverkko)
+## Uusi kulmaverkko 1.1.2027 (pitkä opetus näytönohjaimella)
+
+Samankokoinen verkko (0,48 M parametria) opetettiin Colabin T4:llä 305 000 kuvalla (36 aineistoa, kukin kuva 77 kertaa) ja vuorotellen hidastumismallin kanssa. Testipelit eivät olleet opetuksessa (02, 06, 09, 7.12. Turku, `Nru4oxJjcR4`,
+`mlPgS6GWABg`, `THeEAsTpjXo`). Vertailussa myös kaksi kertaa leveämpi verkko (1,9 M parametria, 2,4 kertaa hitaampi), jota ei otettu käyttöön, koska sen hyöty jäi pieneksi.
+
+| | Aiempi | **Käytössä** | Leveämpi |
+|---|---|---|---|
+| Yhden kuvan kulmavirhe, vapaa kivi | 1,6° | 1,3° | 1,2° |
+| Yhden kuvan kulmavirhe, 0,6 s ennen irrotusta | 4,0° | 2,8° | 2,7° |
+| Molemmista päistä varma mittaus (heittoja) | 380 | 388 | 389 |
+| Päiden välinen ero, samat 369 heittoa (keskiarvo) | 4,5 °/s | 4,3 °/s | 4,4 °/s |
+
+Päiden välinen ero ei enää johdu verkosta: kolmen verkon virheet samoissa heitoissa korreloivat 0,80–0,94, ja verkkokohtainen osa on noin 2 °/s. Katselusuunta ja kulmasta riippuva lukuharha (alle 1°) eivät selitä loppua (noin 4,4 °/s).
+"Ei kivi" -tarkistus käyttää edelleen omaa verkkoaan (`kivi_paino.npz`).
+
+## Testit (aiempi paketti, aiempi kulmaverkko)
 
 Totuutta ei ole, joten mittari on päiden sopu: heitto- ja kaukopää mitataan eri kameroilla tietämättä toisistaan, ja niiden suhteen pitää noudattaa hidastumislakia. Kaikki testipelit ovat sellaisia, joita verkko ei ole nähnyt.
 
