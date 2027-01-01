@@ -21,12 +21,14 @@ KANSI_RIVI, KANSI_SARAKE = 45.0, 27.5       # matalan kameran halli (kivi_asetus
 MAX_RUUTUJA = 90
 HAKURAJA, HAKURAJA_NOPEA = 420.0, 1080.0      # astetta/s; nopeampaa haetaan vain, jos mikään hitaampi ei istu lukemiin
 ALKU_ETU_S = 0.6         # heittopää: osa pelaajista irrottaa aikaisin, joten mittaus alkaa näin paljon ennen ohjelman irrotushetkeä (verkko jättää itse pois kuvat, joissa käsi on kahvalla)
-KASI_ETU_S = 1.5         # heittopää, kun verkko tunnistaa myös käden kahvalla (painoissa h/w, h/b): näin kaukaa ennen ohjelman irrotushetkeä haetaan oikeaa irrotusta
-KASI_IKKUNA_S = 0.7      # irrotuksen jälkeen on jäätävä vähintään näin pitkä mittausjakso
-KASI_RATA_ASTE, KASI_TAUKO_S = 5.0, 0.3       # irrotusta siirretään aikaisemmaksi niin kauan kuin lukemat osuvat samalle radalle (viiden mediaani enintään näin monta astetta, aukko enintään näin pitkä)
+ALKU_HAKU_S = 2.0        # heittopää: kierteen alkua haetaan kulmista näin kaukaa ennen ohjelman irrotushetkeä
+ALKU_IKKUNA_S = 0.7      # kierteen alun jälkeen on jäätävä vähintään näin pitkä mittausjakso
+ALKU_HYOTY, ALKU_MUUTOS = 15.0, 25.0          # taite on selvä, kun se parantaa sovitusta vähintään näin paljon ja kierre (astetta/s) muuttuu siinä vähintään näin paljon
+RATA_ASTE, RATA_TAUKO_S = 5.0, 0.3            # ellei taitetta ole: alku siirtyy aikaisemmaksi niin kauan kuin lukemat osuvat samalle radalle (viiden mediaani enintään näin monta astetta, aukko enintään näin pitkä)
 PYSAHTYNYT_CM = 8.0      # kaukopää: ruudut, joissa kivi on enintään näin lähellä lopullista paikkaansa, jätetään pois
 HIDAS_SD = 4.0           # hidas kierre: mittaus on varma myös ilman varmaa suuntaa, kun hajonta (astetta/s) on enintään tämä
 MIN_PUNAISTA = 0.13
+LUKU_RAJA = 0.7          # lukema on varma, kun seitsemän todennäköisintä lokeroa (21 astetta) saavat yhteensä yli tämän osuuden; rajalla 0,5 verkko lukee käsivarren suunnan kahvana, kun kahva on kokonaan käden takana
 LAHI_SD_MATALA = 1.1                        # Turku: heittopään toteutunut hajonta / laskettu epävarmuus (testipelit 1080p 0,8 ja 720p 1,2)
 _KANSIO = os.path.dirname(os.path.abspath(__file__))
 PAINOT = os.path.join(_KANSIO, "kierreverkko_paino.npz")                  # yhteinen verkko: Hyvinkää ja Turku
@@ -185,25 +187,52 @@ def _ennakko(om, mediaani=65.0, sigma=0.8):
     return 0.5 * (np.log(a / mediaani) / sigma) ** 2 + np.log(a)
 
 
-def kasi_irti(t, z, ikkuna=KASI_IKKUNA_S):
-    """Hetki, josta alkaen käsi on irti: kuvittaisten käsilukujen (z > 0 = käsi kahvalla) todennäköisin jako 'ensin käsi, sitten vapaa'. None, ellei jako ole selvä."""
-    q = np.clip(1.0 / (1.0 + np.exp(-np.asarray(z, float))), 0.05, 0.95); c = np.r_[0.0, np.cumsum(np.log(q / (1.0 - q)))]; k = np.r_[True, t <= t[-1] - ikkuna]; j = int(np.argmax(np.where(k, c, -1e9)))
-    return None if j < 3 or c[j] < 6.0 or c[j] - c[-1] < 6.0 else float((t[j - 1] + t[min(j, len(t) - 1)]) / 2.0)
+def _sovitus(M, y, kierroksia=8):
+    """Robusti (Cauchy, 3 astetta) pienimmän neliösumman sovitus -> (kertoimet, kustannus)."""
+    w = np.ones(len(y))
+    for _ in range(kierroksia):
+        W = M * w[:, None]; x = np.linalg.solve(W.T @ W + 1e-6 * np.eye(M.shape[1]), W.T @ (y * w)); r = y - M @ x; w = 1.0 / np.sqrt(1.0 + (r / 3.0) ** 2)
+    return x, float(np.log1p((r / 3.0) ** 2).sum())
+
+
+def kierteen_alku(t, ero, suunta, ikkuna=ALKU_IKKUNA_S):
+    """Taite, josta alkaen kierre on tasainen: pelaaja pitää kahvaa ensin lähes paikallaan. t, ero = varmat lukemat ajassa, ero = lukema - rata (astetta), suunta = kierteen etumerkki.
+    Ennen taitetta kierre saa olla mikä tahansa vakio, taitteen jälkeen se poikkeaa radasta enintään hieman. Palauttaa ajan tai None, ellei taite ole selvä."""
+    if len(t) < 16:
+        return None
+    d = np.array(ero, float)
+    for i in range(len(d) - 2, -1, -1):                                   # 180 asteen hypyt auki lopusta alkuun
+        m = np.median(d[i + 1:i + 6]); d[i] = m + (d[i] - m + 90.0) % 180.0 - 90.0
+    yksi, x, y = np.r_[np.ones(len(t)), 0.0], np.r_[t - t[-1], 3.0 / 8.0], np.r_[d, 0.0]; suora = _sovitus(np.c_[yksi, x], y)[1]; paras = None      # viimeinen rivi: radan kierre saa muuttua noin 8 astetta/s
+    for a in np.arange(t[0] + 0.15, t[-1] - ikkuna, 0.04):
+        if (t < a).sum() >= 4 and (t >= a).sum() >= 8:
+            k, hinta = _sovitus(np.c_[yksi, x, np.r_[np.minimum(t - a, 0.0), 0.0]], y)
+            if paras is None or hinta < paras[0]:
+                paras = (hinta, a, k[2])
+    return float(paras[1]) if paras and (suora - paras[0]) * min(1.0, 60.0 / len(t)) > ALKU_HYOTY and -paras[2] * suunta > ALKU_MUUTOS else None
 
 
 def irti_radan_mukaan(t, ero, hyva, alku):
     """Käsi näkyy kiven päällä vielä irrotuksen jälkeen: jatketaan hetkeä alku taaksepäin niin kauan kuin varmat lukemat (ero = lukema - rata, astetta) osuvat samalle radalle."""
     k = np.nonzero(hyva & (t < alku + 0.15))[0][::-1]; tulos = edellinen = alku
     for q in range(len(k)):
-        if edellinen - t[k[q]] > KASI_TAUKO_S or abs(np.median(ero[k[q:q + 5]])) > KASI_RATA_ASTE:
+        if edellinen - t[k[q]] > RATA_TAUKO_S or abs(np.median(ero[k[q:q + 5]])) > RATA_ASTE:
             break
         edellinen = t[k[q]]; tulos = min(tulos, edellinen)
     return float(tulos)
 
 
+def alku_pois(t, ero, hyva, alku, ikkuna=ALKU_IKKUNA_S):
+    """Mittauksen alku myöhemmäksi niin kauan kuin ensimmäiset varmat lukemat ovat yhtenäisesti sivussa radasta (viiden mediaani yli 1,4 x RATA_ASTE tai ensimmäinen yli 3 x RATA_ASTE)."""
+    k = np.nonzero(hyva & (t >= alku))[0]; q = 0
+    while q + 5 < len(k) and t[k[q]] <= t[-1] - ikkuna and (abs(np.median(ero[k[q:q + 5]])) > 1.4 * RATA_ASTE or abs(ero[k[q]]) > 3.0 * RATA_ASTE):
+        q += 1
+    return float(alku if q == 0 else t[k[q]])
+
+
 def arvioi(cam, vari, havainnot, t_alku, kauko=False, omega_ennakko=None):
-    matala = bool(kv.kivi_asetus(cam, "kahva_tumma", False)); kasi = not kauko and "h/w" in verkko(matala)["P"]
-    hav = [h for h in havainnot if kauko or h[0] >= t_alku - (KASI_ETU_S if kasi else ALKU_ETU_S)]
+    matala = bool(kv.kivi_asetus(cam, "kahva_tumma", False))
+    hav = [h for h in havainnot if kauko or h[0] >= t_alku - ALKU_HAKU_S]
     if len(hav) < 8:
         return dict(virhe=f"liian vahan kelvollisia ruutuja ({len(hav)})", ruutuja=len(hav))
     hav = sorted(hav, key=lambda h: h[0])
@@ -220,7 +249,7 @@ def arvioi(cam, vari, havainnot, t_alku, kauko=False, omega_ennakko=None):
         kl = [leike(cam, X[k], Y[k], hav[k][4], hav[k][5], hav[k][6]) for k in i]; ok = np.array([u <= 0.3 for _, u in kl]); i = i[ok]; kuvat = [im for (im, _), o in zip(kl, ok) if o]
         if len(i) < 8:
             return dict(virhe=f"liian vahan kelvollisia ruutuja ({len(i)})", ruutuja=len(i))
-    tark = [im for im, k in zip(kuvat, i) if t[k] >= t_alku - ALKU_ETU_S] if kasi else kuvat                  # kivi / ei kivi: käsi kahvalla -kuvat eivät saa hylätä kiveä
+    tark = [im for im, k in zip(kuvat, i) if t[k] >= t_alku - ALKU_ETU_S] if not kauko else kuvat                  # kivi / ei kivi: käsi kahvalla -kuvat eivät saa hylätä kiveä
     if len(tark) < 8:
         return dict(virhe=f"liian vahan kelvollisia ruutuja ({len(tark)})", ruutuja=len(tark))
     z_kivi = kivi_luku(tark)
@@ -228,29 +257,47 @@ def arvioi(cam, vari, havainnot, t_alku, kauko=False, omega_ennakko=None):
         return dict(virhe="seurattu kohde ei ole kivi", ruutuja=len(i), ei_kivi=True, kivi_luku=z_kivi)
     if not matala and vari == "punainen" and punaista(tark) < MIN_PUNAISTA:
         return dict(virhe="seurattu kohde ei ole punainen kivi", ruutuja=len(i), ei_kivi=True)
-    if not kasi:
-        return _mittaa(t, f, Y, i, ku.ennusta([verkko(matala)], np.array(kuvat, np.uint8), kierrot=(0,)), matala, kauko, omega_ennakko)
-    p, zk = ku.ennusta_kasi(verkko(matala), np.array(kuvat, np.uint8)); ti = t[i]
+    p = ku.ennusta([verkko(matala)], np.array(kuvat, np.uint8), kierrot=(0,))
+    if kauko:
+        return _mittaa(t, f, Y, i, p, matala, kauko, omega_ennakko)
+    ti = t[i]; luot = np.sort(p, axis=1)[:, -7:].sum(axis=1); hyva, luettu = luot > LUKU_RAJA, luot > 0.5; g = np.nonzero(t >= ti[0])[0]; vg = vauhti(t[g], Y[g])
 
     def alkaen(a):                                                        # mittaus vain kuvista hetkestä a alkaen
-        g = np.nonzero(t >= a)[0]; m = ti >= a
-        return _mittaa(t[g], f[g], Y[g], i[m] - g[0], p[m], matala, kauko, omega_ennakko) if m.sum() >= 8 else dict(virhe="liian vahan ruutuja irrotuksen jalkeen", ruutuja=int(m.sum()))
-    tk = kasi_irti(ti, zk); r = alkaen(tk) if tk is not None else None
-    if r is None or not r.get("varma"):                                   # käsi ei ratkaise: ohjelman oma irrotushetki kuten ennen
-        r0 = alkaen(t_alku - ALKU_ETU_S)
-        return r if r is not None and "virhe" in r0 else r0
-    g = np.nonzero(t >= ti[0])[0]; rata = np.interp(ti, t[g], kierreradat(t[g], vauhti(t[g], Y[g]), r["t_keski"], np.array([r["omega_ml_deg_s"]]))[0]); hyva = np.sort(p, axis=1)[:, -7:].sum(axis=1) > 0.5
-    ero = ku.ero180(ku.KUL[p.argmax(axis=1)], (r["theta0_deg"] + rata) % 180.0); ero = ero - np.median(ero[hyva & (ti >= tk)]); a = irti_radan_mukaan(ti, ero, hyva, tk)
-    if a < tk - 0.02:
-        r2 = alkaen(a); r, tk = (r2, a) if r2.get("varma") else (r, tk)
-    r["t_irti"] = float(tk)
+        k = np.nonzero(t >= a)[0]; m = ti >= a
+        return _mittaa(t[k], f[k], Y[k], i[m] - k[0], p[m], matala, kauko, omega_ennakko) if m.sum() >= 8 else dict(virhe="liian vahan ruutuja irrotuksen jalkeen", ruutuja=int(m.sum()))
+
+    def ero_radasta(r, a):                                                # lukemien poikkeama mitatusta radasta, jatkettuna myös ennen hetkeä a
+        rata = np.interp(ti, t[g], kierreradat(t[g], vg, r["t_keski"], np.array([r["omega_ml_deg_s"]]))[0])
+        e = ku.ero180(ku.KUL[p.argmax(axis=1)], (r["theta0_deg"] + rata) % 180.0); m = hyva & (ti >= a)
+        return e - np.median(e[m]) if m.any() else e
+    ennen = alkaen(t_alku - ALKU_ETU_S); a = min(t_alku + 0.2, ti[-1] - 1.0); r = alkaen(a)
+    if not r.get("varma"):                                                # lyhyt loppuosa ei riitä: kiinteä alku kuten ennen
+        r, a = ennen, t_alku - ALKU_ETU_S
+        if not r.get("varma"):
+            return r
+    for _ in range(2):                                                    # kierteen alku kulmien taitteesta (paikallaan -> tasainen kierre); rata tarkentuu, joten haku kahdesti
+        e = ero_radasta(r, a); b = kierteen_alku(ti[luettu], e[luettu], r["suunta"])
+        if b is None:
+            b = irti_radan_mukaan(ti, e, hyva, a)
+            if ennen.get("varma"):                                        # kiinteä alku on hyvä, jos sen omat ensimmäiset lukemat osuvat radalle
+                b = min(b, alku_pois(ti, ero_radasta(ennen, t_alku - ALKU_ETU_S), hyva, t_alku - ALKU_ETU_S))
+        r2 = alkaen(b)
+        if not r2.get("varma"):
+            break
+        r, a = r2, b
+    for _ in range(3):                                                    # ensimmäiset lukemat vielä yhtenäisesti sivussa radasta: alku myöhemmäksi
+        b = alku_pois(ti, ero_radasta(r, a), hyva, a); r2 = alkaen(b) if b > a + 0.02 else {}
+        if not r2.get("varma"):
+            break
+        r, a = r2, b
+    k = np.nonzero(hyva & (ti >= a))[0]; r["t_irti"] = float(ti[k[0]] if len(k) else a)
     return r
 
 
 def _mittaa(t, f, Y, i, p, matala, kauko, omega_ennakko):
     """Kiertoradan sovitus: t, f, Y = kiven rata (kaikki ruudut), i = ruudut, joista on kuva, p = niiden kulmajakaumat (n, 60)."""
     v = vauhti(t, Y)
-    luot = np.sort(p, axis=1)[:, -7:].sum(axis=1); hyva = luot > 0.5
+    luot = np.sort(p, axis=1)[:, -7:].sum(axis=1); hyva = luot > LUKU_RAJA
     ref = float(np.average(t[i], weights=luot ** 2)); T = float(max(t[i][-1] - t[i][0], 0.3))
     d = max(min(3.0, 8.0 / T), 0.8); P = _rangaistus(p); kerroin = min(1.0, 60.0 / len(i))      # peräkkäiset ruudut eivät ole riippumattomia
     rata = lambda o: np.stack([np.interp(t[i], t, x) for x in kierreradat(t, v, ref, o)]) if len(i) < len(t) else kierreradat(t, v, ref, o)

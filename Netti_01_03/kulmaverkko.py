@@ -124,19 +124,6 @@ def kivi_luku(malli, leikkeet, erakoko=64):
     return np.concatenate([(piirteet(malli, x[j:j + erakoko]) @ P["k/w"] + P["k/b"] + piirteet(malli, x[j:j + erakoko, :, ::-1]) @ P["k/w"] + P["k/b"]) / 2.0 for j in range(0, len(x), erakoko)])
 
 
-def ennusta_kasi(malli, leikkeet, erakoko=64):
-    """Kulman jakauma ja käsi kahvalla samalla läpiviennillä (parametrit h/w, h/b): leikkeet (n, 56, 56, 3, uint8) -> ((n, 60), (n,)); luku > 0 = käsi kahvalla, < 0 = käsi irti (logit). Kuvan ja peilikuvan keskiarvo,
-    sama kuin ennusta(..., kierrot=(0,))."""
-    x = np.asarray(leikkeet, np.uint8).astype(np.float32) / 255.0 - 0.5; P = malli["P"]; jak, luku = [], []
-    for j in range(0, len(x), erakoko):
-        logit, z = 0.0, 0.0
-        for peil in (False, True):
-            h = piirteet(malli, x[j:j + erakoko, :, ::-1] if peil else x[j:j + erakoko]); o = h @ P["d2/w"] + P["d2/b"]; m = o.max(axis=1, keepdims=True)
-            o = o - m - np.log(np.exp(o - m).sum(axis=1, keepdims=True)); logit = logit + (o[:, (-np.arange(NB)) % NB] if peil else o) / 2.0; z = z + (h @ P["h/w"] + P["h/b"]) / 2.0
-        e = np.exp(logit - logit.max(axis=1, keepdims=True)); jak.append(e / e.sum(axis=1, keepdims=True)); luku.append(z)
-    return np.concatenate(jak), np.concatenate(luku)
-
-
 def _ennusta_yksi(malli, leikkeet, tta, kierrot, peilaus, erakoko):
     """Yhden verkon jakauma (n, 60) alkuperäisille leikkeille; TTA: näkymät (kierto a, peilaus) -> jakauma siirretään takaisin (lokerot -a / 3; peilauksessa lokero k -> -k) ja log-keskiarvo.
     kierrot = None: verkon oma oletus (`malli["kierrot"]`, muuten TTA_KIERROT)."""

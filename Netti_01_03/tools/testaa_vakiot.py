@@ -90,13 +90,18 @@ def testaa_yhdista():
     tarkista("omega kasvaa 40 % (pienet mittausvirheet; ennakon leveys ei peita): ristiriita, N lahella heittopaan arviota", rk2["ristiriita"] and abs(rk2["N"] - nk.yhdista(mn, None, t1, t2)["N"]) <= 2.0 * rk2["N_sigma"], f"N {rk2['N']:.2f} +- {rk2['N_sigma']:.2f}")
     import kierreverkko as kvk
     yksin = kvk.yhdista_laki(mn, None, t1, t2, 2.1)["N"]
-    tk_ = np.arange(0.0, 3.0, 0.04); zk_ = np.where(tk_ < 1.0, 4.0, -4.0); a_ = kvk.kasi_irti(tk_, zk_)
-    tarkista("käsi kahvalla: irrotus löytyy kuvien jaosta", a_ is not None and abs(a_ - 1.0) < 0.05, str(a_))
-    zk_[[40, 41]] = 3.0; a_ = kvk.kasi_irti(tk_, zk_)
-    tarkista("käsi kahvalla: kaksi väärää kuvaa vapaassa vaiheessa ei siirrä irrotusta", a_ is not None and abs(a_ - 1.0) < 0.05, str(a_))
-    tarkista("käsi kahvalla: ei käsikuvia tai pelkkiä käsikuvia -> ei irrotushetkeä", kvk.kasi_irti(tk_, np.full(len(tk_), -4.0)) is None and (kvk.kasi_irti(tk_, np.full(len(tk_), 4.0)) or 0.0) <= tk_[-1] - kvk.KASI_IKKUNA_S + 0.05)
+    tk_ = np.arange(0.0, 3.0, 0.04); kohina_ = 1.5 * np.sin(37.0 * tk_)
+    a_ = kvk.kierteen_alku(tk_, np.where(tk_ < 1.0, 70.0 * (1.0 - tk_), 0.0) + kohina_, 1); b_ = kvk.kierteen_alku(tk_, -np.where(tk_ < 1.0, 70.0 * (1.0 - tk_), 0.0) + kohina_, -1)
+    tarkista("kierteen alku löytyy kulmien taitteesta (kumpikin suunta)", a_ is not None and b_ is not None and abs(a_ - 1.0) <= 0.08 and abs(b_ - 1.0) <= 0.08, f"{a_} {b_}")
+    a_ = kvk.kierteen_alku(tk_, (np.where(tk_ < 1.5, 90.0 * (1.5 - tk_), 0.0) + 90.0) % 180.0 - 90.0, 1)
+    tarkista("kierteen alku: yli 90 asteen poikkeama avataan oikein", a_ is not None and abs(a_ - 1.5) <= 0.08, str(a_))
+    tarkista("kierteen alku: tasainen kierre alusta asti tai nopeampi alku -> ei taitetta", kvk.kierteen_alku(tk_, kohina_, 1) is None and kvk.kierteen_alku(tk_, -np.where(tk_ < 1.0, 70.0 * (1.0 - tk_), 0.0), 1) is None)
     ero_ = np.where(tk_ < 0.6, 60.0 * (0.6 - tk_), 0.0); b_ = kvk.irti_radan_mukaan(tk_, ero_, np.ones(len(tk_), bool), 1.0)
     tarkista("irrotus jatketaan taaksepäin radan mukaan, kunnes lukemat poikkeavat radasta", 0.45 <= b_ <= 0.62, f"{b_:.2f}")
+    ero_ = np.where(tk_ < 0.8, 30.0, 1.0); b_ = kvk.alku_pois(tk_, ero_, np.ones(len(tk_), bool), 0.2)
+    tarkista("alku siirtyy myöhemmäksi, kun ensimmäiset lukemat ovat yhtenäisesti sivussa radasta", 0.7 <= b_ <= 0.85, f"{b_:.2f}")
+    tarkista("yksi hyvä alku ei siirry, eikä alku mene viimeisen mittausjakson yli", kvk.alku_pois(tk_, np.zeros(len(tk_)), np.ones(len(tk_), bool), 0.2) == 0.2
+             and kvk.alku_pois(tk_, np.full(len(tk_), 30.0), np.ones(len(tk_), bool), 0.2) <= tk_[-1] - kvk.ALKU_IKKUNA_S + 0.05)
     tarkista("irrotusta ei jatketa aukon yli", kvk.irti_radan_mukaan(tk_, np.zeros(len(tk_)), tk_ > 0.8, 1.0) >= 0.78)
     for nimi_, mf_ in (("vastakkainen suunta", (tf, -2.0 * mn[1], np.radians(2.0), True)), ("moninkertainen kierre", (tf, 4.0 * mn[1], np.radians(2.0), True))):
         rl = kvk.yhdista_laki((mn[0], mn[1], mn[2], True), mf_, t1, t2, 2.1)

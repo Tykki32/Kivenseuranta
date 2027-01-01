@@ -160,15 +160,28 @@ Hyvinkään luvut on laskettu kaukopäästä heittopäähän kuten ennenkin; hei
 **Koko ohjelma** (`netti_live.py`, treenipeli 7.12., 1500-1900 s alkuperäisestä videosta): verkon kanssa kaikki viisi mitattua heittoa olivat varmoja ja kierrosmäärän epävarmuus oli 0,08-0,19 kierrosta. Ilman verkkoa varmoja oli kaksi viidestä
 ja epävarmuus 0,11-1,50 kierrosta. Myös Hyvinkään pätkä (peli 06) ajettiin läpi virheittä.
 
-## Käsi kahvalla
+## Kierteen alku heittopäässä
 
-Kun painoissa on parametrit `h/w` ja `h/b`, verkko antaa jokaisesta heittopään kuvasta myös luvun "käsi kahvalla" (> 0). Mittaus alkaa silloin käden irrotuksesta eikä kiinteästi 0,6 s ennen ohjelman irrotushetkeä:
+Pelaaja pitää kahvaa ensin lähes paikallaan ja antaa kierteen vasta irrotuksessa. Mittaus alkaa siksi kulmien taitteesta (`kierreverkko.arvioi`), ei enää kiinteästi 0,6 s ennen ohjelman irrotushetkeä:
 
-1. `kasi_irti` etsii kuvien todennäköisimmän jaon "ensin käsi, sitten vapaa".
-2. Kierre sovitetaan sen jälkeisiin kuviin.
-3. `irti_radan_mukaan` siirtää irrotusta aikaisemmaksi niin kauan kuin kulmat osuvat samalle radalle, koska käsi näkyy kiven päällä vielä irrotuksen jälkeen. Sitten kierre sovitetaan uudelleen.
+1. Kierre sovitetaan ensin selvästi irrotuksen jälkeisiin kuviin.
+2. `kierteen_alku` hakee kulmista hetken, josta alkaen kierre on tasainen (haku alkaa `ALKU_HAKU_S` = 2 s ennen irrotushetkeä). Sitten kierre sovitetaan uudelleen siitä alkaen.
+3. Ellei selvää taitetta ole, alku siirtyy aikaisemmaksi niin kauan kuin kulmat osuvat samalle radalle (`irti_radan_mukaan`).
+4. `alku_pois` siirtää alkua myöhemmäksi, jos ensimmäiset lukemat ovat yhtenäisesti sivussa radasta.
 
-Ellei jako ole selvä tai tulos varma, mittaus tehdään kuten ennen. Ilman näitä parametreja mikään ei muutu.
+Ellei tulos ole varma, mittaus alkaa kuten ennen. Käytetty alku on tuloksessa `t_irti`. Painoissa on myös tulos "käsi kahvalla" (`h/w`, `h/b`), mutta ohjelma ei käytä sitä: yhdestä kuvasta ei näe, onko kierre jo alkanut.
+
+**Verkko 1.1.2027 (pieni5).** Opetus Colabissa: heittopään merkinnät heiton omasta kierteestä (kaukopään arvo vain ennakkona), heitot ilman kaukopäätä mukaan, käsi kahvalla kolmantena tuloksena. Yhdeksän pelin osaa, joita verkko ei ole nähnyt:
+
+| | Edellinen verkko | Uusi verkko, `LUKU_RAJA` 0,7 |
+|---|---|---|
+| Vapaa heittopää: varmoja kuvia / niistä yli 15 astetta pielessä | 98,8 % / 0,25 % | 97,8 % / 0,15 % |
+| Kaukopää: varmoja kuvia / niistä yli 15 astetta pielessä | 95,3 % / 1,18 % | 93,3 % / 0,65 % |
+| Heitot, joissa molemmat päät varmoja (uusi alun haku mukana) | 390 | 395 |
+| Päiden ero samoissa 389 heitossa, mediaani / keskiarvo (raja 40) | 3,61 / 4,77 astetta/s | 3,44 / 4,57 astetta/s |
+
+Päiden eron muutos ei ole tilastollisesti merkitsevä (parannus 0,20, 95 % väli -0,03 ... 0,41). **Tunnettu heikkous:** kun käsivarsi peittää kahvan kokonaan (käyttäjän arvioimat Turun 20.11. heitot 125, 175, 287, 307, 313 ja 371), verkko lukee rajalla 0,5
+käsivarren suunnan varmana 38 %:ssa heiton alun kuvista (edellinen verkko 0 %), rajalla 0,7 enää 5 %:ssa.
 
 ## Rajoitukset
 
