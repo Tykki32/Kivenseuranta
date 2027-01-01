@@ -258,7 +258,7 @@ def yhdista_laki(mn, mf, t1, t2, v1, v2=None, matka_m=21.945, sigma_suht=0.30):
         mit = [mn if mn[3] else mf]
     ristiriita = len(mit) == 2 and np.sign(mn[1]) != np.sign(mf[1])
     if ristiriita:
-        mit = [min(mit, key=lambda m: (not m[3], m[2] / max(abs(m[1]), 1e-6)))]
+        mit = [mn if mn[3] else min(mit, key=lambda m: (not m[3], m[2] / max(abs(m[1]), 1e-6)))]
     s = 1.0 if mit[0][1] >= 0 else -1.0; r = HIDASTUMINEN_A / HIDASTUMINEN_B; B = HIDASTUMINEN_B
     ph = np.array([phi(m[0]) for m in mit]); y = np.degrees(np.array([abs(m[1]) for m in mit])); w = 1.0 / np.maximum(np.degrees(np.array([m[2] for m in mit])), 1e-3)
     jaannos = lambda x: np.r_[((x[0] + r) * np.exp(-B * x[1] * ph) - r - y) * w, (x[1] - 1.0) / sigma_suht]                              # x = (kierre hetkellä t1 astetta/s, kerroin k)
@@ -267,6 +267,9 @@ def yhdista_laki(mn, mf, t1, t2, v1, v2=None, matka_m=21.945, sigma_suht=0.30):
         e = np.exp(-B * x[1] * ph); D = np.vstack([np.column_stack([e * w, -(x[0] + r) * B * ph * e * w]), [0.0, 1.0 / sigma_suht]]); x = x - np.linalg.solve(D.T @ D, D.T @ jaannos(x)); x = np.array([max(x[0], 0.5), np.clip(x[1], 0.05, 4.0)])
     H = np.linalg.inv(D.T @ D); chi2 = float((jaannos(x) ** 2).sum()) if len(mit) == 2 else None
     if chi2 is not None and chi2 > 9.0:
+        if mn[3]:                                                            # kaukopään kivi on voinut törmätä tai olla väärä: arvo varmasta heittopäästä, merkintä ristiriita jää
+            x1 = yhdista_laki(mn, None, t1, t2, v1, v2, matka_m, sigma_suht)
+            return dict(x1, N_sigma=2.0 * x1["N_sigma"], lahde="ristiriita", ristiriita=True, chi2=chi2)
         ristiriita = True
     tt = np.linspace(t1, t2, 200); om = lambda x: kierre_myohemmin(x[0], phi(tt), x[1]); N = lambda x: s * np.trapezoid(om(x), tt) / 360.0
     J = np.array([N(x + [0.05, 0]) - N(x - [0.05, 0]), (N(x + [0, 0.01]) - N(x - [0, 0.01])) * 5.0]) * [10.0, 10.0]

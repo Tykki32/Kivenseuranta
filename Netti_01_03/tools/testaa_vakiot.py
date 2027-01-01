@@ -88,6 +88,11 @@ def testaa_yhdista():
     tarkista("omega kasvaa: ristiriita", rk["ristiriita"])
     rk2 = nk.yhdista(mn, (tf, om1 * 1.4, np.radians(5.0), True), t1, t2)
     tarkista("omega kasvaa 40 % (pienet mittausvirheet; ennakon leveys ei peita): ristiriita, N lahella heittopaan arviota", rk2["ristiriita"] and abs(rk2["N"] - nk.yhdista(mn, None, t1, t2)["N"]) <= 2.0 * rk2["N_sigma"], f"N {rk2['N']:.2f} +- {rk2['N_sigma']:.2f}")
+    import kierreverkko as kvk
+    yksin = kvk.yhdista_laki(mn, None, t1, t2, 2.1)["N"]
+    for nimi_, mf_ in (("vastakkainen suunta", (tf, -2.0 * mn[1], np.radians(2.0), True)), ("moninkertainen kierre", (tf, 4.0 * mn[1], np.radians(2.0), True))):
+        rl = kvk.yhdista_laki((mn[0], mn[1], mn[2], True), mf_, t1, t2, 2.1)
+        tarkista(f"hidastumislaki, kaukopaassa {nimi_}: ristiriita, kierrosmaara heittopaasta", rl["ristiriita"] and rl["lahde"] == "ristiriita" and abs(rl["N"] - yksin) < 1e-6, f"N {rl['N']:.2f} vs {yksin:.2f}")
     tarkista("omega kasvaa 10 % (mittausvirheiden sisalla): ei ristiriitaa", not nk.yhdista(mn, (tf, om1 * 1.1, np.radians(5.0), True), t1, t2)["ristiriita"])
     tarkista("nopea vaimeneminen (k = 0,040, ~1,3 hajontaa): ei ristiriitaa", not nk.yhdista(mn, (tf, om1 * np.exp(-0.040 * (tf - tn)), np.radians(4.0), True), t1, t2)["ristiriita"])
     tarkista("hidas vaimeneminen (k = 0,003): ei ristiriitaa", not nk.yhdista(mn, (tf, om1 * np.exp(-0.003 * (tf - tn)), np.radians(4.0), True), t1, t2)["ristiriita"])

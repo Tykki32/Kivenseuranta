@@ -162,7 +162,8 @@ ja epävarmuus 0,11-1,50 kierrosta. Myös Hyvinkään pätkä (peli 06) ajettiin
 
 ## Rajoitukset
 
-* Törmäys kaukopäässä muuttaa kierrettä. Jos ohjelma ei tunnista törmäystä, päät ovat ristiriidassa (`kierre_lahde = ristiriita`, `kierre_varma = 0`).
+* Törmäys kaukopäässä muuttaa kierrettä. Jos ohjelma ei tunnista törmäystä, päät ovat ristiriidassa (`kierre_lahde = ristiriita`, `kierre_varma = 0`). Kierrosmäärä lasketaan silloin varmasta heittopäästä, koska kaukopäässä kivi on voinut törmätä tai vaihtua. Kahdeksassa testipelissä (388 heittoa, molemmat päät varmoja)
+  ristiriitaisia oli 8, ja niihin kuuluivat kaikki yli 40 astetta/s erot (3). Muissa 380 heitossa ero oli alle 10 astetta/s 93 %:ssa ja suurimmillaan 23 astetta/s.
 * 720p-kuvassa keltaisen kiven kahva erottuu heittopäässä huonosti. 1080p on selvästi parempi.
 * Heittopään merkinnät perustuvat hidastumislakiin. Jos laki olisi väärin, sama virhe siirtyisi osittain verkkoon, eikä päiden sopu paljastaisi sitä. Laki on sovitettu ennen tätä opetusta aiemmalla verkolla.
 * Muutamissa Turun videoissa kamerat ovat eri ajassa: `halli2_bLgm`:ssä ero kasvaa yli 6 minuuttiin, `CDUwn4cXWyw`:ssä se on vakio 1,7 s. Hog-hog-ajat ovat niissä väärin.
