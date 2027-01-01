@@ -4783,8 +4783,40 @@ def testaa_pakattu_esilataus():
         shutil.rmtree(kansio, ignore_errors=True)
 
 
+def testaa_kellovalinta():
+    """Aikaperustan valinta: kopioruutujen osuus liikkuvan kiven ruuduista (Analyysi._paata_fps_lahde), ei videon alun liikkumattomasta kuvasta."""
+    import types
+
+    def aja(jaksot):
+        """jaksot: (ruutuja, liikkuuko kivi, joka monesko ruutu on kopio; 0 = ei yhtaan, 1 = kaikki) -> fps_lahde jaksojen lopussa"""
+        an = ns.Analyysi.__new__(ns.Analyysi)
+        an.fps, an.fps_lahde, an._fps_auto = 30.0, 25.0, True
+        an.kopioita = an.yksilollisia = an._liike_ruutuja = an._liike_kopioita = 0
+        hp = types.SimpleNamespace(tila="IDLE", heitto=None)
+        an.paat, ulos = dict(vasen=hp), []
+        for n, liike, vali in jaksot:
+            hp.tila, hp.heitto = ("LIIKKUU", types.SimpleNamespace(tila="vahvistettu")) if liike else ("IDLE", None)
+            for k in range(n):
+                kopio = vali > 0 and k % vali == 0
+                if an._fps_auto:
+                    an._laske_liikeruutu(kopio)
+                if kopio:
+                    an.kopioita += 1
+                    continue
+                an.yksilollisia += 1
+                if an._fps_auto and an.yksilollisia + an.kopioita >= 150:
+                    an._paata_fps_lahde()
+            ulos.append(an.fps_lahde)
+        return ulos
+
+    tarkista("kellovalinta: kopioton virta, alussa pysaytyskuva -> 30 r/s heti ensimmaisessa heitossa", aja([(600, False, 1), (150, True, 0)])[-1] == 30.0)
+    tarkista("kellovalinta: 25 r/s -virta (kopio joka kuudes) -> 25 r/s alusta loppuun", aja([(300, False, 6), (150, True, 6), (2000, False, 1), (1000, True, 6)]) == [25.0] * 4)
+    tarkista("kellovalinta: kopioton virta, pitka tauko valissa ei muuta valintaa", aja([(300, False, 0), (150, True, 0), (5000, False, 1), (200, True, 0)]) == [30.0] * 4)
+    tarkista("kellovalinta: kopioton virta, yksittainen kopioruutu liikkeessa (3 %) -> 30 r/s", aja([(600, False, 1), (300, True, 33)])[-1] == 30.0)
+
+
 def main():
-    for t in (testaa_pakattu_esilataus, testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_aloitus, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_aikaperusta_kopioton, testaa_kalibroinnin_tarkistus, testaa_kalibroinnin_uskottavuus, testaa_viivat_napin_kautta, testaa_asettelu_pesista, testaa_videon_luku, testaa_hackin_tausta, testaa_painotettu_moodikuva, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_turku, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_paneeli_pysyy, testaa_nopea_tahti, testaa_lepo_px, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
+    for t in (testaa_pakattu_esilataus, testaa_vakiot, testaa_yhdista, testaa_pysahtymishetki, testaa_kello, testaa_aloitus, testaa_irroitus, testaa_irroitus_muutos, testaa_vakaa, testaa_aikaperusta, testaa_kellovalinta, testaa_aikaperusta_kopioton, testaa_kalibroinnin_tarkistus, testaa_kalibroinnin_uskottavuus, testaa_viivat_napin_kautta, testaa_asettelu_pesista, testaa_videon_luku, testaa_hackin_tausta, testaa_painotettu_moodikuva, testaa_hog_alue, testaa_harva_rata, testaa_kalibroinnin_valinta, testaa_tarkista_kivet, testaa_kahva_ala_mittakaava, testaa_tausta_maskit, testaa_vaihto_todennettu, testaa_kandidaatti_kivi, testaa_graniittihaku, testaa_saapuminen_graniitti, testaa_viritys_rungosta, testaa_ulottuma_vahvistettu, testaa_lepo_haku, testaa_esilataus_viive, testaa_esilataus_purkusaie, testaa_puskuri_ja_viivevaroitus, testaa_saiekuorma, testaa_mittaa_nopeus_lahde, testaa_kiri, testaa_kopioruutu, testaa_kahva_maski, testaa_jaettu_leike, testaa_b_prioriteetti, testaa_netti_fit_nopeutukset, testaa_merkki, testaa_merkki_turku, testaa_merkki_konsensus, testaa_merkki_taustaskannaus, testaa_paneeli_merkista, testaa_viivat_ilman_tekstia, testaa_paneeli_pysyy, testaa_nopea_tahti, testaa_lepo_px, testaa_piirto_liuku, testaa_piirto_nopeutukset, testaa_kierre_leikkeet, testaa_kahvamerkitsin, testaa_kierre_etiketit, testaa_kierre_vertailu, testaa_kierre_lahi_kauko, testaa_kierron_merkki_ja_palkkimalli, testaa_alustava_kierre, testaa_kiri_kierre_odotus, testaa_kopiojono_lukko, testaa_videon_nimi, testaa_youtube_lataus, testaa_pelaajatilasto, testaa_kuvan_reuna):
         t()
     print()
     if VIRHEITA:

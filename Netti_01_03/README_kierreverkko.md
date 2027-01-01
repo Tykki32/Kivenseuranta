@@ -1,6 +1,6 @@
 # Kierteen mittaus neuroverkolla ja kierteen hidastumislaki
 
-Käyttöön ympäristömuuttujalla `NETTI_KIERRE_VERKKO=1` (Unraid: kontin asetuksiin uusi muuttuja). Ilman sitä kierre mitataan täsmälleen kuten ennen. Uusia riippuvuuksia ei ole (NumPy ja OpenCV).
+Käyttöön ympäristömuuttujalla `NETTI_KIERRE_VERKKO=1` (Unraid: kontin asetuksiin uusi muuttuja). Ilman sitä kierre mitataan täsmälleen kuten ennen (ainoa muutos on aikaperustan korjaus, ks. alla). Uusia riippuvuuksia ei ole (NumPy ja OpenCV).
 
 | Tiedosto | Sisältö |
 |---|---|
@@ -85,6 +85,19 @@ poikkeavista kohdista, ja saapuva kivi tarkistetaan "ei kivi" -verkolla. Kello n
 kaikista 22:sta heittopäässä ja 18 / 19 kaukopäässä; tyypillinen ero päiden välillä oli punaisilla 3,0 ja sinisillä 5,6 astetta/s. Peleissä, joissa ei ole sinisiä, tulos ei muuttunut.
 
 **Kalibrointi** hyväksytään myös, kun sinisen renkaan ulkoreunan edessä on esine (`renkaan_osumat`): vähintään 75 % reunasta kohdallaan ja kolme muuta rengasta enintään 0,6 cm:n virheellä. Aiemmin mestaruussarjan peli 29.11. hylättiin tästä syystä.
+
+## Aikaperustan (kellon) korjaus 1.1.2027 – koskee ohjelmaa myös ilman neuroverkkoa
+
+Ohjelma päätti videon ensimmäisistä 150 ruudusta (5 s), onko virrassa kopioruutuja (25 r/s -lähde 30 r/s -videossa). Jos Turun tallenne alkoi liikkumattomalla kuvalla, koko peli luettiin 25 r/s -lähteenä: aika venyi jopa 22 % ja nopeudet
+jäivät 10–20 % liian pieniksi. Nyt kopioruutujen osuus lasketaan vain ruuduista, joissa kivi liikkuu (`Analyysi._paata_fps_lahde`, `KOPIO_OSUUS_LIIKE`). Testit vanhaa ohjelmaa vastaan:
+
+| Peli | Tulos |
+|---|---|
+| `THeEAsTpjXo` 0–30 min (virhe oli) | lähihogin nopeus muuttui 14 heitossa 24:stä, tyypillisesti +20 %; matkan ja hog–hog-ajan sekä mitattujen nopeuksien yli 8 %:n ristiriidat 5 / 17 -> 0 / 17 |
+| `5hqF4JGuYEo` 0–15 min (aito 25 r/s) | CSV täsmälleen sama (25 heittoa) |
+| Hyvinkää 06 ja 07, 0–13 min | CSV täsmälleen sama (13 ja 9 heittoa) |
+
+Aiemmin analysoidut Turun pelit voi ajaa uudelleen; virheen tunnistaa siitä, että 21,945 m / `hog_hog_s` on selvästi suurempi kuin nopeuksien `nopeus_hog1_m_s` ja `nopeus_hog2_m_s` keskiarvo.
 
 ## Testit (aiempi paketti, sama kulmaverkko)
 

@@ -179,6 +179,8 @@ KOPIO_KYNNYS = 15.0              # kopioruutu: harmaasavyero (suurin 0,1 % pikse
 KOPIO_PYSAHDYS_S = 1.0          # vahvistamaton liike (LIIKKUU, heitto "liikkuu") ja yhtajaksoisia kopioruutuja vahintaan tama: koko kuva on paikallaan, joten kivi ei liiku -> hylkays
                                  # ja takaisin viritykseen (heittoasennon pieni liike ei jaa lahdoksi: lahto ajoitettiin MD-pelissa 6 s ennen liukua, kun kopioruutuja ei kasitelty)
 KOPIO_KAISTOJA = 4               # kopioruututesti kay kuvan vaakakaistoissa ja lopettaa heti, kun ruutu todetaan erilliseksi (paatos on sama kuin koko kuvan vertailulla)
+KOPIO_OSUUS_LIIKE = 0.08                # kopioruutujen osuus liikkuvan kiven ruuduista: alle taman virta on kopioton (25 r/s -> 30 r/s -virrassa osuus on n. 0,17)
+KELLO_LIIKE_MIN, KELLO_LIIKE_MAX = 45, 900   # aikaperusta paatetaan, kun liikkuvan kiven ruutuja on vahintaan MIN (1,5 s), ja tarkentuu MAX ruutuun asti (30 s, n. 7 heittoa)
 
 # kierre, hog-viivat, numerointi
 KIERTO_Y_MIN_CM = 200.0          # kierteen mittauksen ruudut (leikkeet) kerataan kun kiven Y on taman ja KIERTO_Y_MAX_CM:n valilla (irroitus on tavallisesti Y = 360-610)
@@ -2418,6 +2420,7 @@ class Analyysi:
         self.fps = float(fps)
         self.fps_lahde = 25.0 if fps_lahde is None else float(fps_lahde)      # None: paatellaan kopioruutujen osuudesta (_paata_fps_lahde)
         self._fps_auto = fps_lahde is None
+        self._liike_ruutuja = self._liike_kopioita = 0        # ruudut ja kopioruudut, kun kivi liikkuu heittopaassa (aikaperustan valinta: _paata_fps_lahde)
         self.synkroninen = synkroninen
         self.saikeet = int(saikeet)                  # B-tyoprosessien maara (0 = ei tarkkaa sovitusta)
         self.aika = collections.defaultdict(float)  # analyysin ajankaytto (s) vaiheittain (syota): ks. netti_live.py loppuyhteenveto
@@ -2486,11 +2489,22 @@ class Analyysi:
         return len(tehtavat)
 
     def _paata_fps_lahde(self):
-        """Erillisten ruutujen nimellistaajuus: jos kopioruutuja on alle 3 %, virta on kopioton ja erilliset ruudut tulevat ruutunopeudella (aikaperustana
-        seinakello, kopioton()); muuten (kuten tassa videossa, 26 % kopioita) lahdevirta on 25 r/s."""
-        self._fps_auto = False
-        osuus = self.kopioita / max(self.yksilollisia + self.kopioita, 1)
-        self.fps_lahde = self.fps if osuus < 0.03 else 25.0
+        """Erillisten ruutujen nimellistaajuus. Kopioruutujen osuus luetaan ruuduista, joissa kivi liikkuu heittopaassa: virta on kopioton (osuus alle KOPIO_OSUUS_LIIKE), jolloin erilliset ruudut tulevat
+        ruutunopeudella (aikaperustana seinakello, kopioton()), tai lahdevirta on 25 r/s (joka kuudes ruutu on kopio, n. 17 %). Liikkumaton kuva (alkukuva, tauko, tyhja rata) on kopioruutujen jono myos
+        kopiottomassa virrassa, joten se ei kelpaa paatoksen perusteeksi: aiemmin paatos tehtiin videon ensimmaisista 150 ruudusta, ja pysaytyskuvalla alkava Turun peli luettiin kokonaan 25 r/s
+        -lahteena (aika venyi jopa 22 %, nopeudet 10-20 % liian pienia). Kunnes liiketta on kertynyt KELLO_LIIKE_MIN ruutua, kaytetaan alustavaa paatosta kaikista ruuduista (raja 3 %)."""
+        if self._liike_ruutuja >= KELLO_LIIKE_MIN:
+            osuus, raja = self._liike_kopioita / self._liike_ruutuja, KOPIO_OSUUS_LIIKE
+            self._fps_auto = self._liike_ruutuja < KELLO_LIIKE_MAX
+        else:
+            osuus, raja = self.kopioita / max(self.yksilollisia + self.kopioita, 1), 0.03
+        self.fps_lahde = self.fps if osuus < raja else 25.0
+
+    def _laske_liikeruutu(self, kopio):
+        """Kopioruutujen osuuden laskenta: vain, kun kivi liikkuu jommassakummassa heittopaassa (silloin kuva muuttuu joka ruudussa, ellei ruutu ole kopio)."""
+        if any(hp.tila == "LIIKKUU" and hp.heitto is not None and hp.heitto.tila == "vahvistettu" for hp in self.paat.values()):
+            self._liike_ruutuja += 1
+            self._liike_kopioita += int(kopio)
 
     def graniittihaku(self, puoli):
         """Kaukopaan hakualueen graniittihaku puoliskolle (valimuistissa: haku on tilaton)."""
@@ -3252,6 +3266,8 @@ class Analyysi:
         kopio = self._kopio(ruutu)
         t1 = pc()
         self.aika["kopio"] += t1 - t0
+        if self._fps_auto:
+            self._laske_liikeruutu(kopio)
         if kopio:
             self.kopioita += 1
             self.syotetty_f = f
