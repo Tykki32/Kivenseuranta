@@ -21,6 +21,9 @@ KANSI_RIVI, KANSI_SARAKE = 45.0, 27.5       # matalan kameran halli (kivi_asetus
 MAX_RUUTUJA = 90
 HAKURAJA, HAKURAJA_NOPEA = 420.0, 1080.0      # astetta/s; nopeampaa haetaan vain, jos mikään hitaampi ei istu lukemiin
 ALKU_ETU_S = 0.6         # heittopää: osa pelaajista irrottaa aikaisin, joten mittaus alkaa näin paljon ennen ohjelman irrotushetkeä (verkko jättää itse pois kuvat, joissa käsi on kahvalla)
+KASI_ETU_S = 1.5         # heittopää, kun verkko tunnistaa myös käden kahvalla (painoissa h/w, h/b): näin kaukaa ennen ohjelman irrotushetkeä haetaan oikeaa irrotusta
+KASI_IKKUNA_S = 0.7      # irrotuksen jälkeen on jäätävä vähintään näin pitkä mittausjakso
+KASI_RATA_ASTE, KASI_TAUKO_S = 5.0, 0.3       # irrotusta siirretään aikaisemmaksi niin kauan kuin lukemat osuvat samalle radalle (viiden mediaani enintään näin monta astetta, aukko enintään näin pitkä)
 PYSAHTYNYT_CM = 8.0      # kaukopää: ruudut, joissa kivi on enintään näin lähellä lopullista paikkaansa, jätetään pois
 HIDAS_SD = 4.0           # hidas kierre: mittaus on varma myös ilman varmaa suuntaa, kun hajonta (astetta/s) on enintään tämä
 MIN_PUNAISTA = 0.13
@@ -182,9 +185,25 @@ def _ennakko(om, mediaani=65.0, sigma=0.8):
     return 0.5 * (np.log(a / mediaani) / sigma) ** 2 + np.log(a)
 
 
+def kasi_irti(t, z, ikkuna=KASI_IKKUNA_S):
+    """Hetki, josta alkaen käsi on irti: kuvittaisten käsilukujen (z > 0 = käsi kahvalla) todennäköisin jako 'ensin käsi, sitten vapaa'. None, ellei jako ole selvä."""
+    q = np.clip(1.0 / (1.0 + np.exp(-np.asarray(z, float))), 0.05, 0.95); c = np.r_[0.0, np.cumsum(np.log(q / (1.0 - q)))]; k = np.r_[True, t <= t[-1] - ikkuna]; j = int(np.argmax(np.where(k, c, -1e9)))
+    return None if j < 3 or c[j] < 6.0 or c[j] - c[-1] < 6.0 else float((t[j - 1] + t[min(j, len(t) - 1)]) / 2.0)
+
+
+def irti_radan_mukaan(t, ero, hyva, alku):
+    """Käsi näkyy kiven päällä vielä irrotuksen jälkeen: jatketaan hetkeä alku taaksepäin niin kauan kuin varmat lukemat (ero = lukema - rata, astetta) osuvat samalle radalle."""
+    k = np.nonzero(hyva & (t < alku + 0.15))[0][::-1]; tulos = edellinen = alku
+    for q in range(len(k)):
+        if edellinen - t[k[q]] > KASI_TAUKO_S or abs(np.median(ero[k[q:q + 5]])) > KASI_RATA_ASTE:
+            break
+        edellinen = t[k[q]]; tulos = min(tulos, edellinen)
+    return float(tulos)
+
+
 def arvioi(cam, vari, havainnot, t_alku, kauko=False, omega_ennakko=None):
-    matala = bool(kv.kivi_asetus(cam, "kahva_tumma", False))
-    hav = [h for h in havainnot if kauko or h[0] >= t_alku - ALKU_ETU_S]
+    matala = bool(kv.kivi_asetus(cam, "kahva_tumma", False)); kasi = not kauko and "h/w" in verkko(matala)["P"]
+    hav = [h for h in havainnot if kauko or h[0] >= t_alku - (KASI_ETU_S if kasi else ALKU_ETU_S)]
     if len(hav) < 8:
         return dict(virhe=f"liian vahan kelvollisia ruutuja ({len(hav)})", ruutuja=len(hav))
     hav = sorted(hav, key=lambda h: h[0])
@@ -201,13 +220,36 @@ def arvioi(cam, vari, havainnot, t_alku, kauko=False, omega_ennakko=None):
         kl = [leike(cam, X[k], Y[k], hav[k][4], hav[k][5], hav[k][6]) for k in i]; ok = np.array([u <= 0.3 for _, u in kl]); i = i[ok]; kuvat = [im for (im, _), o in zip(kl, ok) if o]
         if len(i) < 8:
             return dict(virhe=f"liian vahan kelvollisia ruutuja ({len(i)})", ruutuja=len(i))
-    z_kivi = kivi_luku(kuvat)
+    tark = [im for im, k in zip(kuvat, i) if t[k] >= t_alku - ALKU_ETU_S] if kasi else kuvat                  # kivi / ei kivi: käsi kahvalla -kuvat eivät saa hylätä kiveä
+    if len(tark) < 8:
+        return dict(virhe=f"liian vahan kelvollisia ruutuja ({len(tark)})", ruutuja=len(tark))
+    z_kivi = kivi_luku(tark)
     if z_kivi is not None and z_kivi < KIVI_RAJA:
         return dict(virhe="seurattu kohde ei ole kivi", ruutuja=len(i), ei_kivi=True, kivi_luku=z_kivi)
-    if not matala and vari == "punainen" and punaista(kuvat) < MIN_PUNAISTA:
+    if not matala and vari == "punainen" and punaista(tark) < MIN_PUNAISTA:
         return dict(virhe="seurattu kohde ei ole punainen kivi", ruutuja=len(i), ei_kivi=True)
+    if not kasi:
+        return _mittaa(t, f, Y, i, ku.ennusta([verkko(matala)], np.array(kuvat, np.uint8), kierrot=(0,)), matala, kauko, omega_ennakko)
+    p, zk = ku.ennusta_kasi(verkko(matala), np.array(kuvat, np.uint8)); ti = t[i]
+
+    def alkaen(a):                                                        # mittaus vain kuvista hetkestä a alkaen
+        g = np.nonzero(t >= a)[0]; m = ti >= a
+        return _mittaa(t[g], f[g], Y[g], i[m] - g[0], p[m], matala, kauko, omega_ennakko) if m.sum() >= 8 else dict(virhe="liian vahan ruutuja irrotuksen jalkeen", ruutuja=int(m.sum()))
+    tk = kasi_irti(ti, zk); r = alkaen(tk) if tk is not None else None
+    if r is None or not r.get("varma"):                                   # käsi ei ratkaise: ohjelman oma irrotushetki kuten ennen
+        r0 = alkaen(t_alku - ALKU_ETU_S)
+        return r if r is not None and "virhe" in r0 else r0
+    g = np.nonzero(t >= ti[0])[0]; rata = np.interp(ti, t[g], kierreradat(t[g], vauhti(t[g], Y[g]), r["t_keski"], np.array([r["omega_ml_deg_s"]]))[0]); hyva = np.sort(p, axis=1)[:, -7:].sum(axis=1) > 0.5
+    ero = ku.ero180(ku.KUL[p.argmax(axis=1)], (r["theta0_deg"] + rata) % 180.0); ero = ero - np.median(ero[hyva & (ti >= tk)]); a = irti_radan_mukaan(ti, ero, hyva, tk)
+    if a < tk - 0.02:
+        r2 = alkaen(a); r, tk = (r2, a) if r2.get("varma") else (r, tk)
+    r["t_irti"] = float(tk)
+    return r
+
+
+def _mittaa(t, f, Y, i, p, matala, kauko, omega_ennakko):
+    """Kiertoradan sovitus: t, f, Y = kiven rata (kaikki ruudut), i = ruudut, joista on kuva, p = niiden kulmajakaumat (n, 60)."""
     v = vauhti(t, Y)
-    p = ku.ennusta([verkko(matala)], np.array(kuvat, np.uint8), kierrot=(0,))
     luot = np.sort(p, axis=1)[:, -7:].sum(axis=1); hyva = luot > 0.5
     ref = float(np.average(t[i], weights=luot ** 2)); T = float(max(t[i][-1] - t[i][0], 0.3))
     d = max(min(3.0, 8.0 / T), 0.8); P = _rangaistus(p); kerroin = min(1.0, 60.0 / len(i))      # peräkkäiset ruudut eivät ole riippumattomia

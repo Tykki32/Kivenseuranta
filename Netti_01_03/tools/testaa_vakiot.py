@@ -90,6 +90,14 @@ def testaa_yhdista():
     tarkista("omega kasvaa 40 % (pienet mittausvirheet; ennakon leveys ei peita): ristiriita, N lahella heittopaan arviota", rk2["ristiriita"] and abs(rk2["N"] - nk.yhdista(mn, None, t1, t2)["N"]) <= 2.0 * rk2["N_sigma"], f"N {rk2['N']:.2f} +- {rk2['N_sigma']:.2f}")
     import kierreverkko as kvk
     yksin = kvk.yhdista_laki(mn, None, t1, t2, 2.1)["N"]
+    tk_ = np.arange(0.0, 3.0, 0.04); zk_ = np.where(tk_ < 1.0, 4.0, -4.0); a_ = kvk.kasi_irti(tk_, zk_)
+    tarkista("käsi kahvalla: irrotus löytyy kuvien jaosta", a_ is not None and abs(a_ - 1.0) < 0.05, str(a_))
+    zk_[[40, 41]] = 3.0; a_ = kvk.kasi_irti(tk_, zk_)
+    tarkista("käsi kahvalla: kaksi väärää kuvaa vapaassa vaiheessa ei siirrä irrotusta", a_ is not None and abs(a_ - 1.0) < 0.05, str(a_))
+    tarkista("käsi kahvalla: ei käsikuvia tai pelkkiä käsikuvia -> ei irrotushetkeä", kvk.kasi_irti(tk_, np.full(len(tk_), -4.0)) is None and (kvk.kasi_irti(tk_, np.full(len(tk_), 4.0)) or 0.0) <= tk_[-1] - kvk.KASI_IKKUNA_S + 0.05)
+    ero_ = np.where(tk_ < 0.6, 60.0 * (0.6 - tk_), 0.0); b_ = kvk.irti_radan_mukaan(tk_, ero_, np.ones(len(tk_), bool), 1.0)
+    tarkista("irrotus jatketaan taaksepäin radan mukaan, kunnes lukemat poikkeavat radasta", 0.45 <= b_ <= 0.62, f"{b_:.2f}")
+    tarkista("irrotusta ei jatketa aukon yli", kvk.irti_radan_mukaan(tk_, np.zeros(len(tk_)), tk_ > 0.8, 1.0) >= 0.78)
     for nimi_, mf_ in (("vastakkainen suunta", (tf, -2.0 * mn[1], np.radians(2.0), True)), ("moninkertainen kierre", (tf, 4.0 * mn[1], np.radians(2.0), True))):
         rl = kvk.yhdista_laki((mn[0], mn[1], mn[2], True), mf_, t1, t2, 2.1)
         tarkista(f"hidastumislaki, kaukopaassa {nimi_}: ristiriita, kierrosmaara heittopaasta", rl["ristiriita"] and rl["lahde"] == "ristiriita" and abs(rl["N"] - yksin) < 1e-6, f"N {rl['N']:.2f} vs {yksin:.2f}")

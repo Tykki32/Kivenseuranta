@@ -160,6 +160,16 @@ Hyvinkään luvut on laskettu kaukopäästä heittopäähän kuten ennenkin; hei
 **Koko ohjelma** (`netti_live.py`, treenipeli 7.12., 1500-1900 s alkuperäisestä videosta): verkon kanssa kaikki viisi mitattua heittoa olivat varmoja ja kierrosmäärän epävarmuus oli 0,08-0,19 kierrosta. Ilman verkkoa varmoja oli kaksi viidestä
 ja epävarmuus 0,11-1,50 kierrosta. Myös Hyvinkään pätkä (peli 06) ajettiin läpi virheittä.
 
+## Käsi kahvalla
+
+Kun painoissa on parametrit `h/w` ja `h/b`, verkko antaa jokaisesta heittopään kuvasta myös luvun "käsi kahvalla" (> 0). Mittaus alkaa silloin käden irrotuksesta eikä kiinteästi 0,6 s ennen ohjelman irrotushetkeä:
+
+1. `kasi_irti` etsii kuvien todennäköisimmän jaon "ensin käsi, sitten vapaa".
+2. Kierre sovitetaan sen jälkeisiin kuviin.
+3. `irti_radan_mukaan` siirtää irrotusta aikaisemmaksi niin kauan kuin kulmat osuvat samalle radalle, koska käsi näkyy kiven päällä vielä irrotuksen jälkeen. Sitten kierre sovitetaan uudelleen.
+
+Ellei jako ole selvä tai tulos varma, mittaus tehdään kuten ennen. Ilman näitä parametreja mikään ei muutu.
+
 ## Rajoitukset
 
 * Törmäys kaukopäässä muuttaa kierrettä. Jos ohjelma ei tunnista törmäystä, päät ovat ristiriidassa (`kierre_lahde = ristiriita`, `kierre_varma = 0`). Kierrosmäärä lasketaan silloin varmasta heittopäästä, koska kaukopäässä kivi on voinut törmätä tai vaihtua. Kahdeksassa testipelissä (388 heittoa, molemmat päät varmoja)
