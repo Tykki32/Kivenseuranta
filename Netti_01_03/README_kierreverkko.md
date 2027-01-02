@@ -241,6 +241,6 @@ käsivarren suunnan varmana 38 %:ssa heiton alun kuvista (edellinen verkko 0 %),
   ristiriitaisia oli 8, ja niihin kuuluivat kaikki yli 40 astetta/s erot (3). Muissa 380 heitossa ero oli alle 10 astetta/s 93 %:ssa ja suurimmillaan 23 astetta/s.
 * 720p-kuvassa keltaisen kiven kahva erottuu heittopäässä huonosti. 1080p on selvästi parempi.
 * Heittopään merkinnät perustuvat hidastumislakiin. Jos laki olisi väärin, sama virhe siirtyisi osittain verkkoon, eikä päiden sopu paljastaisi sitä. Laki on sovitettu ennen tätä opetusta aiemmalla verkolla.
-* Muutamissa Turun videoissa kamerat ovat eri ajassa: `halli2_bLgm`:ssä ero kasvaa yli 6 minuuttiin, `CDUwn4cXWyw`:ssä se on vakio 1,7 s. Hog-hog-ajat ovat niissä väärin.
+* Muutamissa Turun videoissa kamerat ovat eri ajassa: `halli2_bLgm`:ssä ero kasvaa yli 6 minuuttiin, `CDUwn4cXWyw`:ssä se on vakio 1,7 s ja `THeEAsTpjXo`:ssa 0,28 s. Hog-hog-ajat ovat niissä väärin. Vakion aikaeron löytää ja korjaa `tools/kameroiden_aikaero.py` (ohje: [`UUSINTA_AJO.md`](UUSINTA_AJO.md), kohta 6).
 * Uudenlainen asuste voi yhä huijata "ei kivi" -verkkoa, kunnes siitä on kuvia opetuksessa.
 * Docker-konttia ei ole kokeiltu verkon kanssa live-käytössä. Sama seuranta ja "ei kivi" -verkko pyörivät palvelimella kivien leikkauksessa (`leikkaa_kivet2.py`).
