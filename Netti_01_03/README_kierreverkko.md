@@ -116,6 +116,34 @@ Kulmaverkko lukee kahvan kulman vain puolen kierroksen jaksolla. Uusi osa (`u1`,
 
 * `kierre_lahde` on `kulmista`, kun lukitus onnistui, ja uudessa sarakkeessa `kierre_lukitus_p` on sen todennäköisyys. Alle 90 %:n varmuudella (`LUKITUS_P`) ei lukita, vaan tulos lasketaan kuten ennen.
 * `kierre_sigma` pienenee tyypillisesti 0,06:sta noin 0,01:een kierrokseen.
+* **Ristiriita estää lukituksen.** Jos päiden kierteet eivät sovi yhteen hidastumislailla (`RISTIRIITA_CHI2` = 9 eli 3 hajontaa), toisessa päässä on mitattu väärää kiveä, kivi on törmännyt tai siihen on koskettu. Kierrosmäärä lasketaan silloin heittopäästä, `kierre_lahde` on
+  `ristiriita` ja epävarmuus kaksinkertainen. Aiemmin lukitus ohitti tämän tarkistuksen, ja väärän kiven kulma saattoi lukita kierrosmäärän.
+* **Kaukopään kulma riittää, kun sen kierre on epävarma.** Jos heittopää on varma ja kaukopään lukemat istuvat samalle radalle, kierrosmäärä ennustetaan heittopäästä ja lukitaan kaukopään kulmaan. Epävarman kierteen pitää sopia ennusteeseen, ja kulman pitää osua noin 60 asteen
+  päähän siitä, koska epävarma kohde voi olla väärä kivi (`LUKITUS_YLLATYS_EPAVARMA` = 0,15). `kierre_lahde` on silloin `kulmista (kauko epavarma)`, joten nämä heitot voi suodattaa erikseen.
+
+| Vanha ja uusi lukitus (2.1.2027) | Vanha | Uusi |
+|---|---|---|
+| Kierot Heittäjät (`4hX6eJKux18`), 84 lukittua heittoa | 84 lukittua | 83 samaa kierrosmäärää, 1 ristiriita (98) |
+| Kalmari (`THeEAsTpjXo`), 78 lukittua heittoa | 78 lukittua | 76 samaa, 2 ristiriitaa (13 ja 53) |
+| Ahrenberg (`NettiVideotKoko5`), koko peli videosta, 124 heittoa | 117 lukittua | samat 117, kaikki kierrosmäärät ennallaan |
+| Simuloitu, väärä kivi varmana kaukopäässä: lukitus yli 90° väärin | 34 % | 8 % |
+| Simuloitu, oikea kivi mutta kierre epävarma: virheen hajonta | 42° (ei lukitu) | 8° (68 % lukittuu) |
+| Simuloitu, väärä kivi ja kierre epävarma: virhe yli 90° | 4,9 % | 5,6 % |
+
+Ahrenberg ajettiin kokonaan uudella versiolla, ja vanha lukitus laskettiin samoista mittauksista (neljä heittoa ajettiin myös vanhalla ohjelmalla: samat tulokset). Pelissä ei ollut yhtään ristiriitaa. Kaukopään kierre oli epävarma kahdessa heitossa, eikä kumpikaan
+lukittunut, koska liian harva lukema istui samalle radalle. Kaukopään kulmaan perustuvasta lukituksesta ei siis ole vielä esimerkkiä oikeasta pelistä.
+
+Kierot Heittäjät ja Kalmari on laskettu CSV-tiedostoista, joissa ei ole kulmia eikä mittaushetkiä: kulmat on palautettu lukitusta kierrosmäärästä ja hetket arvioitu kiven radasta. Simuloinnissa väärän kiven kierre ja kulma on arvottu, joten sen osuudet riippuvat tästä oletuksesta.
+
+Ristiriitaiset heitot katsottiin videolta. Väärää kiveä ei löytynyt yhdestäkään, vaan kiven kierre oli muuttunut matkalla:
+
+| Heitto | Kierre heittopäässä -> kaukopäässä (astetta/s) | Mitä videolla näkyy | Vanha -> uusi kierrosmäärä |
+|---|---|---|---|
+| Kierot 98 | 104 -> 7 | Pelaaja työntää kiveä harjalla kaukopäässä. Vanha lukitus oli perusteeton. | 2,57 ± 0,02 -> 4,07 ± 0,34, ristiriita |
+| Kalmari 13 | 47 -> 76 | Kierre kasvoi matkalla, joten kiveen on todennäköisesti koskettu kuvan ulkopuolella (kosketusta ei näy). Vanhan lukituksen kierrosluku ei ole varma. | 2,77 ± 0,02 -> 1,9 ± 0,4, ristiriita |
+| Kalmari 53 | 50 -> 10 ja pian lähes 0 | Kierre pysähtyi melkein kokonaan ennen kiven pysähtymistä. Vanha lukitus oli todennäköisesti oikein. | 1,39 ± 0,02 -> 1,8 ± 0,3, ristiriita |
+
+Tarkistus siis merkitsee epävarmaksi myös joitakin oikeita lukituksia, kun kierre on hidastunut poikkeuksellisen nopeasti.
 
 **Opetus** (`tools/kierreverkko_opetus/suunta/`): heittopäässä kahvan heittäjän puoleinen pää osoittaa kierteen alussa aina heittäjään päin (-90 ... 90°, käyttäjän sääntö; tyypillisesti 42° pyörimissuunnan vastaisella puolella). Kaukopää opetettiin vain heitoista, joissa hidastumismalli ja pelkästä
 heittopäästä oppinut verkko olivat samaa mieltä (1 233 heittoa, 51 eri mieltä) tai verkko oli yksimielinen ja malli epävarma (220). 36 peliä, 120 000 muunneltua kuvaa.

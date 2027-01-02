@@ -1376,7 +1376,7 @@ class Kirjaaja:
                # kaukopaan hog-viiva: kiven paikka viivalla heittajan koordinaatistossa (cm keskiviivasta, + = heittajan oikealle; hog2_lahde kertoo, mitattiinko se radasta vai ekstrapoloitiinko)
                # ja nopeus viivalla m/s (sama mittaus kuin nopeus_hog2_cm_s, mutta vain radasta mitattuna, hog2_lahde = B-rata; tyhja ekstrapoloinnissa), vertailtavissa nopeus_hog1_m_s:aan
                "hog2_X_cm", "nopeus_hog2_m_s",
-               # kierrosmaara lukittu kahvan kulmiin (kierre_lahde = kulmista): todennakoisyys, etta kokonaiset kierrokset ovat oikein; tyhja = ei lukittu
+               # kierrosmaara lukittu kahvan kulmiin (kierre_lahde = kulmista tai kulmista (kauko epavarma)): todennakoisyys, etta kokonaiset kierrokset ovat oikein; tyhja = ei lukittu
                "kierre_lukitus_p"]
     OTSIKKO_KIVET = ["vari", "kivi_nro", "heittoja", "A_mediaani", "A_hajonta", "kappa_heittoja", "kappa_mediaani", "kappa_hajonta", "heitot"]
 

@@ -41,6 +41,8 @@ LUKITUS_P = 0.9                            # kierrosmäärä lukitaan kahvan kul
 LUKITUS_HAJONTA = ((0.73, 1.0), (0.27, 2.0))      # kiertymän ennusteen todellinen virhe / laskettu epävarmuus: (osuus, kerroin); 411 testiheittoa, ks. README
 LUKITUS_YLLATYS, LUKITUS_SUUNTA = 0.011, 0.995    # täysin pielessä olevien ennusteiden osuus ja suunnan luotettavuus päästä päähän
 LUKITUS_SD = 5.0                           # kulmista saadun kiertymän epävarmuus (aste)
+RISTIRIITA_CHI2 = 9.0                      # päiden kierteet ovat ristiriidassa hidastumislain kanssa (3 hajontaa): kierrosmäärää ei lukita kulmiin, ja se lasketaan heittopäästä
+LUKITUS_YLLATYS_EPAVARMA = 0.15            # kuten LUKITUS_YLLATYS, kun kaukopään kierre on epävarma: kohde voi olla väärä kivi (Turun pelissä 26 / 92), jonka kulma ei kerro kiertymästä mitään. Lukitaan vain lähelle ennustetta (noin 60 astetta)
 KIVI_KUVIA = 16                             # näin monta tasavälein valittua kuvaa riittää
 _VERKKO = {}
 
@@ -355,10 +357,13 @@ def _mittaa(t, f, Y, i, p, matala, kauko, omega_ennakko):
 
 
 def paiden_kulmat(kn, kf):
-    """Kahvan täydet kulmat kummassakin päässä (yhdista_laki: kulmat) tai None, ellei suunta ole molemmissa varma. kn, kf = arvioi-tulokset."""
+    """Kahvan täydet kulmat kummassakin päässä (yhdista_laki: kulmat) tai None, ellei suunta ole molemmissa varma. kn, kf = arvioi-tulokset.
+    Kaukopään kierre saa olla epävarma (lyhyt sarja, hidas kierre), kunhan lukemat istuvat samalle radalle: silloin sen keskikohdan kulma on luotettava, vaikka nopeus ei olisi."""
     for k in (kn, kf):
         if not k or "virhe" in k or k.get("kulma360_deg") is None or k["suunta360"] < SUUNTA_RAJA or k["suunta360_osuus"] < 0.75:
             return None
+    if kf.get("varma") is False and not (kf.get("ruutuja_puhdas", 0) >= 8 and kf.get("jaannos_deg", 99.0) < 7.0 and kf.get("sopivia", 0.0) >= 0.65):
+        return None
     return float(kn["kulma360_deg"]), float(kf["kulma360_deg"])
 
 
@@ -366,7 +371,9 @@ def yhdista_laki(mn, mf, t1, t2, v1, v2=None, matka_m=21.945, sigma_suht=0.30, k
     """Kierrosmäärä hog-hog-välillä [t1, t2] hidastumislailla d |omega| / dt = -k (A + B |omega|) / v^Q: mn, mf kuten netti_kierre.yhdista (t, omega rad/s, sigma, varma), v1, v2 = vauhti hog-viivoilla (v2 matkasta, ellei annettu).
     k sovitetaan heittokohtaisesti (ennakko 1, hajonta sigma_suht). Palauttaa dict(N, N_sigma, kerroin, k (keskimääräinen 1/s), omega1, omega2, lahde, ristiriita).
     kulmat = (kulma heittopäässä, kulma kaukopäässä) täysinä kulmina (kulma360_deg) hetkinä mn[0] ja mf[0], kun kahvan suunta on varma molemmissa: kiertymä päästä päähän tiedetään silloin täysiä kierroksia vaille.
-    Kaukopään kamera katsoo vastakkaiseen suuntaan, joten ilman kierrettä kulma olisi siellä 180 astetta suurempi. Jos nopeuksista laskettu kiertymä ratkaisee kierrosluvun (todennäköisyys >= LUKITUS_P), tulos lukitaan kulmiin: lahde 'kulmista', p_lukitus."""
+    Kaukopään kamera katsoo vastakkaiseen suuntaan, joten ilman kierrettä kulma olisi siellä 180 astetta suurempi. Jos nopeuksista laskettu kiertymä ratkaisee kierrosluvun (todennäköisyys >= LUKITUS_P), tulos lukitaan kulmiin: lahde 'kulmista', p_lukitus.
+    Jos päiden kierteet ovat ristiriidassa (RISTIRIITA_CHI2), ei lukita: toisessa päässä on mitattu väärää kiveä tai kivi on törmännyt. Jos vain heittopää on varma, kiertymä ennustetaan siitä, ja kaukopäästä
+    käytetään pelkkää kulmaa (lahde 'kulmista (kauko epavarma)'); kaukopään epävarman kierteen pitää silti sopia ennusteeseen."""
     T = t2 - t1; mit = [m for m in (mn, mf) if m is not None]
     if not mit or T <= 0:
         return None
@@ -374,6 +381,7 @@ def yhdista_laki(mn, mf, t1, t2, v1, v2=None, matka_m=21.945, sigma_suht=0.30, k
     v1, v2 = max(float(v1), 0.3), max(float(v2), 0.15); a = (v1 - v2) / T
     q_ = 1.0 - HIDASTUMINEN_Q
     phi = lambda t: ((t - t1) / v1 ** HIDASTUMINEN_Q if abs(a) < 1e-3 else (v1 ** q_ - np.maximum(v1 - a * (t - t1), 0.08) ** q_) / (a * q_))      # int dt / v^Q hetkestä t1 (vauhti muuttuu tasaisesti)
+    vain_kulma = kulmat is not None and len(mit) == 2 and bool(mn[3]) and not mf[3]
     if len(mit) == 2 and bool(mn[3]) != bool(mf[3]):                         # vain toinen pää varma: käytetään sitä (epävarma kaukopää on usein väärä kohde: Turun pelissä 26 / 92, joista yksikään ei ollut varma)
         mit = [mn if mn[3] else mf]
     ristiriita = len(mit) == 2 and np.sign(mn[1]) != np.sign(mf[1])
@@ -385,12 +393,16 @@ def yhdista_laki(mn, mf, t1, t2, v1, v2=None, matka_m=21.945, sigma_suht=0.30, k
     x = np.array([(y[0] + r) * np.exp(B * ph[0]) - r, 1.0])
     for _ in range(12):
         e = np.exp(-B * x[1] * ph); D = np.vstack([np.column_stack([e * w, -(x[0] + r) * B * ph * e * w]), [0.0, 1.0 / sigma_suht]]); x = x - np.linalg.solve(D.T @ D, D.T @ jaannos(x)); x = np.array([max(x[0], 0.5), np.clip(x[1], 0.05, 4.0)])
-    p_lukitus = None
-    if kulmat is not None and len(mit) == 2 and not ristiriita and mn[3] and mf[3] and mf[0] > mn[0]:
+    p_lukitus = None; chi2 = float((jaannos(x) ** 2).sum()) if len(mit) == 2 else None; yllatys = LUKITUS_YLLATYS
+    lukittavissa = kulmat is not None and len(mit) == 2 and not ristiriita and mn[3] and mf[3] and chi2 <= RISTIRIITA_CHI2
+    if vain_kulma:                                                           # kaukopään epävarma kierre ei ole sovituksessa, mutta se ei saa olla ristiriidassa heittopäästä ennustetun kanssa
+        pf = phi(mf[0]); f = lambda x: float(kierre_myohemmin(x[0], pf, x[1])); g = np.array([(f(x + [0.05, 0]) - f(x - [0.05, 0])) * 10.0, (f(x + [0, 0.01]) - f(x - [0, 0.01])) * 50.0])
+        lukittavissa = (s * np.degrees(mf[1]) - f(x)) ** 2 <= RISTIRIITA_CHI2 * (np.degrees(mf[2]) ** 2 + g @ np.linalg.inv(D.T @ D) @ g); yllatys = LUKITUS_YLLATYS_EPAVARMA
+    if lukittavissa and mf[0] > mn[0]:
         tk = np.linspace(mn[0], mf[0], 160); fk = phi(tk); R = lambda x: float(np.trapezoid(kierre_myohemmin(x[0], fk, x[1]), tk))      # kiertymä (astetta, aina +) mittaushetkien välillä
         gr = lambda x: np.array([(R(x + [0.05, 0]) - R(x - [0.05, 0])) * 10.0, (R(x + [0, 0.01]) - R(x - [0, 0.01])) * 50.0]); g = gr(x); sd = float(np.sqrt(max(g @ np.linalg.inv(D.T @ D) @ g, 25.0)))
-        ero = (s * (kulmat[1] - kulmat[0] - 180.0) - R(x) + 180.0) % 360.0 - 180.0; n1 = lambda e: (1.0 - LUKITUS_YLLATYS) * sum(o * np.exp(-0.5 * (e / (k * sd)) ** 2) / (k * sd * 2.5066) for o, k in LUKITUS_HAJONTA)
-        gs = lambda e: sum(n1(e + 360.0 * m) for m in (-2, -1, 0, 1, 2)) + LUKITUS_YLLATYS / 360.0; oikea = n1(ero) + LUKITUS_YLLATYS / 1080.0
+        ero = (s * (kulmat[1] - kulmat[0] - 180.0) - R(x) + 180.0) % 360.0 - 180.0; n1 = lambda e: (1.0 - yllatys) * sum(o * np.exp(-0.5 * (e / (k * sd)) ** 2) / (k * sd * 2.5066) for o, k in LUKITUS_HAJONTA)
+        gs = lambda e: sum(n1(e + 360.0 * m) for m in (-2, -1, 0, 1, 2)) + yllatys / 360.0; oikea = n1(ero) + yllatys / 1080.0
         p_lukitus = float(LUKITUS_SUUNTA * oikea / (LUKITUS_SUUNTA * gs(ero) + (1.0 - LUKITUS_SUUNTA) * gs(ero + 180.0)))
         if p_lukitus >= LUKITUS_P:
             tavoite = R(x) + ero
@@ -399,8 +411,8 @@ def yhdista_laki(mn, mf, t1, t2, v1, v2=None, matka_m=21.945, sigma_suht=0.30, k
         else:
             tavoite = None
     lukittu = p_lukitus is not None and p_lukitus >= LUKITUS_P
-    H = np.linalg.inv(D.T @ D); chi2 = float((jaannos(x) ** 2).sum()) if len(mit) == 2 else None
-    if chi2 is not None and chi2 > 9.0 and not lukittu:
+    H = np.linalg.inv(D.T @ D)
+    if chi2 is not None and chi2 > RISTIRIITA_CHI2:
         if mn[3]:                                                            # kaukopään kivi on voinut törmätä tai olla väärä: arvo varmasta heittopäästä, merkintä ristiriita jää
             x1 = yhdista_laki(mn, None, t1, t2, v1, v2, matka_m, sigma_suht)
             return dict(x1, N_sigma=2.0 * x1["N_sigma"], lahde="ristiriita", ristiriita=True, chi2=chi2)
@@ -409,7 +421,7 @@ def yhdista_laki(mn, mf, t1, t2, v1, v2=None, matka_m=21.945, sigma_suht=0.30, k
     J = np.array([N(x + [0.05, 0]) - N(x - [0.05, 0]), (N(x + [0, 0.01]) - N(x - [0, 0.01])) * 5.0]) * [10.0, 10.0]
     o1, o2 = float(x[0]), float(kierre_myohemmin(x[0], phi(t2), x[1])); g2 = np.array([(kierre_myohemmin(x[0] + 0.05, phi(t2), x[1]) - kierre_myohemmin(x[0] - 0.05, phi(t2), x[1])) * 10.0, (kierre_myohemmin(x[0], phi(t2), x[1] + 0.01) - kierre_myohemmin(x[0], phi(t2), x[1] - 0.01)) * 50.0])
     return dict(N=float(N(x)), N_sigma=float(np.sqrt(max(J @ H @ J, 0.0))) * (2.0 if ristiriita else 1.0), kerroin=float(x[1]), k=float(np.log(o1 / max(o2, 0.05 * o1)) / T), omega1=float(np.radians(s * o1)), omega2=float(np.radians(s * o2)),
-                lahde="ristiriita" if ristiriita else "kulmista" if lukittu else ("kaksi mittausta" if len(mit) == 2 else ("heittopaa" if mit[0] is mn else "kaukopaa")), ristiriita=bool(ristiriita), t_ref=float(t1), chi2=chi2, p_lukitus=p_lukitus if lukittu else None,
+                lahde="ristiriita" if ristiriita else ("kulmista (kauko epavarma)" if vain_kulma else "kulmista") if lukittu else ("kaksi mittausta" if len(mit) == 2 else ("heittopaa" if mit[0] is mn else "kaukopaa")), ristiriita=bool(ristiriita), t_ref=float(t1), chi2=chi2, p_lukitus=p_lukitus if lukittu else None,
                 v1=v1, v2=v2, omega1_sd=float(np.sqrt(max(H[0, 0], 0.0))), omega2_sd=float(np.sqrt(max(g2 @ H @ g2, 0.0))))
 
 
