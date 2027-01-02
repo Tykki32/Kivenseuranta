@@ -129,7 +129,7 @@ def tappio(P, S, x, Y):
 def mittaa(D, ix, P, S, raja=0.3, kuvia=1500, et=3.5):
     """Testikuvat kokonaisina: osuus kivistä, jotka löytyvät (et px:n päästä), ja väärät löydöt kuvaa kohden. Kivet jaetaan näkyvyyden mukaan."""
     import jax
-    f = jax.jit(lambda P, S, x: eteen(P, S, x)[0]); ix = ix[np.linspace(0, len(ix) - 1, min(kuvia, len(ix))).astype(int)]; R = {k: [0, 0] for k in ("selvä", "osin peitossa", "liikkuva")}; vaarat, E, vv = 0, [], [0, 0]; RA = {q: [0, 0, 0] for q in (0.15, 0.3, 0.5, 0.7)}
+    f = jax.jit(lambda P, S, x: eteen(P, S, x)[0]); ix = ix[np.linspace(0, len(ix) - 1, min(kuvia, len(ix))).astype(int)]; R = {k: [0, 0] for k in ("selvä", "osin peitossa", "liikkuva")}; vaarat, E, vv = 0, [], [0, 0]; RA = {q: [0, 0, 0] for q in (0.15, 0.3, 0.5, 0.7)}; PE = {}
     for i in ix:
         c = int(D.kuvat[i, 0]); im, t = D.kuva(i).astype(np.float32), D.tausta[c].astype(np.float32); o = np.asarray(f(P, S, kanavat(P, im, t)[None]))[0]; p = 1 / (1 + np.exp(-o[..., 0])); H = (p >= cv2.dilate(p, np.ones((3, 3), np.uint8))) & (p >= 0.1); a, b = np.nonzero(H)
         x, y = (b + 0.5 + o[a, b, 1]) * A - 0.5, (a + 0.5 + o[a, b, 2]) * A - 0.5; pp = p[a, b]; K, O = D.kivet[i], D.ohi[i]; sal = D.sall[c][np.clip(y.round().astype(int), 0, im.shape[0] - 1), np.clip(x.round().astype(int), 0, im.shape[1] - 1)]
@@ -138,13 +138,14 @@ def mittaa(D, ix, P, S, raja=0.3, kuvia=1500, et=3.5):
             for k in K:
                 e = np.hypot(x - k[0], y - k[1]); ok = bool((s & (e < et)).any()); RA[q][0] += ok; RA[q][1] += 1
                 if q == raja:
+                    g = PE.setdefault(D.pelit[c], [0, 0]); g[0] += ok; g[1] += 1
                     for nimi in ["selvä" if k[4] >= 0.7 else "osin peitossa"] + (["liikkuva"] if k[3] else []):
                         R[nimi][0] += ok; R[nimi][1] += 1
                     if ok:
                         j = int(np.argmin(np.where(s, e, 99))); E.append(e[j]); vv[0] += k[2] < 0 or int(np.argmax(o[a[j], b[j], 3:6])) == int(k[2]); vv[1] += 1
             for j in np.nonzero(s & sal)[0]:
                 RA[q][2] += not any(np.hypot(x[j] - k[0], y[j] - k[1]) < 7 for k in K) and not any(np.hypot(x[j] - k[0], y[j] - k[1]) < 11 for k in O)
-    n = len(ix); return dict(kuvia=n, **{k: round(a / max(b, 1), 4) for k, (a, b) in R.items()}, maarat={k: b for k, (a, b) in R.items()}, virhe_px=round(float(np.median(E)), 2) if E else None, vari=round(vv[0] / max(vv[1], 1), 4), rajat={str(q): dict(loytyy=round(a / max(b, 1), 4), vaaria_kuvassa=round(v / n, 4)) for q, (a, b, v) in RA.items()})
+    n = len(ix); return dict(kuvia=n, **{k: round(a / max(b, 1), 4) for k, (a, b) in R.items()}, maarat={k: b for k, (a, b) in R.items()}, peleittain={k: round(a / b, 4) for k, (a, b) in PE.items()}, virhe_px=round(float(np.median(E)), 2) if E else None, vari=round(vv[0] / max(vv[1], 1), 4), rajat={str(q): dict(loytyy=round(a / max(b, 1), 4), vaaria_kuvassa=round(v / n, 4)) for q, (a, b, v) in RA.items()})
 
 
 def main():
