@@ -104,6 +104,8 @@ jäivät 10–20 % liian pieniksi. Nyt kopioruutujen osuus lasketaan vain ruudui
 | `5hqF4JGuYEo` 0–15 min (aito 25 r/s) | CSV täsmälleen sama (25 heittoa) |
 | Hyvinkää 06 ja 07, 0–13 min | CSV täsmälleen sama (13 ja 9 heittoa) |
 
+Epäilyttävien pelien haku (`tools/etsi_hidas_kello.py`) ja uusinta-ajo vanhoja tuloksia korvaamatta: [`UUSINTA_AJO.md`](UUSINTA_AJO.md).
+
 Aiemmin analysoidut Turun pelit voi ajaa uudelleen; virheen tunnistaa siitä, että 21,945 m / `hog_hog_s` on selvästi suurempi kuin nopeuksien `nopeus_hog1_m_s` ja `nopeus_hog2_m_s` keskiarvo.
 
 ## Kahvan suunta ja tarkka kierrosmäärä (2.1.2027)
@@ -239,6 +241,6 @@ käsivarren suunnan varmana 38 %:ssa heiton alun kuvista (edellinen verkko 0 %),
   ristiriitaisia oli 8, ja niihin kuuluivat kaikki yli 40 astetta/s erot (3). Muissa 380 heitossa ero oli alle 10 astetta/s 93 %:ssa ja suurimmillaan 23 astetta/s.
 * 720p-kuvassa keltaisen kiven kahva erottuu heittopäässä huonosti. 1080p on selvästi parempi.
 * Heittopään merkinnät perustuvat hidastumislakiin. Jos laki olisi väärin, sama virhe siirtyisi osittain verkkoon, eikä päiden sopu paljastaisi sitä. Laki on sovitettu ennen tätä opetusta aiemmalla verkolla.
-* Muutamissa Turun videoissa kamerat ovat eri ajassa: `halli2_bLgm`:ssä ero kasvaa yli 6 minuuttiin, `CDUwn4cXWyw`:ssä se on vakio 1,7 s. Hog-hog-ajat ovat niissä väärin.
+* Muutamissa Turun videoissa kamerat ovat eri ajassa: `halli2_bLgm`:ssä ero kasvaa yli 6 minuuttiin, `CDUwn4cXWyw`:ssä se on vakio 1,7 s ja `THeEAsTpjXo`:ssa 0,28 s. Hog-hog-ajat ovat niissä väärin. Vakion aikaeron löytää ja korjaa `tools/kameroiden_aikaero.py` (ohje: [`UUSINTA_AJO.md`](UUSINTA_AJO.md), kohta 6).
 * Uudenlainen asuste voi yhä huijata "ei kivi" -verkkoa, kunnes siitä on kuvia opetuksessa.
 * Docker-konttia ei ole kokeiltu verkon kanssa live-käytössä. Sama seuranta ja "ei kivi" -verkko pyörivät palvelimella kivien leikkauksessa (`leikkaa_kivet2.py`).
