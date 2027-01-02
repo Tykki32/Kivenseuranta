@@ -167,15 +167,22 @@ class LepoAsetelma:
             self.ehdokas, self.f_vakaa = U, f
         self.jalkeen = J; self.n_enint = max(self.n_enint, len(J))
         if any(k["vari"] == self.vari for k in U):
-            if f - self.f_vakaa >= VAKAA_S * fps:
+            if f - self.f_vakaa >= VAKAA_S * fps and not self._liikkuu(f):
                 self._valitse(f, U); return False
             if self.paras is None or f - self.f_vakaa > self.paras[0]:
                 self.paras = (f - self.f_vakaa, f, U, J)
         return True
 
+    def _kulku(self, f):
+        return kulku(self.a.katselut, self.vari, self.ennen, self.f_alku + KULKU_ALKU_S * self.a.fps, f, self.a.fps)
+
+    def _liikkuu(self, f):
+        """Liikkuuko heitetty kivi vielä: osuman siirtämä kivi voi pysähtyä ennen sitä, ja uusi asetelma on vakaa vasta, kun molemmat ovat paikallaan"""
+        C = self._kulku(f); return bool(C) and f - C[-1][0] <= 1.6 * self.a.fps and pysahdys(C, self.a.fps) is None and C[-1][2] > ALUE_Y[0] + 20.0
+
     def _valitse(self, f, U):
         omat = sorted((k for k in U if k["vari"] == self.vari), key=lambda q: (-q["n"], -q["p"])); poist = [(e["X"], e["Y"]) for e in self.ennen if e["vari"] == self.vari and lahin(e, self.jalkeen) is None]
-        E = [(k["X"], k["Y"]) for k in omat]; C = self.kulku = kulku(self.a.katselut, self.vari, self.ennen, self.f_alku + KULKU_ALKU_S * self.a.fps, f, self.a.fps)
+        E = [(k["X"], k["Y"]) for k in omat]; C = self.kulku = self._kulku(f)
         self.tulos = dict(ehdokkaat=E, f_vahv=int(f), uusia=len(E), poistuneita=len(poist), **self._ratkaise(E[:5], poist, C, f))
 
     def _ratkaise(self, E, R, C, f):
@@ -185,7 +192,7 @@ class LepoAsetelma:
         if len(E) == 1 and not R and not purku:
             return dict(heitetty=E[0], peruste="ainoa uusi")
         P = pysahdys(C, self.a.fps); loppu = P[1:] if P else C[-1][1:] if C else None; lepo = P is not None and (purku or f - P[0] <= 3.0 * self.a.fps)
-        ulos = P is None and bool(C) and (loppu[1] <= -130.0 or max(abs(q[1]) for q in C[-4:]) >= 185.0)
+        ulos = P is None and bool(C) and (loppu[1] <= -130.0 or max(abs(q[1]) for q in C) >= 185.0)
         if not E:
             return dict(heitetty=loppu if lepo and loppu[1] >= ALUE_Y[0] + 20.0 else None, peruste="läpi" if ulos else "kulku")
         V = [(e, 0.0 if loppu is not None and np.hypot(e[0] - loppu[0], e[1] - loppu[1]) <= 12.0 else 1.6 if P or ulos else 0.5) for e in E]
