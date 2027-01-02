@@ -5,7 +5,7 @@ Jokaisesta pelistä ajetaan muutama 10 minuutin pätkä: nykyinen ohjelma seuraa
 Tulos: /data/ulos/kivihaku_turku_01.txt, _02.txt ... (zip-tiedostoja; pääte .txt, jotta ne näkyvät sivulla). Ohjelmaan, videoihin ja asetuksiin ei kosketa: ohjelmasta tehdään kopio kansioon /data/kivihaku/tyo, jonka voi lopuksi poistaa.
 
   mkdir -p /mnt/user/kivenseuranta/kivihaku && cd /mnt/user/kivenseuranta/kivihaku
-  curl -L https://codeload.github.com/Tykki32/Kivenseuranta/tar.gz/VERSIO | tar xz --strip-components=1
+  curl -L https://codeload.github.com/Tykki32/Kivenseuranta/tar.gz/VERSIO | tar xz --strip-components=1 --wildcards '*/Netti_01_03/*'
   docker exec -d kivenseuranta sh -c 'nice -n 10 python /data/kivihaku/Netti_01_03/tools/etsintaverkko_opetus/palvelimella.py > /data/ulos/kivihaku.log 2>&1'
 
 Loki: kivihaku.log. Keskeytys: Unraidin terminaalissa  docker exec kivenseuranta pkill -f kivihaku   (sama komento jatkaa seuraavasta pätkästä)."""
@@ -45,7 +45,7 @@ def main():
                 aja(os.path.join(W, "keraa.py"), video, "--nimi", x, "--ulos", DATA, "--kansio", kansio, "--alku", a, "--loppu", a + PATKA_S, "--saikeet", SAIKEET)
             if os.path.exists(t) and not os.path.exists(t[:-4] + ".verkko.pkl"):
                 aja(os.path.join(W, "tarkista.py"), video, t, "--verkko", os.path.join(TAMA, "kierros1.onnx"))
-    T = sorted(t for t in glob.glob(os.path.join(DATA, "*.pkl")) if not t.endswith(".verkko.pkl"))
+    T = sorted(t for t in glob.glob(os.path.join(DATA, "*.pkl")) if not t.endswith((".verkko.pkl", ".palat.pkl")))
     if not T:
         loki("EI YHTÄÄN PELIÄ: lähetä tämä loki Claudelle"); return
     for f in glob.glob(os.path.join(TILAP, "kivihaku_turku_*.zip")):

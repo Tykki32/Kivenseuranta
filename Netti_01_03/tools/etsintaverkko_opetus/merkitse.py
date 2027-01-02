@@ -143,21 +143,28 @@ def merkitse(D, al, T=None):
                 elif sis and g["n"] >= 3 or e < 0.8 * et and et > 10.0:
                     o[2].append((g["X"], g["Y"]))                             # joku on kiven edessä, tai kivi on vasta tulossa tai juuri lähdössä
             o[2] = [q for q in o[2] if not any(np.hypot(q[0] - k[0], q[1] - k[1]) < 14.0 for k in o[1])]
+    for o in out:                                                             # kaksi kiveä ei mahdu alle 29 cm:n päähän toisistaan: lähekkäisistä merkinnöistä jää luotettavin
+        L = []
+        for k in sorted(o[1], key=lambda k: -(k[4] + 0.02 * min(k[5], 15.0))):
+            if all(np.hypot(k[0] - q[0], k[1] - q[1]) >= 23.0 for q in L):
+                L.append(k)
+        o[1] = L
     return out
 
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("tiedostot", nargs="+"); ap.add_argument("--ulos", required=True); ap.add_argument("--zip", help="tee myös jaettavat zip-tiedostot: polun alku, esim. kivihaku_hyvinkaa"); ap.add_argument("--harvenna", type=float, default=1.0, help="hackin puolen kuvista mukaan näin suuri osa"); ap.add_argument("--testi", default="", help="testipelit pilkulla erotettuna: näistä mukaan enintään --testikuvia"); ap.add_argument("--testikuvia", type=int, default=1500); a = ap.parse_args(); os.makedirs(a.ulos, exist_ok=True)
-    A, kam, I, KI, OH, pit, alku = {}, {}, [], [], [], 0, [0]; r = np.random.default_rng(5); testi = [t for t in a.testi.split(",") if t]; tt = [t for t in a.tiedostot if os.path.basename(t).rsplit("_", 1)[0] in testi and not t.endswith(".verkko.pkl")]; tosuus = min(1.0, a.testikuvia / max(880 * len(tt), 1))
+    A, kam, I, KI, OH, pit, alku = {}, {}, [], [], [], 0, [0]; PA, PK, PO, pala_alku = [], [], [], [0]; g2 = open(os.path.join(a.ulos, "palat.bin"), "wb"); r = np.random.default_rng(5); testi = [t for t in a.testi.split(",") if t]; tt = [t for t in a.tiedostot if os.path.basename(t).rsplit("_", 1)[0] in testi and not t.endswith((".verkko.pkl", ".palat.pkl"))]; tosuus = min(1.0, a.testikuvia / max(880 * len(tt), 1))
     with open(os.path.join(a.ulos, "kuvat.bin"), "wb") as g:
-        for t in sorted(t for t in a.tiedostot if not t.endswith(".verkko.pkl")):
+        for t in sorted(t for t in a.tiedostot if not t.endswith((".verkko.pkl", ".palat.pkl"))):
             D = pickle.load(open(t, "rb")); kid = {}; tv = t[:-4] + ".verkko.pkl"; T = pickle.load(open(tv, "rb")) if os.path.exists(tv) else None
             for p in ("vasen", "oikea"):
                 av = (D["nimi"], p)
                 if av not in A:
                     al = ev.Alue(ns.Mittari(D["kansio"], p, runko=False)) if os.path.isdir(D["kansio"]) else None; A[av] = (al, len(kam)); kam[av] = (al.tausta, al.sallittu())
                 kid[p] = A[av]
-            for s, kivet, ohi in merkitse(D, {p: kid[p][0] for p in kid}, T):
+            R = merkitse(D, {p: kid[p][0] for p in kid}, T); tp = t[:-4] + ".palat.pkl"
+            for s, kivet, ohi in R:
                 if D["nimi"] in testi:
                     if r.random() > tosuus:
                         continue
@@ -167,9 +174,17 @@ def main():
                 for L, M in ((kivet, KI), (ohi, OH)):
                     for k in L:
                         x, y = al.ruudukkoon(k[0], k[1]); M.append((i, float(x[0]), float(y[0]), *(k[2:] if L is kivet else ()), float(k[0]), float(k[1])))
-            print(os.path.basename(t), "kuvia", len(I), "kiviä", len(KI), "ohitettavia", len(OH), flush=True)
+            for i, x0, y0, jpg in pickle.load(open(tp, "rb")) if os.path.exists(tp) else ():       # täystarkat palat: samat merkinnät palan pikseleinä
+                s, kivet, ohi = R[i]; al, n = kid[s["puoli"]]; q = len(PA); PA.append((n, s["f"], x0, y0)); pala_alku.append(pala_alku[-1] + g2.write(jpg))
+                for L, M in ((kivet, PK), (ohi, PO)):
+                    for k in L:
+                        u, v = ev.kuvapiste(al.m.cam, k[0], k[1]); x, y = float(u[0]) - x0, float(v[0]) - y0
+                        if -30 <= x < 158 and -30 <= y < 158:
+                            M.append((q, x, y, *(k[2:] if L is kivet else ())))
+            print(os.path.basename(t), "kuvia", len(I), "kiviä", len(KI), "ohitettavia", len(OH), "paloja", len(PA), flush=True)
     np.savez_compressed(os.path.join(a.ulos, "indeksi.npz"), alku=np.array(alku, np.int64), kuvat=np.array(I, np.int64), kivet=np.array(KI, np.float32), ohita=np.array(OH, np.float32).reshape(-1, 5), pelit=np.array([k[0] for k in kam]), puolet=np.array([k[1] for k in kam]),
                         **{f"tausta{i}": v[0] for i, v in enumerate(kam.values())}, **{f"sallittu{i}": v[1] for i, v in enumerate(kam.values())})
+    g2.close(); np.savez_compressed(os.path.join(a.ulos, "palat.npz"), alku=np.array(pala_alku, np.int64), palat=np.array(PA, np.int64).reshape(-1, 4), kivet=np.array(PK, np.float32).reshape(-1, 7), ohita=np.array(PO, np.float32).reshape(-1, 3), pelit=np.array([k[0] for k in kam]))
     if a.zip:                                                                 # kuvat noin 180 Mt:n osina ja osat.txt; JPEG ei pakkaudu, joten vain talletus
         with open(os.path.join(a.ulos, "kuvat.bin"), "rb") as f:
             n = 0
@@ -179,6 +194,9 @@ def main():
                     z.writestr(f"kuvat_{n:02d}.bin", b)
                     if n == 1:
                         z.write(os.path.join(a.ulos, "indeksi.npz"), "indeksi.npz")
+        with zipfile.ZipFile(f"{a.zip}_palat.zip", "w", zipfile.ZIP_STORED) as z:
+            for b in ("palat.bin", "palat.npz"):
+                z.write(os.path.join(a.ulos, b), b)
         print("zip-tiedostoja", n, "| kuvia yhteensä", pit // 1_000_000, "Mt")
 
 
