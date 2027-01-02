@@ -1,4 +1,5 @@
 """Irroitus hog-viivan lahella ja sen jalkeen (liuku_irroitus.irroitus_muutos, netti_seuranta.laske_viivat) synteettisilla radoilla: python tools/testaa_myohainen_irroitus.py"""
+import json
 import os
 import sys
 import types
@@ -67,6 +68,12 @@ def main():
             vaarat.append(999.0 if r["rajalla"] else abs(r["Y_r"] - Y_irr))
     tarkista(f"kuvan reunalla vaaristynyt paikka ei siirra irroitusta viivan yli: virhe enintaan {max(vaarat):.0f} cm", max(vaarat) <= 45.0)
     tarkista("ehjan radan loppua ei karsita", ehjat == 0)
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "testaa_myohainen_irroitus_radat.json"), encoding="utf-8") as tied:
+        radat = json.load(tied)                                          # oikeita ratoja (Ahrenberg, 874, 4636, 5180 ja 8020 s); kasi_irti_cm on katsottu videolta. Kaikissa vanha tulos jai noin 630 cm:iin
+    for q in radat:
+        r = ns.laske_viivat(np.array(q["f"], float), np.array(q["X"]), np.array(q["Y"]), 25.0, 30.0)
+        tarkista(f"oikea rata, kasi irti videolla {q['kasi_irti_cm']} cm: tulos {r['irr_Y']:.0f} cm{' (rajalla)' if r['irr_rajalla'] else ''} ei ole hog-viivan jalkeen", r["irr_Y"] <= ns.ESTIMAATTI["Y_r_max"] + 1.0
+                 and (r["irr_rajalla"] or abs(r["irr_Y"] - q["kasi_irti_cm"]) <= 110.0))
     r = viivat(900.0, Y_loppu=920.0)
     tarkista(f"kivea tyonnetaan radan loppuun asti: tulos ({r['irr_Y']:.0f} cm) merkitaan rajalle", r["irr_rajalla"] and r["irr_myohemmin"])
 

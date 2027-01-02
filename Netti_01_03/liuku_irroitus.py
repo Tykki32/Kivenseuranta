@@ -444,7 +444,8 @@ def _tyonto_loppu(t, Y, Y_alku):
 def irroitus_muutos(t, X, Y, Y_r_min=None, Y_r_max=None, min_jalkeen=None, Y_r_jatko=None, **_):
     """Irroitus: ensin tavalliselta alueelta (Y_r_max: ennen hog-viivaa; _irroitus_alueelta). Jos tulos jaa alueen ylareunalle tai kivea tyonnetaan viela sen jalkeen, irroitus on myohassa: haku tehdaan
     uudelleen alueelta, joka jatkuu hog-viivan yli paikkaan Y_r_jatko (None: ei jatketa) tai radan loppuun - min_jalkeen. Muihin heittoihin jatko ei vaikuta. Viivan jalkeinen irroitus hyvaksytaan vain,
-    kun muutos on merkitseva tai tyonto jatkuu radan loppuun: kohinan vuoksi rajalle jaanyt tulos ei ole myohainen irroitus. Lisaa tulokseen kentat jatkettu (irroitus haettiin myos hog-viivan jalkeen),
+    kun tyonnon paattyminen erottuu (_tyonnon_paatos) tai tyonto jatkuu radan loppuun: kinkkitilaston merkitseva muutos ei riita, koska hog-viivan harha ja kohina antavat niita viivan lahella (Ahrenberg,
+    heitot 874 s ja 4636 s: kasi irtosi videolla 460 ja 550 cm:n kohdalla, kinkkitilasto antoi 844 ja 656 cm). Lisaa tulokseen kentat jatkettu (irroitus haettiin myos hog-viivan jalkeen),
     rajalla (tulos on hakualueen ylareunalla: irroituksen kohtaa ei mitattu) ja myohemmin (kivea tyonnettiin viela rajalla: irroitus on siina tai myohemmin)."""
     def myohassa(r):
         return r["Y_r"] >= Y_r_max - MUUTOS_JATKO_CM or (r["tyonto_loppu"] is not None and r["tyonto_loppu"] > Y_r_max + MUUTOS_ASKEL_CM)
@@ -467,7 +468,7 @@ def irroitus_muutos(t, X, Y, Y_r_min=None, Y_r_max=None, min_jalkeen=None, Y_r_j
             if r is not None:
                 ir = dict(ir2, Y_r=r["Y_r"], Y_min=r["Y_min"], Y_max=r["Y_max"], historia=[ir2["Y_r"], r["Y_r"]], tyonto_m_s2=r["a_tyonto"], jatkettu=True,
                           merkitseva=bool(ir2["merkitseva"] or r["Y_max"] < ir2["Y_raja"] - MUUTOS_ASKEL_CM))
-            elif ir2["merkitseva"] or ir2["tyonto_jatkuu"]:
+            elif ir2["tyonto_jatkuu"]:
                 ir = dict(ir2, jatkettu=True)
     ir["rajalla"] = bool(ir["Y_r"] >= ir["Y_raja"] - MUUTOS_ASKEL_CM)
     ir["myohemmin"] = bool(ir["rajalla"] and (ir["tyonto_jatkuu"] or ir.get("tyonto_m_s2") is not None))

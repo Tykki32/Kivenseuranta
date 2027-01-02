@@ -188,7 +188,7 @@ def testaa_kaukopaa():
 
 
 def epatasainen_rata(kamera, siemen=0, vaihto=None, a=0.5, Y_irr=480.0, kohina=0.3):
-    """Kivi, jota tyonnetaan (a m/s2) kohtaan Y_irr, 60 r/s -videossa, josta analysoidaan joka toinen ruutu. kamera: 50 = 50 r/s -kamera, 6 = joka kuudes ruutu on edellisen kopio, None = 60 r/s ilman kopioita.
+    """Kivi, jota tyonnetaan (a m/s2) kohtaan Y_irr, 60 r/s -videossa, josta analysoidaan joka toinen ruutu. kamera: 50 = 50 r/s -kamera, 6 = joka kuudes ruutu on edellisen kopio, 30 = 30 r/s -video, josta joka kuudes ruutu on kopio (poistettu) ja seuraava ruutu myohassa, None = 60 r/s ilman kopioita.
     vaihto = analyysiruutu, josta alkaen kopion paikka siirtyy. Palauttaa ruudut, kuvaushetkien poikkeamat (s, keskiarvo 0) ja paikat."""
     f = np.arange(0, 130, dtype=float)
     k = 2 * f + 1
@@ -197,6 +197,9 @@ def epatasainen_rata(kamera, siemen=0, vaihto=None, a=0.5, Y_irr=480.0, kohina=0
     elif kamera == 6:
         s = np.where(f >= vaihto, 2, 0) if vaihto else 0
         tau = (k - (((k + s) % 6) == 5)) / 60.0
+    elif kamera == 30:
+        f = f[f % 6 != 3]
+        tau = (f - (f % 6 == 4)) / 30.0
     else:
         tau = k / 60.0
     hienot = np.arange(-0.2, 4.6, 0.001)
@@ -215,7 +218,7 @@ def testaa_epatasainen_vali():
     print("epatasainen ruutuvali (60 r/s -video, aikaperusta.vaihesiirrot)")
     import aikaperusta as ap
     import liuku_irroitus as li
-    for nimi, kamera, vaihto in (("50 r/s -kamera (40, 40, 20 ms)", 50, None), ("joka kuudes ruutu kopio (50, 33, 17 ms)", 6, None), ("kopion paikka vaihtuu kesken radan", 6, 70)):
+    for nimi, kamera, vaihto in (("50 r/s -kamera (40, 40, 20 ms)", 50, None), ("joka kuudes ruutu kopio (50, 33, 17 ms)", 6, None), ("30 r/s -video, kopion jalkeen myohassa oleva ruutu (33, 33, 33, 33, 67 ms)", 30, None), ("kopion paikka vaihtuu kesken radan", 6, 70)):
         ennen, jalkeen, irr_e, irr_j = [], [], [], []
         for s in range(3):
             f, o, Y = epatasainen_rata(kamera, s, vaihto)
@@ -229,9 +232,9 @@ def testaa_epatasainen_vali():
                 r = li.irroitus_muutos(tt, X, Y, ns.ESTIMAATTI["Y_r_min"], ns.ESTIMAATTI["Y_r_max"], ns.ESTIMAATTI["min_jalkeen"], Y_r_jatko=ns.ESTIMAATTI["Y_r_jatko"])
                 lista.append(abs(r["Y_r"] - 480.0))
         tarkista(f"{nimi}: kuvaushetken virhe {max(ennen):.1f} -> {max(jalkeen):.1f} ms", min(ennen) > 4.0 and max(jalkeen) < 3.0)
-        tarkista(f"{nimi}: irroituksen virhe enintaan {max(irr_j):.0f} cm (tasaisella kellolla {max(irr_e):.0f} cm)", max(irr_j) <= 40.0)
+        tarkista(f"{nimi}: irroituksen virhe enintaan {max(irr_j):.0f} cm (tasaisella kellolla {max(irr_e):.0f} cm)", max(irr_j) <= (60.0 if kamera == 30 else 40.0))    # 30: naytteita puolet vahemman, sama virhe myos ilman korjausta
     huonompia = 0
-    for kamera in (50, 6, None):
+    for kamera in (50, 6, 30, None):
         for kohina in (0.45, 0.8, 1.3):
             for s in range(3):
                 f, o, Y = epatasainen_rata(kamera, s, kohina=kohina)
