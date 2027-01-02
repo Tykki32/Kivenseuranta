@@ -232,7 +232,7 @@ def testaa_epatasainen_vali():
                 r = li.irroitus_muutos(tt, X, Y, ns.ESTIMAATTI["Y_r_min"], ns.ESTIMAATTI["Y_r_max"], ns.ESTIMAATTI["min_jalkeen"], Y_r_jatko=ns.ESTIMAATTI["Y_r_jatko"])
                 lista.append(abs(r["Y_r"] - 480.0))
         tarkista(f"{nimi}: kuvaushetken virhe {max(ennen):.1f} -> {max(jalkeen):.1f} ms", min(ennen) > 4.0 and max(jalkeen) < 3.0)
-        tarkista(f"{nimi}: irroituksen virhe enintaan {max(irr_j):.0f} cm (tasaisella kellolla {max(irr_e):.0f} cm)", max(irr_j) <= (60.0 if kamera == 30 else 40.0))    # 30: naytteita puolet vahemman, sama virhe myos ilman korjausta
+        tarkista(f"{nimi}: irroituksen virhe enintaan {max(irr_j):.0f} cm (tasaisella kellolla {max(irr_e):.0f} cm)", max(irr_j) <= (60.0 if kamera == 30 else 40.0))    # 30: virhe on yhta suuri myos ilman korjausta
     huonompia = 0
     for kamera in (50, 6, 30, None):
         for kohina in (0.45, 0.8, 1.3):
