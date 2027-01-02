@@ -116,6 +116,21 @@ Kulmaverkko lukee kahvan kulman vain puolen kierroksen jaksolla. Uusi osa (`u1`,
 
 * `kierre_lahde` on `kulmista`, kun lukitus onnistui, ja uudessa sarakkeessa `kierre_lukitus_p` on sen todennäköisyys. Alle 90 %:n varmuudella (`LUKITUS_P`) ei lukita, vaan tulos lasketaan kuten ennen.
 * `kierre_sigma` pienenee tyypillisesti 0,06:sta noin 0,01:een kierrokseen.
+* **Ristiriita estää lukituksen.** Jos päiden kierteet eivät sovi yhteen hidastumislailla (`RISTIRIITA_CHI2` = 9 eli 3 hajontaa), toisessa päässä on mitattu väärää kiveä tai kivi on törmännyt. Kierrosmäärä lasketaan silloin heittopäästä, `kierre_lahde` on
+  `ristiriita` ja epävarmuus kaksinkertainen. Aiemmin lukitus ohitti tämän tarkistuksen, ja väärän kiven kulma saattoi lukita kierrosmäärän.
+* **Kaukopään kulma riittää, kun sen kierre on epävarma.** Jos heittopää on varma ja kaukopään lukemat istuvat samalle radalle, kierrosmäärä ennustetaan heittopäästä ja lukitaan kaukopään kulmaan. Epävarman kierteen pitää sopia ennusteeseen, ja kulman pitää osua noin 60 asteen
+  päähän siitä, koska epävarma kohde voi olla väärä kivi (`LUKITUS_YLLATYS_EPAVARMA` = 0,15). `kierre_lahde` on silloin `kulmista (kauko epavarma)`, joten nämä heitot voi suodattaa erikseen.
+
+| Vanha ja uusi lukitus (2.1.2027) | Vanha | Uusi |
+|---|---|---|
+| Kierot Heittäjät (`4hX6eJKux18`), 84 lukittua heittoa | 84 lukittua | 83 samaa kierrosmäärää, 1 ristiriita (heitto 98: kierre 104 -> 7 astetta/s) |
+| Kalmari (`THeEAsTpjXo`), 78 lukittua heittoa | 78 lukittua | 75 samaa, 3 ristiriitaa (heitot 13, 17 ja 53) |
+| Simuloitu, väärä kivi varmana kaukopäässä: lukitus yli 90° väärin | 32 % | 6 % |
+| Simuloitu, oikea kivi mutta kierre epävarma: virheen hajonta | 44° (ei lukitu) | 7° (77 % lukittuu) |
+| Simuloitu, väärä kivi ja kierre epävarma: virhe yli 90° | 4,7 % | 5,6 % |
+
+Vertailu on laskettu CSV-tiedostoista, joissa ei ole kulmia eikä mittaushetkiä: kulmat on palautettu lukitusta kierrosmäärästä ja hetket arvioitu kiven radasta. Lukituksia ei ole tarkistettu videolta, ja heiton 17 lukitus (chi2 noin 13) on voinut olla oikea.
+Simuloinnissa väärän kiven kierre ja kulma on arvottu, joten sen osuudet riippuvat tästä oletuksesta.
 
 **Opetus** (`tools/kierreverkko_opetus/suunta/`): heittopäässä kahvan heittäjän puoleinen pää osoittaa kierteen alussa aina heittäjään päin (-90 ... 90°, käyttäjän sääntö; tyypillisesti 42° pyörimissuunnan vastaisella puolella). Kaukopää opetettiin vain heitoista, joissa hidastumismalli ja pelkästä
 heittopäästä oppinut verkko olivat samaa mieltä (1 233 heittoa, 51 eri mieltä) tai verkko oli yksimielinen ja malli epävarma (220). 36 peliä, 120 000 muunneltua kuvaa.
