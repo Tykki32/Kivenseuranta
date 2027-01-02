@@ -1731,7 +1731,6 @@ class Saapuminen:
         self._n_g = 0
         self.radat_v = []                                 # etsintaverkon radat (kivi yksittaisesta kuvasta: toimii myos, kun harjaajat peittavat osan kivesta)
         self.verkko = analyysi.etsija(self.puoli, True) if analyysi.tarkka else None
-        self.karttat_v = []                               # [(ruutu, [(X', Y')])]: verkon loytamat saman varin kivet koko puoliskolta ennen heittoa
         heitto.saapuminen = "haku"
 
     def _maski(self, roi):
@@ -1810,8 +1809,6 @@ class Saapuminen:
         if f - self._kartta_f >= SAAP_KARTTA_VALI:
             self._kartta_f = f
             self._kartoita(f, ruutu)
-            if self.verkko is not None:                   # samat kivet verkolla: kahvan vari ei aina erotu (pelaajan takana), ja seuranta voisi hypata paikallaan olleeseen kiveen
-                self.karttat_v = (self.karttat_v + [(f, [(X, Y) for X, Y, p, vari in self.an.etsija(self.puoli, False).etsi(ruutu, KAUKO_VERKKO_P) if vari == h.vari])])[-8:]
         uudet = []
         for u, v, ala, bb in self._blobit(ruutu):
             if not (0.35 <= bb[2] / max(bb[3], 1) <= 2.8):
@@ -1937,7 +1934,7 @@ class Saapuminen:
             h.hog2_f = f_yl
             self.an._paivita_kierre(h)
         k = KaukoSeuranta(self.an, h, r, self.kartta_ennen(r[0][0]))
-        k.kartta_v = k.heitto.paikallaan = [q for fs, pos in self.karttat_v if fs <= r[0][0] - 20 for q in pos]
+        k.kartta_v = k.heitto.paikallaan = self.an.kivet_ennen(h)
         self.an.kaukoseurannat.append(k)
 
     def _ylitys(self, r):
@@ -2036,7 +2033,7 @@ class KaukoSeuranta(_Seuranta):
         self.vari = heitto.vari
         self.heitto = rata.heitto
         self.heitto.lepo = np.array(rata[-1][1:3], float)
-        self.kartta_v = []                                # verkon loytamat kivet ennen heittoa (Saapuminen.karttat_v)
+        self.kartta_v = []                                # verkon loytamat saman variset kivet ennen heittoa (Analyysi.kivet_ennen)
         self.kartta = list(kartta)                        # paikallaan olevat saman varin kahvat ennen heittoa: ei seurata (loppuu tormayksessa)
         self.ala_norm = [heitto.ala_med] if heitto.ala_med else []
         self._ennuste_luotettava = False
@@ -3417,6 +3414,11 @@ class Analyysi:
         if a is None:
             a = self._asetelmat[p] = asetelma.Asetelma(self.fps, self.etsija(p, False))
         self.lepoasetelmat.append((h, p, asetelma.LepoAsetelma(a, h.vari, h.f_alku, None if ed is None else ed[0].f_alku, ed[1] if ed is not None else None)))
+
+    def kivet_ennen(self, h):
+        """Heiton variset kivet, jotka olivat toisessa paassa paikallaan ennen heittoa [(X', Y')]: seuranta ei saa hypata niihin. Kahvan vari ei aina erotu pelaajan takana, verkon asetelma nakee nekin."""
+        L = next((t[2] for t in self.lepoasetelmat if t[0] is h), None)
+        return [(k["X"], k["Y"]) for k in L.ennen if k["vari"] == h.vari] if L is not None and L.ennen is not None else []
 
     def _asetelma_valmis(self, h, p, L, f, ruutu):
         """Heitetyn kiven lepopaikka asetelmasta: seurannan tulos tarkistetaan, ja kadonneen kiven paikka taydennetaan (h.kauko["lepo_kartta"])."""
