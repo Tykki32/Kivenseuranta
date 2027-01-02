@@ -1,6 +1,6 @@
 # Kierteen mittaus neuroverkolla ja kierteen hidastumislaki
 
-Käyttöön ympäristömuuttujalla `NETTI_KIERRE_VERKKO=1` (Unraid: kontin asetuksiin uusi muuttuja). Ilman sitä kierre mitataan täsmälleen kuten ennen (ainoa muutos on aikaperustan korjaus, ks. alla). Uusia riippuvuuksia ei ole (NumPy ja OpenCV).
+**Oletuksena käytössä** (2.1.2027 alkaen). Pois ympäristömuuttujalla `NETTI_KIERRE_VERKKO=0` (Unraid: kontin asetus *Kierre neuroverkolla*); silloin kierre mitataan täsmälleen kuten ennen (ainoa muutos on aikaperustan korjaus, ks. alla). Uusia riippuvuuksia ei ole (NumPy ja OpenCV).
 
 | Tiedosto | Sisältö |
 |---|---|

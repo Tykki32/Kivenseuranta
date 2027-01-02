@@ -3725,18 +3725,43 @@ def testaa_alustava_kierre():
                                      kierto_tila=kierto_tila, saapuminen="haku", kauko_kierto_tila=None, hog1_f=fps * 15.0, hog2_f=None)
     an = types.SimpleNamespace(fps=fps, laske_kierre=True)
     h = heitto(1, -90.0)
-    ns.Analyysi._paivita_kierre(an, h)
     T_m = ns.hog_hog_aika_malli(h.viivat)
-    N_odotus = nk.kierrokset(-90.0, 12.0, 15.0, 15.0 + T_m)
-    tarkista("alustava kierre (vain heittopaan mittaus): lahde 'malli', T = hog_hog_aika_malli, N = omega-vaimeneminen K_KIERRE yli hog-hog-ajan", h.kierre is not None and h.kierre["lahde"] == "malli" and abs(h.kierre["T"] - T_m) < 1e-9
-             and abs(h.kierre["N"] - N_odotus) < 1e-9 and abs(h.kierre["k"] - nk.K_KIERRE) < 1e-9, str(h.kierre))
+    vanha = os.environ.get("NETTI_KIERRE_VERKKO")
+    try:
+        os.environ["NETTI_KIERRE_VERKKO"] = "0"                                # sapluunamittaus: eksponentiaalinen vaimeneminen
+        ns.Analyysi._paivita_kierre(an, h)
+        N_odotus = nk.kierrokset(-90.0, 12.0, 15.0, 15.0 + T_m)
+        tarkista("alustava kierre (vain heittopaan mittaus), verkko pois: lahde 'malli', T = hog_hog_aika_malli, N = omega-vaimeneminen K_KIERRE yli hog-hog-ajan", h.kierre is not None and h.kierre["lahde"] == "malli"
+                 and abs(h.kierre["T"] - T_m) < 1e-9 and abs(h.kierre["N"] - N_odotus) < 1e-9 and abs(h.kierre["k"] - nk.K_KIERRE) < 1e-9, str(h.kierre))
+        tarkista("NETTI_KIERRE_VERKKO=0: verkko ja siniset kivet pois", not ns.kierreverkko.kaytossa() and not ns.kierreverkko.kv.siniset_kaytossa())
+        for arvo in (None, "", "1"):                                           # puuttuva tai tyhja asetus = oletus = neuroverkko
+            os.environ.pop("NETTI_KIERRE_VERKKO", None)
+            if arvo is not None:
+                os.environ["NETTI_KIERRE_VERKKO"] = arvo
+            tarkista(f"NETTI_KIERRE_VERKKO {arvo!r}: neuroverkko kaytossa", ns.kierreverkko.kaytossa())
+        ns.Analyysi._paivita_kierre(an, h)
+    finally:
+        os.environ.pop("NETTI_KIERRE_VERKKO", None)
+        if vanha is not None:
+            os.environ["NETTI_KIERRE_VERKKO"] = vanha
+    # hidastumislaki d|w|/dt = -(A + B|w|)/v^Q integroituna tassa numeerisesti: kierre -90 astetta/s hetkella 12 s, vauhti 2,0 m/s hog-viivalla (15 s) ja muuttuu tasaisesti
+    kvk = ns.kierreverkko
+    v2 = 2.0 * D / T_m - 2.0
+    dt, w, N_laki = 1e-3, 90.0, 0.0
+    for t in np.arange(12.0, 15.0 + T_m, dt):
+        vt = 2.0 - (2.0 - v2) * (t - 15.0) / T_m
+        if t >= 15.0:
+            N_laki -= w * dt / 360.0
+        w -= (kvk.HIDASTUMINEN_A + kvk.HIDASTUMINEN_B * w) / vt ** kvk.HIDASTUMINEN_Q * dt
+    tarkista("alustava kierre (vain heittopaan mittaus), neuroverkko: lahde 'malli', T = hog_hog_aika_malli, N = hidastumislaki yli hog-hog-ajan", h.kierre is not None and h.kierre["lahde"] == "malli"
+             and abs(h.kierre["T"] - T_m) < 1e-9 and abs(h.kierre["N"] - N_laki) < 0.01, f"{h.kierre} / {N_laki}")
     kj = nl.Kirjaaja(hiljaa=False, fps=fps)
     ulos = []
     kj._tulosta = ulos.append
     s = ns.heiton_suureet(h)
     r1 = kj._kierre_valmis(an, h, 3, False)
     tarkista("konsoli: alustava rivi tulostuu heti (kaukopaan hog-ylitysta ei ole), eika heitto ole viela 'hoidettu'", r1 is False and len(ulos) == 1 and "kierre (alustava)" in ulos[0], " | ".join(ulos))
-    tarkista("konsoli: alustava rivi sisaltaa omegan, hog-hog-ajan, oletukset ja kierrokset merkilla", all(x in ulos[0] for x in ("omega -90", "myotapaivaan", f"hog-hog {T_m:.1f} s", "hidastuvuus 0,068 m/s2", "vaimeneminen 2,1 %/s", nl._pilkku(s["kierre"], 1, True), "kierrosta")), ulos[0])
+    tarkista("konsoli: alustava rivi sisaltaa omegan, hog-hog-ajan, oletukset ja kierrokset merkilla", all(x in ulos[0] for x in ("omega -90", "myotapaivaan", f"hog-hog {T_m:.1f} s", "hidastuvuus 0,068 m/s2", f"vaimeneminen {nl._pilkku(100.0 * h.kierre['k'], 1)} %/s", nl._pilkku(s["kierre"], 1, True), "kierrosta")), ulos[0])
     r2 = kj._kierre_valmis(an, h, 3, False)
     tarkista("konsoli: alustava tulostuu vain kerran", r2 is False and len(ulos) == 1)
     h_kesken = heitto(2, 60.0, kierto_tila="kaynnissa")

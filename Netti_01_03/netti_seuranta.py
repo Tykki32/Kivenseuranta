@@ -185,7 +185,7 @@ KELLO_LIIKE_MIN, KELLO_LIIKE_MAX = 45, 900   # aikaperusta paatetaan, kun liikku
 # kierre, hog-viivat, numerointi
 KIERTO_Y_MIN_CM = 200.0          # kierteen mittauksen ruudut (leikkeet) kerataan kun kiven Y on taman ja KIERTO_Y_MAX_CM:n valilla (irroitus on tavallisesti Y = 360-610)
 KIERTO_Y_MAX_CM = 800.0          # kuvan reuna ~ 750 cm: kiven keskipiste on kuvassa (ja kierre mitataan) siihen asti (aiemmin 720: ikkuna katkesi ennen kuvan reunaa)
-KIERTO_Y_MAX_VERKKO_CM = 1150.0  # neuroverkko (NETTI_KIERRE_VERKKO=1): leikkeet kuvan reunaan asti molemmissa paissa (Turku ~1120 cm, Hyvinkaa ~910 cm); pidempi ikkuna = tarkempi kierre
+KIERTO_Y_MAX_VERKKO_CM = 1150.0  # neuroverkko (oletus; pois NETTI_KIERRE_VERKKO=0): leikkeet kuvan reunaan asti molemmissa paissa (Turku ~1120 cm, Hyvinkaa ~910 cm); pidempi ikkuna = tarkempi kierre
 KIERTO_LEIKE_R = 72              # talteen otettavan leikkeen puolikas (px): kierre tarvitsee 56 px + varaa (paikka tarkentuu B:lla jalkikateen)
 KIERTO_MAX_RUUTUJA = 240
 KIVI_R_CM = 14.55                # kiven sade (suurin halkaisija 29,1 cm): etureunan etaisyys akselista
@@ -612,7 +612,7 @@ def kierto_laske(m, args):
     (netti_kierre.arvioi_posteriori_kauko), m = puolen Mittari. omega_ennakko = (omega_deg_s, t_s, sd_deg_s) heittopaan varma mittaus (heikko ennakko, ratkaisee kaukopaan alias-minimien valilla; voi olla
     None). Palauttaa mittauksen dictin (tai dict(virhe=...))."""
     puoli, vari, havainnot, t_irr = args[:4]
-    if kierreverkko.kaytossa():                                # NETTI_KIERRE_VERKKO=1: neuroverkko molemmissa päissä; ellei se saa tulosta, nykyinen mittaus
+    if kierreverkko.kaytossa():                                # oletus; pois NETTI_KIERRE_VERKKO=0: neuroverkko molemmissa päissä; ellei se saa tulosta, nykyinen mittaus
         try:
             r = kierreverkko.arvioi(m.cam, vari, havainnot, t_irr, kauko=len(args) > 4, omega_ennakko=args[4] if len(args) > 4 else None)
             if "virhe" not in r or r.get("ei_kivi"):           # ei_kivi: seurattu kohde ei ole kivi, joten kierrettä ei mitata lainkaan
@@ -1838,7 +1838,7 @@ class Saapuminen:
             r.kivikuvat = (r.kivikuvat + [(f / self.an.fps, f, X, Y, roi.copy(), cx0, cy0)])[-6:]
 
     def _on_kivi(self, r):
-        """Neuroverkon kivi / ei kivi -tarkistus ennen radan hyvaksymista (NETTI_KIERRE_VERKKO=1): paa, hattu, takki tai kasivarsinauha ei kelpaa kiveksi. Ilman verkkoa tai kuvia: kelpaa."""
+        """Neuroverkon kivi / ei kivi -tarkistus ennen radan hyvaksymista (oletus; pois NETTI_KIERRE_VERKKO=0): paa, hattu, takki tai kasivarsinauha ei kelpaa kiveksi. Ilman verkkoa tai kuvia: kelpaa."""
         if not kierreverkko.kaytossa() or not r.kivikuvat:
             return True
         if r.kivi_f != r.kivikuvat[-1][1]:
