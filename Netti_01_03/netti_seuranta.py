@@ -2400,6 +2400,16 @@ def keskinopeus(v1, v2, p=HH_KITKA_P):
     return 0.5 * (a + b) if a - b < 1e-3 * a else (p + 1) / (p + 2) * (a ** (p + 2) - b ** (p + 2)) / (a ** (p + 1) - b ** (p + 1))
 
 
+def hog_hog_hidastuvuus(h, fps=30.0):
+    """Kiven keskimaarainen hidastuvuus (m/s2) hog-viivalta hog-viivalle mitatuista nopeuksista ja ajasta, tai None, ellei kumpaakin viivaa mitattu tai kiven kulku ole normaali. Irroituksen jalkeinen
+    hidastuvuus (vapaa_hidastuvuus) luetaan 1-2 metrin matkalta eika korreloi taman kanssa (peleissa -0,04): se kuvaa mittauksen kohinaa, ei jaata."""
+    ku = getattr(h, "kulku", None)
+    hh, v1 = hog_hog_mitattu(h, fps), hog1_nopeus(h)
+    if hh is None or ku is None or ku["tila"] != "normaali" or not v1 or h.kauko is None or h.kauko.get("hog2_lahde") != "B-rata" or not h.kauko.get("v_hog_cm_s"):
+        return None
+    return float((v1 - h.kauko["v_hog_cm_s"] / 100.0) / hh)
+
+
 def heiton_kulku(h, fps):
     """Kiven matka hog-viivalta hog-viivalle: dict(tila, matka_ero) tai None, jos kaukopaan ylitysta ei ole. matka_ero = nopeuksista ja ajasta laskettu hog-viivojen vali / 21,82 m - 1 (None, jos
     nopeutta kaukopaan viivalla ei ole mitattu).
@@ -3299,6 +3309,11 @@ class Analyysi:
             return None
         return f_m
 
+    def pysahtyi_mitattu(self, h):
+        """True, kun pysahtyi_f(h) on mitattu (kaukopaan seuranta naki kiven pysahtyvan tai poistuvan pelista), False, kun se on arvio (hukattu kivi tai pelkka malli)."""
+        k = h.kauko
+        return bool(k is not None and "virhe" not in k and k.get("f_pys") is not None and (k.get("tila") == "pysahtyi" or k.get("f_ulos") is not None))
+
     def kello_ruutu(self, h):
         """Ruutu, jolla heiton miettimisaika paattyy: kiven etureuna osuu heittopaan T-viivaan (Heitto.tviiva_f); ellei rata ylita viivaa, heiton lahto + KELLO_TVIIVA_VIIVE_S (vain valmistuneelle
         heitolle). None: ei viela selvilla (heitto kesken)."""
@@ -3310,7 +3325,7 @@ class Analyysi:
         return None
 
     def kello(self):
-        """Miettimisaika heittokohtaisesti ja joukkueittain: {tunnus: dict(aika_s, joukkue_yht_s, paa, heitto_paassa, f_pys_edell, f_stop)}. Joukkueen kello kayntiin kun edellisen heiton kivi
+        """Miettimisaika heittokohtaisesti ja joukkueittain: {tunnus: dict(aika_s, mitattu, joukkue_yht_s, paa, heitto_paassa, f_pys_edell, f_stop)}; mitattu = kellon kummatkin paat mitattiin. Joukkueen kello kayntiin kun edellisen heiton kivi
         (ja muut kivet) on pysahtynyt tai poistunut pelista ja pysahtyy kun joukkueen heitetty kivi osuu heittopaan T-viivaan (f_stop = kello_ruutu: kiven etureuna, ei kiven lahto hackista);
         paiden valilla kello ei kay (paan ensimmaiselle heitolle ei aikaa: aika None). Heittoja jarjestetaan lahtoruudun mukaan; paa vaihtuu kun heittopuoli vaihtuu."""
         out, yht = {}, {}
@@ -3330,7 +3345,8 @@ class Analyysi:
                     aika = max(0.0, (f_stop - f_pys) / self.fps)
             if aika is not None:
                 yht[h.vari] = yht.get(h.vari, 0.0) + aika
-            out[h.tunnus] = dict(aika_s=aika, joukkue_yht_s=float(yht.get(h.vari, 0.0)), paa=paa, heitto_paassa=n_paassa, f_pys_edell=f_pys, f_stop=f_stop)
+            mitattu = None if aika is None else bool(self.pysahtyi_mitattu(edell) and h.tviiva_f() is not None)
+            out[h.tunnus] = dict(aika_s=aika, mitattu=mitattu, joukkue_yht_s=float(yht.get(h.vari, 0.0)), paa=paa, heitto_paassa=n_paassa, f_pys_edell=f_pys, f_stop=f_stop)
             edell = h
         return out
 

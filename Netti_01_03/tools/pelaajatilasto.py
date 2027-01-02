@@ -21,7 +21,10 @@ irroitus_delta_cm = (heitto_T_cm - liuku_T_cm) * suunta; jos suuntaa ei saada se
                     liuku_merkista_cm ja heitto_merkista_cm). Vanhassa CSV:ssa niita ei ole: silloin keskiviivasta (liuku_T_cm, heitto_T_cm; + = heittajan oikealle), ja huomautus kertoo sen
     Tönäisy         nopeus irroituksen jalkeen - nopeus ennen irroitusta (m/s, nopeus_jalkeen_m_s - nopeus_ennen_m_s)
     Hidastuvuus     oletus (--hidastuvuus liuku): liukuvaiheen hidastuvuus ennen irroitusta (m/s2, liun_hidastuvuus_m_s2); --hidastuvuus vapaa: vapaan lennon hidastuvuus irroituksen jalkeen
-                    (hidastuvuus_m_s2) kuten paneelissa, eli vain vakaat heitot (vakaa = 1) ja arvot 0 ... 0,25
+                    hog-viivalta hog-viivalle mitattuna (hidastuvuus_hog_hog_m_s2; vain heitot, joiden kummankin viivan ylitys mitattiin). Vanhassa CSV:ssa sita ei ole: silloin
+                    hidastuvuus_m_s2, vain vakaat heitot (vakaa = 1) ja arvot 0 ... 0,25, ja huomautus kertoo, ettei se kuvaa jaata
+Vain mitatut arvot: jos kivea tyonnettiin viela radan lopussa (irroitus_rajalla = 1), irroituksen jalkeista suuntaa ja nopeutta ei mitattu, eika heitto ole Heitto- ja Tönäisy-luvuissa. Huomautus kertoo
+myos, jos kalibrointi oli heikko tai varakansiosta. Poltettu tai matkalle pysahtynyt kivi (kulku = poikkeava) on mukana: sen liuku ja irroitus mitattiin heittopaassa normaalisti.
 STD on otoskeskihajonta (n - 1, kuten Excelin STDEV.S; --std-populaatio: jakaja n). Kunkin luvun laskentaan kaytetaan heittoja, joilta kyseinen mittaus on olemassa (CSV:n lopussa n-sarakkeet);
 yksittaisesta arvosta ei saa hajontaa (tyhja). Tulos tulostetaan ja tallennetaan CSV:ksi (oletus <syote>_pelaajat.csv; --ei-tallenna: vain tuloste).
 
@@ -44,6 +47,7 @@ DES_TULOSTE = (1, 1, 3, 1, 1, 3, 3)    # desimaalit tulosteessa (cm, cm, m/s, cm
 DES_CSV = (2, 2, 4, 2, 2, 4, 4)        # desimaalit tallennettavassa CSV:ssa
 TUNNISTEET = ("joukkue", "pelaaja", "kivet", "heittoja", "n myötä", "n vasta")           # pelaajarivin tunnistetiedot ennen lukuja (n myötä / n vasta = heittoja kierron suunnan mukaan)
 HIDASTUVUUS_SARAKE = {"liuku": "liun_hidastuvuus_m_s2", "vapaa": "hidastuvuus_m_s2"}          # Hidastuvuus-sarakkeen lahde
+HOG_HOG_HIDASTUVUUS = "hidastuvuus_hog_hog_m_s2"          # mitattu hidastuvuus hog-viivojen valilla (uusi CSV): kaytetaan vapaan lennon hidastuvuutena, kun sarake on
 VAPAA_MAX = 0.25                       # vapaan lennon hidastuvuus: suurempi arvo on kohinaa (kuten paneelissa)
 PAKOLLISET = ("vari", "kivi_nro", "liuku_T_cm", "heitto_T_cm", "nopeus_ennen_m_s", "nopeus_jalkeen_m_s")
 
@@ -148,9 +152,14 @@ def mitta_asetukset(kentat, hidastuvuus="liuku"):
         liuku, heitto = "liuku_T_cm", "heitto_T_cm"
         huom.append("CSV:ssa ei ole merkista laskettuja sarakkeita (liuku_merkista_cm, heitto_merkista_cm; vanha CSV): Liuku ja Heitto ovat keskiviivasta, + = heittajan oikealle")
     hid = HIDASTUVUUS_SARAKE[hidastuvuus]
+    mitattu = hidastuvuus == "vapaa" and HOG_HOG_HIDASTUVUUS in kentat
+    if mitattu:
+        hid = HOG_HOG_HIDASTUVUUS
+    elif hidastuvuus == "vapaa" and hid in kentat:
+        huom.append("Hidastuvuus on luettu lyhyelta matkalta irroituksen jalkeen (vanha CSV): se ei kuvaa jaan hidastuvuutta. Uusi ajo mittaa sen hog-viivalta hog-viivalle")
     if hid not in kentat:
         huom.append(f"CSV:ssa ei ole saraketta {hid}: Hidastuvuus jaa tyhjaksi")
-    return dict(liuku=liuku, heitto=heitto, hid=hid, vapaa=(hidastuvuus == "vapaa"), vakaa="vakaa" in kentat), huom
+    return dict(liuku=liuku, heitto=heitto, hid=hid, vapaa=(hidastuvuus == "vapaa"), vakaa="vakaa" in kentat and not mitattu), huom
 
 
 def mitat(r, a):
@@ -160,7 +169,23 @@ def mitat(r, a):
     hid = luku(r.get(a["hid"]))
     if a["vapaa"] and hid is not None and not (0.0 <= hid <= VAPAA_MAX and (not a["vakaa"] or luku(r.get("vakaa")) == 1)):
         hid = None
+    if luku(r.get("irroitus_rajalla")) == 1:                         # tyonto jatkui radan loppuun: irroituksen jalkeista suuntaa ja nopeutta ei ole mitattu
+        return kierron_suunta(r), [luku(r.get(a["liuku"])), None, None], hid
     return kierron_suunta(r), [luku(r.get(a["liuku"])), luku(r.get(a["heitto"])), None if ennen is None or jalkeen is None else jalkeen - ennen], hid
+
+
+def laatuhuomautukset(rivit):
+    """Huomautukset mittausten laadusta (uuden CSV:n sarakkeet irroitus_rajalla ja kalibrointi_laatu; vanhassa niita ei ole)."""
+    huom = []
+    n = sum(luku(r.get("irroitus_rajalla")) == 1 for r in rivit)
+    if n:
+        huom.append(f"{n} heitossa kivea tyonnettiin viela radan lopussa: irroituksen jalkeista suuntaa ja nopeutta ei mitattu, eivatka ne ole Heitto- ja Tönäisy-luvuissa")
+    laadut = {(r.get("kalibrointi_laatu") or "").strip() for r in rivit}
+    if "vara" in laadut:
+        huom.append("kameran kalibrointi ei onnistunut ja kaytossa oli vanha kalibrointi, jonka ei tiedeta sopivan videoon: kaikki luvut voivat olla vaarin")
+    elif "heikko" in laadut:
+        huom.append("kameran kalibroinnissa ei nakynyt hog-viivaa tai keskiviivaa: nopeudet voivat olla pari prosenttia vaarin")
+    return huom
 
 
 def laske(rivit, kentat, jaot, ohita_puutteelliset=False, populaatio=False, hidastuvuus="liuku"):
@@ -194,6 +219,7 @@ def laske(rivit, kentat, jaot, ohita_puutteelliset=False, populaatio=False, hida
             varoitukset.append(f"heitto {r.get('heitto', '?')} ({v}, kivi_nro {r.get('kivi_nro') or 'puuttuu'}): ei kuulu kenellekaan pelaajalle, ohitettu")
             continue
         keratty.setdefault((v, pelaaja_kivelle[v][int(nro) - 1]), []).append(mitat(r, asetus))
+    varoitukset += laatuhuomautukset(rivit)
     tuntematon = sum(1 for lista in keratty.values() for m in lista if m[0] == 0)
     if tuntematon:
         varoitukset.append(f"{tuntematon} heitolta puuttuu kierron suunta (sarake kierre tyhja): ne eivat ole Myötä- eika Vasta-luvuissa, mutta Hidastuvuuteen ne otetaan")

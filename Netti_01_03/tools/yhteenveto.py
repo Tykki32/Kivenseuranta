@@ -130,7 +130,10 @@ def irroitus(rivit):
     n = len(rivit)
     ds = np.array([_f(r["irroituksen_suunta_deg"]) - _f(r["suunta_hog1_deg"]) for r in rivit if _f(r.get("irroituksen_suunta_deg")) is not None and _f(r.get("suunta_hog1_deg")) is not None])
     hid = np.array([_f(r["hidastuvuus_m_s2"]) for r in rivit if _f(r.get("hidastuvuus_m_s2")) is not None])
-    a_vapaa = float(np.median(hid)) if len(hid) else 0.068
+    hid_hh = np.array([_f(r["hidastuvuus_hog_hog_m_s2"]) for r in rivit if _f(r.get("hidastuvuus_hog_hog_m_s2")) is not None])           # mitattu hog-viivalta hog-viivalle (uusi CSV)
+    a_vapaa = float(np.median(hid_hh)) if len(hid_hh) else float(np.median(hid)) if len(hid) else 0.068
+    if len(hid_hh):
+        print(f"  jaan hidastuvuus hog-viivalta hog-viivalle: mediaani {a_vapaa:.3f} m/s2 ({len(hid_hh)} heittoa)")
     pv = [(_f(r.get("nopeus_jalkeen_m_s")), _f(r.get("nopeus_hog1_m_s")), _f(r.get("irroitus_ennen_hogia_m"))) for r in rivit]
     pv = [p for p in pv if None not in p and p[0] > 0.3]
     if pv:
@@ -165,6 +168,9 @@ def kello(rivit):
     for vari, a in sorted(aj.items()):
         a = np.array(a)
         print(f"  {vari:10s}: {len(a)} heittoa, yhteensa {a.sum():.0f} s ({int(a.sum() // 60)}:{a.sum() % 60:04.1f}), mediaani {np.median(a):.1f} s, ylin {a.max():.1f} s, alle 3 s: {int((a < 3).sum())}")
+    arvioita = sum(1 for r in rivit if r.get("miettimisaika_lahde") == "arvio")
+    if arvioita:
+        print(f"  {arvioita} miettimisaikaa on arvioita (edellisen kiven pysahtymista tai oman kiven T-viivan ylitysta ei mitattu)")
     paat = {}
     for r in rivit:
         a = _f(r["miettimisaika_s"])

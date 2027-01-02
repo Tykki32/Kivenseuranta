@@ -140,14 +140,17 @@ def testaa_poikkeava_ulos():
     an.fps, an.fps_lahde, an.laske_kierre, an.toistettava, an.tapahtumat = FPS, 30.0, True, False, []
     T, v2 = liuku(2.0)
     rivit = {}
-    for nimi, t, v in (("normaali", T, v2), ("poikkeava", 33.0, 2.3), ("epavarma", T, 0.3 * v2)):
+    for nimi, t, v in (("normaali", T, v2), ("poikkeava", 33.0, 2.3), ("epavarma", T, 0.3 * v2), ("malli", None, None)):
         h = heitto(1, 100.0, 2.0)
         h.f_alku, h.tila, h.kivi_nro = 95 * FPS, "valmis", 1
         h.viivat = dict(nopeus_hog1=2.0, nopeus_jalkeen=2.05, nopeus_ennen=2.2, irr_Y=500.0, irr_X=0.0, irr_suunta_deg=0.0, irr_virhe_deg=0.1, liuku_a=0.0, liuku_b=0.0, liuku_suunta_deg=0.0, liuku_hidastuvuus=0.0,
                         vapaa_hidastuvuus=0.07, vapaa_matka_cm=300.0, kaarevuus_1_cm=0.0, t_irr=99.0, vakaa=True, suunta_hog1_deg=0.0)
         h.kierto = dict(omega_deg_s=-60.0, omega_sd_deg_s=2.0, varma=True, p_suunta=0.99, t_keski=99.5, f_keski=99.5 * FPS, t0=99.0, t1=100.0, ruutuja=60)
-        h.hog2_f = (100.0 + t) * FPS
-        h.kauko = dict(tila="pysahtyi", f_pys=(110.0 + t) * FPS, X_pys=-150.0, Y_pys=30.0, f_hog2=h.hog2_f, hog2_lahde="B-rata", v_hog_cm_s=100 * v, X_hog2=5.0, tormays=None, f_viim_b=None, f_ulos=None, pisteet=[], vahva=[], t=[])
+        if t is not None:
+            h.hog2_f = (100.0 + t) * FPS
+        else:
+            h.saapuminen = "ei_loytynyt"
+        h.kauko = None if t is None else dict(tila="pysahtyi", f_pys=(110.0 + t) * FPS, X_pys=-150.0, Y_pys=30.0, f_hog2=h.hog2_f, hog2_lahde="B-rata", v_hog_cm_s=100 * v, X_hog2=5.0, tormays=None, f_viim_b=None, f_ulos=None, pisteet=[], vahva=[], t=[])
         an._paivita_kierre(h)
         an._vakiot_aloita(h) if nimi == "poikkeava" else None
         kirj = nl.Kirjaaja(None, hiljaa=True, fps=FPS)
@@ -155,13 +158,16 @@ def testaa_poikkeava_ulos():
         rivit[nimi] = dict(zip(kirj.OTSIKKO, rivi))
         tarkista(f"{nimi}: rivilla yhta monta arvoa kuin otsikossa", len(rivi) == len(kirj.OTSIKKO))
         s = ns.heiton_suureet(h, FPS)
-        tarkista(f"{nimi}: paneelin hog-hog-aika ({s['hh_s'] if s['hh_s'] is None else round(s['hh_s'], 1)})", (s["hh_s"] is None) == (nimi == "poikkeava") and s["hh_mitattu"] == (nimi != "poikkeava"))
+        tarkista(f"{nimi}: paneelin hog-hog-aika ({s['hh_s'] if s['hh_s'] is None else round(s['hh_s'], 1)})", (s["hh_s"] is None) == (nimi == "poikkeava") and s["hh_mitattu"] == (nimi not in ("poikkeava", "malli")))
         if nimi == "poikkeava":
             import netti_piirto as npi
             teksti = str(npi.paneelin_rivit(h, s))
             tarkista("poikkeava: paneeli kertoo syyn", "pysähtyi tai poltettu" in teksti)
             tarkista("poikkeava: kaarto ei ratkaise kiertosuuntaa, eika kiven vakioita sovitettu", ns.kaukokaarto(h) == (0, None) and h.vakiot_tila == "virhe")
     n, p, e = (rivit[k] for k in ("normaali", "poikkeava", "epavarma"))
+    m = rivit["malli"]
+    tarkista("hog_hog_lahde: mitattu, mallista laskettu tai tyhja", [x["hog_hog_lahde"] for x in (n, p, e, m)] == ["mitattu", "", "mitattu", "malli"] and m["hog_hog_s"] != "" and m["hog2_s"] == "")
+    tarkista("jaan hidastuvuus vain normaalilta heitolta", n["hidastuvuus_hog_hog_m_s2"] != "" and abs(float(n["hidastuvuus_hog_hog_m_s2"]) - (2.0 - v2) / T) < 1e-3 and all(x["hidastuvuus_hog_hog_m_s2"] == "" for x in (p, e, m)))
     tarkista("kulku-sarake", [x["kulku"] for x in (n, p, e)] == ["normaali", "poikkeava", "epavarma"])
     tarkista("normaali: hog-hog-aika ja nopeus kirjataan", abs(float(n["hog_hog_s"]) - T) < 0.02 and n["kierre_mitattu"] == 1 and abs(float(n["nopeus_hog2_m_s"]) - v2) < 0.01)
     tarkista("poikkeava: ylitys, nopeus ja lepopaikka kirjataan havaintoina", p["hog2_s"] == "133.00" and p["nopeus_hog2_cm_s"] == "230.0" and p["lepo_Y_cm"] == "30.0")

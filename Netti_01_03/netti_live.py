@@ -1436,7 +1436,12 @@ class Kirjaaja:
                "irroitus_rajalla",
                # kameran kalibrointi (kalibrointi_valinta.laatu): kansio ja laatu hyva | heikko (hog-viiva tai keskiviiva ei nakynyt) | vara (kalibrointi epaonnistui, kaytossa vanha kansio, jonka ei tiedeta
                # sopivan videoon: paikat ja nopeudet epatarkkoja) | tuntematon
-               "kalibrointi", "kalibrointi_laatu"]
+               "kalibrointi", "kalibrointi_laatu",
+               # mitattu vai laskettu: hog_hog_s mitattu (kummankin viivan ylitys) | malli (laskettu heittopaan nopeudesta, koska kaukopaan ylitysta ei mitattu) | tyhja = ei aikaa; miettimisaika_s mitattu |
+               # arvio (edellisen kiven pysahtyminen tai oman kiven T-viivan ylitys on arvio)
+               "hog_hog_lahde", "miettimisaika_lahde",
+               # jaan hidastuvuus: kummankin hog-viivan nopeudesta ja ajasta (netti_seuranta.hog_hog_hidastuvuus). hidastuvuus_m_s2 on luettu lyhyelta matkalta irroituksen jalkeen eika kerro jaasta
+               "hidastuvuus_hog_hog_m_s2"]
     OTSIKKO_KIVET = ["vari", "kivi_nro", "heittoja", "A_mediaani", "A_hajonta", "kappa_heittoja", "kappa_mediaani", "kappa_hajonta", "heitot"]
 
     def __init__(self, csv_polku=None, hiljaa=False, fps=30.0, tapahtumat=False, radat_polku=None, kalibrointi=None):
@@ -1657,7 +1662,7 @@ class Kirjaaja:
             elif k["aika_s"] is None:
                 self._tulosta(f"          heitto {n}: {self.nimi(h)} - miettimisaikaa ei saatu (edellisen kiven pysahtymista ei havaittu)")
             else:
-                self._tulosta(f"          heitto {n}: {self.nimi(h)} miettimisaika {_aika_teksti(k['aika_s'])} (kello pysahtyi, kun kivi osui T-viivaan {k['f_stop'] / self.fps:.1f} s; "
+                self._tulosta(f"          heitto {n}: {self.nimi(h)} miettimisaika {_aika_teksti(k['aika_s'])}{'' if k['mitattu'] else ' (arvio)'} (kello pysahtyi, kun kivi osui T-viivaan {k['f_stop'] / self.fps:.1f} s; "
                               f"joukkueen {h.vari} aika yhteensa {_aika_teksti(k['joukkue_yht_s'])})")
 
     def tallenna_radat(self, an):
@@ -1779,6 +1784,8 @@ class Kirjaaja:
         rivi.append(N(None if r is None else r.get("p_lukitus"), 3))
         rivi += ["" if ku is None else ku["tila"], N(None if ku is None or ku["matka_ero"] is None else 100.0 * ku["matka_ero"], 1), varmuus or "", "" if s is None else int(s["irr_rajalla"])]
         rivi += list(self.kalibrointi)
+        rivi += ["" if s is None or s["T_hh"] is None else ("mitattu" if s["kierre_mitattu"] else "malli"), "" if kt.get("mitattu") is None else ("mitattu" if kt["mitattu"] else "arvio"),
+                 N(ns.hog_hog_hidastuvuus(h, fps), 4)]
         return rivi
 
     def _kirjoita_csv(self, an):
