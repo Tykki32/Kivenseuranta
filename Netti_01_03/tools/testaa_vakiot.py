@@ -4187,7 +4187,7 @@ def testaa_pelaajatilasto():
     vh = {(1, "keltainen", 3), (2, "keltainen", 4)}
     ev = {(3, "keltainen", 3), (3, "punainen", 2)}
     tvp, var7 = pt.laske(peli(vapaa_huono=vh, epavakaa=ev), kentat, jaot4, hidastuvuus="vapaa")
-    tarkista("Hidastuvuus = vapaa: hidastuvuus_m_s2, pois negatiiviset ja epavakaat heitot (pelaajalla 2: 6 - 3 = 3); Liuku, Heitto ja Tönäisy ennallaan", vertaa_kaikki(tvp, mittarit=VAPAA_M, vapaa_pois=vh | ev) == "" and tvp[1]["n"][6] == 3 and var7 == [], f"{vertaa_kaikki(tvp, mittarit=VAPAA_M, vapaa_pois=vh | ev)} {tvp[1]['n']}")
+    tarkista("Hidastuvuus = vapaa: hidastuvuus_m_s2, pois negatiiviset ja epavakaat heitot (pelaajalla 2: 6 - 3 = 3); Liuku, Heitto ja Tönäisy ennallaan; huomautus, ettei vanha sarake kuvaa jaata", vertaa_kaikki(tvp, mittarit=VAPAA_M, vapaa_pois=vh | ev) == "" and tvp[1]["n"][6] == 3 and len(var7) == 1 and "ei kuvaa jaan hidastuvuutta" in var7[0], f"{vertaa_kaikki(tvp, mittarit=VAPAA_M, vapaa_pois=vh | ev)} {tvp[1]['n']}")
     tl, _ = pt.laske(peli(vapaa_huono=vh, epavakaa=ev), kentat, jaot4)
     tarkista("Hidastuvuus = liuku (oletus): vapaan lennon epaluotettavuus ei vaikuta (liun_hidastuvuus_m_s2, n = 6)", tl == tulokset)
     tarkista("hidastuvuus: virheellinen arvo -> ValueError", "hidastuvuus" in (virhe_viesti(pt.laske, peli(), kentat, jaot4, hidastuvuus="x") or "") and "hidastuvuus" in (virhe_viesti(pt.mitta_asetukset, kentat, "") or ""))
