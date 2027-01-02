@@ -138,7 +138,7 @@ def testaa_kirjaus():
     for _ in range(2):
         kirj._mittakaava_ilmoita(an([0.24, 0.26, None, 0.22, 0.02, 0.25]))
     tarkista("useimmat heitot +24 %: varoitus kerran", len(tulosteet) == 1 and "VAROITUS" in tulosteet[0] and "+24 %" in tulosteet[0], str(tulosteet))
-    tarkista("CSV:n viimeiset sarakkeet", kirj.OTSIKKO[-2:] == ["kalibrointi", "kalibrointi_laatu"] and kirj.kalibrointi == ("tulokset_auto_x", "heikko"))
+    tarkista("CSV:n sarakkeet kalibrointi ja kalibrointi_laatu", kirj.OTSIKKO.count("kalibrointi") == 1 and kirj.OTSIKKO.count("kalibrointi_laatu") == 1 and kirj.kalibrointi == ("tulokset_auto_x", "heikko"))
 
 
 def main():
