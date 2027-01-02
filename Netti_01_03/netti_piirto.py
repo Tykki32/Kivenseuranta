@@ -156,7 +156,7 @@ def paneelin_rivit(h, s, kierre_paalla=True):
     maaritelma: Kivi, Merkki (maalimerkin paikka T-viivalla keskiviivasta, + = heittajan oikealle; "ei", ellei merkkia loytynyt; harmaa teksti: "reunalla" = kuvan reuna katkaisee
     harjanpaan, "2 harjaa" = kaksi kilpailevaa), Liuku, Irroitus (heitto - liuku, + = kaarron vastaiseen suuntaan), Heitto (suorien osumat kaukopaan T-viivalla MERKISTA, jos maalimerkki
     tunnetaan: + = kierteesta ulospain eli myotapaivaan pyorivalla kivella vasemmalle, ? kunnes kierron suunta tiedetaan; muuten keskiviivasta, + = heittajan oikealle; viite nakyy
-    Liuku-rivin harmaassa tekstissa), Kierre (- = vastapaivaan), Irroitus (m ennen hog-viivaa, kiven etureunasta), Nopeus, Hog-hog (arvio nopeudesta, kunnes kaukopaan hog-ylitys on
+    Liuku-rivin harmaassa tekstissa), Kierre (- = vastapaivaan), Irroitus (m ennen hog-viivaa, kiven etureunasta; negatiivinen = viivan jalkeen), Nopeus, Hog-hog (arvio nopeudesta, kunnes kaukopaan hog-ylitys on
     mitattu; netti_seuranta.heiton_suureet hh_s). lisateksti: pieni harmaa huomautus (alustava).
     Piirrettaessa (Piirtaja._paneeli) otsikko "Nimi:" on rivin varilla ja arvo valkoisella."""
     vari_nimi = h.vari.capitalize()
@@ -168,7 +168,7 @@ def paneelin_rivit(h, s, kierre_paalla=True):
     kierre = _luku(s["kierre"], 1) if s["kierre"] is not None else "?"
     kierre_lisa = ""
     if s["kierre"] is None and kierre_paalla:
-        kierre_lisa = "mitataan" if h.kierto_tila in (None, "kaynnissa") else "ei saatu"
+        kierre_lisa = "mitataan" if h.kierto_tila in (None, "kaynnissa") else ("matka poikkeava" if s.get("poikkeava") else "ei saatu")
     elif s["kierre"] is not None:
         kauko_kesken = h.kauko is None and h.saapuminen in (None, "haku", "loytyi") and h.kauko_kierto_tila != "valmis"            # kaukopaan mittaus tarkentaa viela
         sg = f"±{_luku(s['kierre_sigma'], 1)}" if s.get("kierre_sigma") is not None else ""                                     # epavarmuus kierroksina (1 sigma)
@@ -194,10 +194,10 @@ def paneelin_rivit(h, s, kierre_paalla=True):
         (f"Irroitus: {irr}", VARI_VALKOINEN, ""),
         (f"Heitto: {heitto}", VARI_IRROITUS, ""),
         (f"Kierre: {kierre}", VARI_KIERRE, kierre_lisa),
-        (f"Irroitus: {_luku(s['irr_hog_m'], 1)}m", VARI_VALKOINEN, ""),
+        (f"Irroitus: {_luku(s['irr_hog_m'], 1)}m", VARI_VALKOINEN, "tai myöhemmin" if s.get("irr_myohemmin") else "epävarma" if s.get("irr_rajalla") else ("hogin jälkeen" if s["irr_hog_m"] <= -0.05 else "")),
         (f"Nopeus: Ennen {_luku(s['v_ennen'], 2)} m/s Jälkeen {_luku(s['v_jalkeen'], 2)} m/s", VARI_VALKOINEN, ""),
         (f"Hog-hog: {_luku(s['hh_s'], 1) + ' s' if s.get('hh_s') is not None else '?'}", VARI_VALKOINEN,                         # arvio heti nopeudesta, mitattu kun kivi ylittaa kaukopaan hog-viivan
-         ("mitattu" if s.get("hh_mitattu") else "arvio") if s.get("hh_s") is not None else "ei yllä"),
+         ("mitattu" if s.get("hh_mitattu") else "arvio") if s.get("hh_s") is not None else ("pysähtyi tai poltettu" if s.get("poikkeava") else "ei yllä")),
     ]
     return rivit
 

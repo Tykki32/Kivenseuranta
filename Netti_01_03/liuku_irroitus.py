@@ -347,6 +347,12 @@ MUUTOS_PUHDISTUS = 4.0                              # yksittaiset mittausvirheet
 MUUTOS_PUHDISTUS_S, MUUTOS_PUHDISTUS_CM = 0.3, 40.0   # naapuruston koko: Y(t) +-0,3 s, X(Y) +-40 cm
 MUUTOS_TYONTO_L_CM = 150.0                          # tyonto: ikkunan [Y_h - L, Y_h] kiihtyvyys on selvasti yli vapaan lennon hidastuvuuden (kasi tyontaa kivea): irroitus ei voi olla ennen viimeista tyontoa
 MUUTOS_TYONTO_Z = 4.0
+MUUTOS_PAATOS_ENNEN_CM = 350.0                      # _tyonnon_paatos: sovitus alkaa taman verran ennen loydettya muutosta
+MUUTOS_PAATOS_MIN_M_S2 = 0.05                       # ... tyonnon kiihtyvyys vahintaan taman verran yli vapaan lennon
+MUUTOS_PAATOS_MIN_DCHI2 = 16.0                      # ... ja sovitus vahintaan taman verran parempi kuin yhdella kiihtyvyydella
+MUUTOS_LOPPU_CM = (90.0, 340.0)                     # _karsi_loppu: kuvan reunalta poistuvan kiven B-sovitus vaaristyy viimeisella 90 cm:lla; vertailu viimeisen 340 cm:n paraabeliin
+MUUTOS_LOPPU_RAJA_CM = 1.0                          # ... paikka hylataan, kun se poikkeaa paraabelista vahintaan taman verran
+MUUTOS_JATKO_CM = 10.0                              # irroitus on hog-viivan jalkeen (haku jatketaan viivan yli), jos tavallisen alueen tulos on nain lahella sen ylareunaa
 MUUTOS_TYONTO_MIN_M_S2 = 0.10
 MUUTOS_JALKEEN_MIN_M_S2 = -0.35                     # irroituksen jalkeen kivi on vapaassa lennossa: kiihtyvyys (Y(t), kinkkisovituksen jalkeinen paraabeli) on ~ -0,07 ... -0,3 m/s2 (1. nettivideo: valituilla irroituksilla -0,35 ... -0,05;
                                                     # kynnys -0,25 ... -0,4 antaa saman tuloksen). Jyrkempi hidastuminen (2. nettivideo: -0,6 ... -1,9 m/s2) ei ole fysikaalinen irroituksen jalkeen vaan mittausharhaa:
@@ -435,7 +441,112 @@ def _tyonto_loppu(t, Y, Y_alku):
     return viimeinen
 
 
-def irroitus_muutos(t, X, Y, Y_r_min=None, Y_r_max=None, min_jalkeen=None, **_):
+def irroitus_muutos(t, X, Y, Y_r_min=None, Y_r_max=None, min_jalkeen=None, Y_r_jatko=None, **_):
+    """Irroitus: ensin tavalliselta alueelta (Y_r_max: ennen hog-viivaa; _irroitus_alueelta). Jos tulos jaa alueen ylareunalle tai kivea tyonnetaan viela sen jalkeen, irroitus on myohassa: haku tehdaan
+    uudelleen alueelta, joka jatkuu hog-viivan yli paikkaan Y_r_jatko (None: ei jatketa) tai radan loppuun - min_jalkeen. Muihin heittoihin jatko ei vaikuta. Viivan jalkeinen irroitus hyvaksytaan vain,
+    kun tyonnon paattyminen erottuu (_tyonnon_paatos) tai tyonto jatkuu radan loppuun: kinkkitilaston merkitseva muutos ei riita, koska hog-viivan harha ja kohina antavat niita viivan lahella (Ahrenberg,
+    heitot 874 s ja 4636 s: kasi irtosi videolla 460 ja 550 cm:n kohdalla, kinkkitilasto antoi 844 ja 656 cm). Lisaa tulokseen kentat jatkettu (irroitus haettiin myos hog-viivan jalkeen),
+    rajalla (tulos on hakualueen reunalla: irroituksen kohtaa ei mitattu; alareunalle, noin 250 cm, jaavat heitot, joissa kasi irtoaa muuttamatta nopeutta tai suuntaa: kolmella Ahrenbergin heitolla
+    kasi irtosi videolla 540-560 cm:n kohdalla) ja myohemmin (kivea tyonnettiin viela rajalla: irroitus on siina tai myohemmin)."""
+    def myohassa(r):
+        return r["Y_r"] >= Y_r_max - MUUTOS_JATKO_CM or (r["tyonto_loppu"] is not None and r["tyonto_loppu"] > Y_r_max + MUUTOS_ASKEL_CM)
+    ir = _irroitus_alueelta(t, X, Y, Y_r_min, Y_r_max, min_jalkeen)
+    if ir is None:
+        return None
+    ir["jatkettu"] = False
+    if Y_r_max is not None and Y_r_jatko is not None and Y_r_jatko > Y_r_max and ir["Y_raja"] >= Y_r_max - MUUTOS_ASKEL_CM and myohassa(ir):
+        ok = _karsi_loppu(t, Y)
+        if not ok.all():                                                              # kuvan reunalla vaaristyneet paikat nayttavat tyonnolta: haku uudelleen ilman niita
+            ir1 = _irroitus_alueelta(t[ok], X[ok], Y[ok], Y_r_min, Y_r_max, min_jalkeen)
+            if ir1 is not None and not ir1["tyonto_jatkuu"]:                          # muuten tyonto oli kaynnissa jo ennen karsittuja paikkoja: ne ovat sen jatkoa
+                t, X, Y, ir = t[ok], X[ok], Y[ok], dict(ir1, jatkettu=False)
+        ir2 = _irroitus_alueelta(t, X, Y, Y_r_min, Y_r_jatko, min_jalkeen) if myohassa(ir) else None
+        if ir2 is not None:
+            r = None
+            if ir2["kanava"] == "y":
+                ok = _poikkeamat(t, X, Y)
+                r = _tyonnon_paatos(t[ok], Y[ok], ir2["Y_r"] - MUUTOS_PAATOS_ENNEN_CM, ir2["Y_raja"])
+            if r is not None:
+                ir = dict(ir2, Y_r=r["Y_r"], Y_min=r["Y_min"], Y_max=r["Y_max"], historia=[ir2["Y_r"], r["Y_r"]], tyonto_m_s2=r["a_tyonto"], jatkettu=True,
+                          merkitseva=bool(ir2["merkitseva"] or r["Y_max"] < ir2["Y_raja"] - MUUTOS_ASKEL_CM))
+            elif ir2["tyonto_jatkuu"]:
+                ir = dict(ir2, jatkettu=True)
+    ylhaalla = ir["Y_r"] >= ir["Y_raja"] - MUUTOS_ASKEL_CM
+    ir["rajalla"] = bool(ylhaalla or ir["Y_r"] <= ir["Y_alku"] + MUUTOS_ASKEL_CM)
+    ir["myohemmin"] = bool(ylhaalla and (ir["tyonto_jatkuu"] or ir.get("tyonto_m_s2") is not None))
+    return ir
+
+
+def _karsi_loppu(t, Y):
+    """Kelpaavat naytteet: radan lopusta jaavat pois paikat siita alkaen, kun kivi on poistumassa kuvasta ja sen paikka alkaa erota (MUUTOS_LOPPU_RAJA_CM) radan edeltavan osan paraabelista (toistettu
+    sovitus ilman poikkeavia) eteenpain. Vaaristyma nayttaisi kiihtyvyydelta eli tyonnolta, joka jatkuu radan loppuun. Tyonto, joka alkoi aiemmin, nakyy paraabelissa eika karsiudu."""
+    kelpaa = np.ones(len(t), bool)
+    i = np.nonzero(Y >= float(Y.max()) - MUUTOS_LOPPU_CM[1])[0]
+    if len(i) < 20:
+        return kelpaa
+    tt, mukana = t[i] - t[i[0]], Y[i] < float(Y.max()) - MUUTOS_LOPPU_CM[0]
+    if mukana.sum() < 12:
+        return kelpaa
+    loppu = ~mukana
+    for _ in range(4):
+        r = Y[i] - np.polyval(np.polyfit(tt[mukana], Y[i][mukana], 2), tt)
+        mukana = np.abs(r) <= np.maximum(MUUTOS_LOPPU_RAJA_CM, 3.0 * 1.48 * np.median(np.abs(r[mukana])))
+        if mukana.sum() < 12:
+            return kelpaa
+    huonot = np.nonzero(loppu & ~mukana)[0]
+    if len(huonot) >= 2 and np.median(r[huonot[0]:]) > 0.0:                          # jaljessa paraabelista: tyonto paattyi, ei vaaristyma
+        kelpaa[i[huonot[0]]:] = False
+    return kelpaa
+
+
+def _tyonnon_paatos(t, Y, Y_alku, Y_raja):
+    """Tyonnon paattymiskohta tarkasti: Y(t) kolmessa vaiheessa (liuku, tyonto, vapaa lento), joissa kiihtyvyys on vakio. Tyonnon alku ja loppu haetaan ruudukosta, ja vapaan lennon kiihtyvyydella on
+    esitieto (A_VAPAA_M_S2, SIGMA_A_VAPAA_M_S2). Kinkkitilaston pitka skaala nakee lyhyen tyonnon jalkeisen muutoksen 20-90 cm liian myohaan, ja hog-viivan kohdalla se siirtaisi sallitun
+    irroituksen viivan vaaralle puolelle. Palauttaa dict(Y_r, Y_min, Y_max (chi2 + 4), a_tyonto m/s2) tai None, jos tyontoa ei erotu."""
+    m = Y >= Y_alku
+    if int(m.sum()) < 20:
+        return None
+    t, Y = t[m] - t[m][0], Y[m]
+    a_v, s_v, s = -100.0 * A_VAPAA_M_S2, 100.0 * SIGMA_A_VAPAA_M_S2, MUUTOS_SIGMA_Y_CM
+    ajat = np.arange(0.12, float(np.interp(Y_raja, Y, t)) + 1e-9, 0.04)
+    paras, tulos = np.inf, []
+    R = np.maximum(t[None, :] - np.concatenate([[0.0], ajat])[:, None], 0.0)
+    Q = 0.5 * R * R                                                                # Q[k]: kiihtyvyyden 1 vaikutus hetkesta ajat[k - 1] alkaen (Q[0]: alusta)
+    yks = np.ones_like(t)
+    for j in range(1, len(ajat) + 1):                                              # tyonnon loppu
+        chi_j, a_j = np.inf, None
+        for i in range(0, j - 2):                                                  # tyonnon alku (0: tyonto jo kaynnissa ikkunan alussa)
+            sar = [yks, t, Q[i] - Q[j], Q[j]] + ([Q[0] - Q[i]] if i else [])
+            A = np.column_stack(sar) / s
+            b = Y / s
+            N, g = A.T @ A, A.T @ b
+            N[3, 3] += 1.0 / (s_v * s_v)
+            g[3] += a_v / (s_v * s_v)
+            try:
+                c = np.linalg.solve(N, g)
+            except np.linalg.LinAlgError:
+                continue
+            chi = float(np.sum((b - A @ c) ** 2) + ((c[3] - a_v) / s_v) ** 2)
+            if c[2] > c[3] + 100.0 * MUUTOS_PAATOS_MIN_M_S2 and chi < chi_j:        # tyonto: kiihtyvyys selvasti yli vapaan lennon
+                chi_j, a_j = chi, float(c[2] / 100.0)
+        tulos.append((chi_j, a_j))
+        paras = min(paras, chi_j)
+    if not np.isfinite(paras):
+        return None
+    A = np.column_stack([yks, t, Q[0]]) / s                                       # ilman tyontoa: yksi kiihtyvyys
+    chi0 = float(np.sum((Y / s - A @ np.linalg.lstsq(A, Y / s, rcond=None)[0]) ** 2))
+    n = max(len(t) - 6, 1)
+    skaala = max(paras / n, 1.0)                                                   # jaannos yli nimellisen kohinan: epavarmuus kasvaa samassa suhteessa
+    if (chi0 - paras) / skaala < MUUTOS_PAATOS_MIN_DCHI2:
+        return None
+    C = np.array([x[0] for x in tulos])
+    k = int(np.argmin(C))
+    sis = np.nonzero(C <= paras + 4.0 * skaala)[0]
+    y = lambda q: float(np.interp(ajat[q], t, Y))
+    return dict(Y_r=y(k), Y_min=y(sis[0]), Y_max=y(sis[-1]), a_tyonto=tulos[k][1])
+
+
+def _irroitus_alueelta(t, X, Y, Y_r_min=None, Y_r_max=None, min_jalkeen=None):
     """Irroitus = viimeinen merkitseva nopeuden tai suunnan muutos. Ehdokaskohdat Y_h (askel MUUTOS_ASKEL_CM, alue MUUTOS_Y_ALKU_CM / Y_r_min ... min(Y_r_max, radan loppu - min_jalkeen)); kullekin
     kinkkitilastot z_Y (Y(t): kiihtyvyyden pudotus = tyonto loppuu) ja z_X (X(Y): kaarevuuden muutos) skaaloilla MUUTOS_SKAALAT_CM; voimakkuus S_L = max(-z_Y / KYNNYS_Y, |z_X| / KYNNYS_X), S >= 1 = merkitseva.
     Valinta: verhokayran max_L S_L suurin arvo painotettuna exp((Y - ylaraja) / MUUTOS_LAMBDA_CM): myohempi muutos voittaa aikaisemman, ellei se ole selvasti heikompi (pehmea 'viimeinen muutos'; kova kynnys
@@ -496,7 +607,7 @@ def irroitus_muutos(t, X, Y, Y_r_min=None, Y_r_max=None, min_jalkeen=None, **_):
     z = MUUTOS_KYNNYS_Y * SLY[sk, k] if kanava == "y" else MUUTOS_KYNNYS_X * SLX[sk, k]
     return dict(jasenet=[], profiilit=[], historia=[Y_r], Y_r=Y_r, Y_min=float(ys[a]), Y_max=float(ys[b]), Y_r_Y_kanava=float(ys[int(np.argmax(SLY.max(axis=0) * np.exp((ys - ys[-1]) / MUUTOS_LAMBDA_CM)))]),
                 Y_r_X_kanava=float(ys[int(np.argmax(SLX.max(axis=0) * np.exp((ys - ys[-1]) / MUUTOS_LAMBDA_CM)))]), dchi2_med=float(z * z), merkitsevia=int(merkitseva), jasenia=1, merkitseva=bool(merkitseva),
-                menetelma="muutos", voimakkuus=float(SL[sk, k]), kanava=kanava, skaala_cm=float(MUUTOS_SKAALAT_CM[sk]), tyonto_jatkuu=bool(jatkuu), tyonto_loppu=Y_t, sigma_Y_cm=MUUTOS_SIGMA_Y_CM,
+                menetelma="muutos", voimakkuus=float(SL[sk, k]), kanava=kanava, Y_alku=float(ys[0]), Y_raja=float(ys[-1]), skaala_cm=float(MUUTOS_SKAALAT_CM[sk]), tyonto_jatkuu=bool(jatkuu), tyonto_loppu=Y_t, sigma_Y_cm=MUUTOS_SIGMA_Y_CM,
                 sigma_X_cm=MUUTOS_SIGMA_X_CM, ikkuna_n=int((Y >= Y_r).sum()),
                 muutos_profiili=dict(Y=[float(y) for y in ys], S=[[float(x) for x in rivi] for rivi in SL], skaalat_cm=[float(L) for L in MUUTOS_SKAALAT_CM]))
 
@@ -623,13 +734,13 @@ def analysoi(rata, kohinakatto=None, **asetus):
     ir = None
     menetelma = asetus.get("menetelma", MENETELMA)
     if menetelma == "muutos":                                                    # viimeinen merkitseva nopeuden / suunnan muutos; ei ehdokasta (lyhyt rata): kinkkihaku
-        ir = irroitus_muutos(t, X, Y, Y_r_min=asetus.get("Y_r_min"), Y_r_max=asetus.get("Y_r_max", Y_IRROITUS_MAX_CM), min_jalkeen=asetus.get("min_jalkeen"))
+        ir = irroitus_muutos(t, X, Y, Y_r_min=asetus.get("Y_r_min"), Y_r_max=asetus.get("Y_r_max", Y_IRROITUS_MAX_CM), min_jalkeen=asetus.get("min_jalkeen"), Y_r_jatko=asetus.get("Y_r_jatko"))
     elif menetelma == "hanta":                                                   # vapaan lennon hanta, kun rata yltaa hog-viivan taakse (muuten kinkkihaku: osittainen aineisto)
         ya = asetus.get("Y_r_max")
         ir = (irroitus_hanta(t, X, Y, sY=max(sY, HANTA_SIGMA_Y_MIN), sX=max(sX, HANTA_SIGMA_X_MIN), Y_ankkuri=ya, Y_r_min=asetus.get("Y_r_min"), esitieto=asetus.get("esitieto", False))
               if ya is not None or Y_IRROITUS_MAX_CM is not None else None)
     if ir is None:
-        ir = irroitus_varmistettu(t, X, Y, a["Y_90"], sY, sX, **{k: v for k, v in asetus.items() if k != "menetelma"})
+        ir = irroitus_varmistettu(t, X, Y, a["Y_90"], sY, sX, **{k: v for k, v in asetus.items() if k not in ("menetelma", "Y_r_jatko")})
     out = dict(liuku=a, kohina=dict(sigma_Y_cm=sY, sigma_X_cm=sX), irroitus=ir)
     if ir is not None:
         Y_r = ir["Y_r"]

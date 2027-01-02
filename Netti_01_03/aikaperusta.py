@@ -13,7 +13,8 @@ liikkunut. Aika t = j / 25 (+ vakio, joka sovitetaan seinakelloon f/30). Hitaass
 Kopioton virta (Aikajana(kello=True)): aika = ruutunumero / 30 sellaisenaan. Turun YouTube-lahetys on 60 r/s -video 50 r/s -kamerasta, josta analysoidaan joka toinen
 ruutu: perakkaisten analyysiruutujen valit ovat 40, 40 ja 20 ms (keskimaarin 33 ms, ei kopioruutuja). Siirtymasta luettu indeksi pyoristi 20 ms:n valit
 kokonaiseksi askeleeksi ja askelvirheiden korjaus lisasi askelia: aika venyi 1,1-1,3 s heittoa kohti, nopeudet olivat 15-25 % liian pienia ja hajosivat
-(nopeus ennen ja jalkeen irroituksen erosi +-0,3 m/s, Hyvinkaalla +-0,05). Seinakellon 20 ms:n heitto ei harhauta nopeutta."""
+(nopeus ennen ja jalkeen irroituksen erosi +-0,3 m/s, Hyvinkaalla +-0,05). Seinakellon 20 ms:n heitto ei harhauta nopeutta, mutta se nakyy radassa 1-3 cm:n sahana, joka peittaa irroituksen:
+vaihesiirrot() lukee ruutujen todelliset ajat kiven omasta liikkeesta."""
 import csv
 import os
 import sys
@@ -30,6 +31,19 @@ ASKEL_APU_N = 6               # askelvirheen korjaus: edeltavien naytteiden maar
 ASKEL_Y_ALKU_CM = 150.0       # ... ja korjaus vain taman jalkeen (tyonnon aikana kiihtyvyys muuttuu nopeasti eika paraabeli ennusta)
 ASKEL_ENNUSTE_MAX = 3.0       # ... ennustettavan naytteen suurin etaisyys edeltavista (lahderuutua) ja
 ASKEL_IKKUNA_MAX = 14.0       # ... edeltavien naytteiden ikkunan suurin pituus (lahderuutua): muuten ennuste ei ole luotettava
+VAIHE_P = 3                   # vaihesiirrot: epatasainen ruutuvali toistuu joka kolmas analyysiruutu (60 r/s -videon kuusi ruutua, joista yksi on kopio)
+VAIHE_KAMERA = (50.0, 60.0)   # ... kameran ruutunopeudet, joita kokeillaan (r/s)
+VAIHE_TILAT = 2               # ... kuvaushetki poikkeaa kellosta enintaan taman verran kameran ruutuja
+VAIHE_SIGMA_CM = 0.45         # ... kahden naytteen paikkaeron kohina
+VAIHE_SIGMA_V = 0.03          # ... paikallisen nopeuden suhteellinen virhe
+VAIHE_SIGMA_KELLO_S = 0.025   # ... kuvaushetken tavallinen poikkeama kellosta (heikko sidos: lahetyksen takkuaminen siirtaa hetkea ruudun verran joksikin aikaa)
+VAIHE_V_MIN_CM_S = 60.0       # ... hitaammalla kivella poikkeama ei erotu paikan kohinasta
+VAIHE_MIN_N = 30              # ... naytteita vahintaan
+VAIHE_MIN_S = 0.003           # ... poikkeaman tehollisarvo vahintaan tama ja
+VAIHE_MAX_JAANNOS_CM = 0.5    # ... korjatun radan hajonta (1,48 MAD) paikallisesta paraabelista enintaan taman verran: oikein luettu ajoitus jattaa jaljelle vain sovituksen kohinan (0,2-0,35 cm); kohinaisesta
+                              # radasta ruutujen valeja ei voi lukea, ja korjaus tekisi ajoista huonommat ...
+VAIHE_JAANNOS_SELVA = 0.25    # ... tai taman osuuden korjaamattoman radan hajonnasta (nopea kivi: ajoituksen virhe nakyy paikassa suurempana)
+VAIHE_MAX_JAANNOS = 0.7       # ... radan epatasaisuuden pienennyttava vahintaan tahan osaan; muuten ruutuvali on tasainen eika mitaan korjata
 ASKEL_RAJA = 0.35             # ... ja ennustejaannoksen sallittu poikkeama kokonaisesta askelmaarasta (osuus askelesta), jotta se luetaan askelvirheeksi
 
 
@@ -176,14 +190,80 @@ def korjaa_rata(f, Y):
     return j, aika(f, j, ia, R)
 
 
+def _epatasaisuus(t, Y, v):
+    """Naytteiden poikkeama (s) paikallisesta paraabelista (+-7 naytetta): paikan ero / nopeus; NaN, jos kivi on hidas tai naytteita on liian vahan."""
+    u = np.full(len(t), np.nan)
+    for i in range(7, len(t) - 7):
+        q = slice(i - 7, i + 8)
+        if abs(v[i]) >= VAIHE_V_MIN_CM_S and t[i + 7] - t[i - 7] < 1.0:
+            u[i] = (Y[i] - np.polyfit(t[q] - t[i], Y[q], 2)[2]) / v[i]
+    return u
+
+
+def vaihesiirrot(f, Y):
+    """Ruutujen kuvaushetkien poikkeamat (s) tasaisesta kellosta f / FPS_ULOS, tai None, jos ruutuvali on tasainen. 60 r/s -lahetys, jonka kamera kuvaa 50 r/s tai josta joka kuudes ruutu on kopio, antaa
+    analyysiin ruutuja, joiden todelliset valit ovat 40, 40 ja 20 ms tai 50, 33 ja 17 ms. Keskinopeus on oikea, mutta 2 m/s kulkeva kivi nayttaa heiluvan +-1-3 cm, ja irroituksen haku lukee heilunnan
+    tyonnoksi. Kuvaushetki on aina kameran ruutu n / R, joten perakkaisten naytteiden paikkaero jaettuna nopeudella kertoo, kuinka monta kameran ruutua valissa on. Koko radan n haetaan yhdella kertaa
+    (Viterbi): askeleet sopivat siirtymiin, ja hetki pysyy kellon lahella. Nain loytyvat myos kohdat, joissa lahetys takkuaa ja kuvio vaihtuu."""
+    f, Y = np.asarray(f, float), np.asarray(Y, float)
+    if len(f) < VAIHE_MIN_N or np.abs(f - np.round(f)).max() > 1e-6 or np.diff(f).min() <= 0:
+        return None
+    t = f / FPS_ULOS
+    d = np.arange(-VAIHE_TILAT, VAIHE_TILAT + 1)
+    v0 = paikallinen_nopeus(f, Y)
+    u0 = _epatasaisuus(t, Y, v0)
+    if np.isfinite(u0).sum() < VAIHE_MIN_N:
+        return None
+    paras = None
+    for R in VAIHE_KAMERA:
+        n0 = np.round(R * t)
+        o = np.zeros(len(t))
+        for _ in range(2):
+            tk = t + o
+            v = np.array([np.polyfit(tk[max(0, i - 8):i + 9] - tk[i], Y[max(0, i - 8):i + 9], 1)[0] for i in range(len(t))])
+            tie = ((n0[:, None] + d[None, :]) / R - t[:, None]) / VAIHE_SIGMA_KELLO_S
+            tie = tie * tie
+            hinta, tulo = tie[0].copy(), np.zeros((len(t), len(d)), int)
+            for i in range(1, len(t)):
+                vi = 0.5 * (v[i] + v[i - 1])
+                if abs(vi) >= VAIHE_V_MIN_CM_S:
+                    dt = t[i] - t[i - 1]
+                    e = ((n0[i] + d)[None, :] - (n0[i - 1] + d)[:, None]) / R - (Y[i] - Y[i - 1]) / vi                     # [edellinen, nykyinen]
+                    C = hinta[:, None] + np.minimum(e * e / ((VAIHE_SIGMA_CM / vi) ** 2 + (VAIHE_SIGMA_V * dt) ** 2), 40.0)
+                else:
+                    C = hinta[:, None] + 1e-3 * (d[None, :] - d[:, None]) ** 2
+                tulo[i] = np.argmin(C, axis=0)
+                hinta = C[tulo[i], np.arange(len(d))] + tie[i]
+            k = np.zeros(len(t), int)
+            k[-1] = int(np.argmin(hinta))
+            for i in range(len(t) - 1, 0, -1):
+                k[i - 1] = tulo[i][k[i]]
+            o = (n0 + d[k]) / R - t
+            nopea = np.abs(v) >= VAIHE_V_MIN_CM_S
+            o = np.where(nopea, o - (o[nopea].mean() if nopea.any() else 0.0), 0.0)
+        u = _epatasaisuus(t + o, Y, v)
+        jaannos = float(np.nanmedian(np.abs(u))) if np.isfinite(u).sum() >= VAIHE_MIN_N else np.inf
+        if paras is None or jaannos < paras[0]:
+            paras = jaannos, o, 1.4826 * float(np.nanmedian(np.abs(u * v)))
+    jaannos, o, hajonta = paras
+    if not hajonta <= max(VAIHE_MAX_JAANNOS_CM, VAIHE_JAANNOS_SELVA * 1.4826 * float(np.nanmedian(np.abs(u0 * v0)))) or not jaannos <= VAIHE_MAX_JAANNOS * float(np.nanmedian(np.abs(u0))) or float(np.sqrt(np.mean(o[np.isfinite(u0)] ** 2))) < VAIHE_MIN_S:
+        return None
+    return o
+
+
 class Aikajana:
     """Ruutunumero -> lahdevirran ruutuindeksi ja aika, yhden ikkunan (heiton) rataa pitkin sovitettuna. Sama aikajana kelpaa kaikille
     kohteille (kivi, kahva): aika on ruudun ominaisuus, ei kohteen."""
 
     def __init__(self, f, Y, kopiot_ohitettu=False, R=None, kello=False):
-        """kello: kopioton virta (ks. moduulin kuvaus): aika = f / FPS_ULOS, ei kaksoiskappaleita."""
+        """kello: kopioton virta (ks. moduulin kuvaus): aika = f / FPS_ULOS, ei kaksoiskappaleita; epatasainen ruutuvali korjataan (vaihesiirrot)."""
         f = np.asarray(f, float)
+        self.siirto = None                        # {ruutu: kuvaushetken poikkeama (s)}, jos ruutuvali on epatasainen
         if kello:
+            o = vaihesiirrot(f, Y)
+            if o is not None:
+                self.siirto = {int(round(a)): float(b) for a, b in zip(f, o)}
+                self._siirto_f = np.array(sorted(self.siirto))
             self.R, self.f, self.j, self.c, self.kopio = float(FPS_ULOS), f.copy(), f.copy(), 0.0, {}
             return
         self.R = arvioi_lahdetaajuus(f, Y) if R is None else float(R)         # lahderuutujen taajuus (r/s): 25 tai 30 radan omasta liikkeesta
@@ -219,7 +299,18 @@ class Aikajana:
         return out
 
     def aika(self, f):
-        return self.indeksi(f) / self.R + self.c
+        t = self.indeksi(f) / self.R + self.c
+        return t if self.siirto is None else t + np.array([self._siirto(x) for x in np.atleast_1d(np.asarray(f, float))])
+
+    def _siirto(self, f):
+        """Ruudun f kuvaushetken poikkeama: mitatulle ruudulle oma, muulle lahimman saman vaiheen mitatun ruudun. Ruutujen valiin osuvalle ajalle 0."""
+        k = int(round(f))
+        if abs(f - k) > 1e-6:
+            return 0.0
+        if k in self.siirto:
+            return self.siirto[k]
+        q = self._siirto_f[self._siirto_f % VAIHE_P == k % VAIHE_P]
+        return self.siirto[int(q[np.argmin(np.abs(q - k))])] if len(q) else 0.0
 
     def hyvaksytty(self, f):
         """Totuusarvot: ruutu on mitattu, ei kaksoiskappale."""

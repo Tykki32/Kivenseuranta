@@ -82,6 +82,15 @@ class Purkaja {
         return on_kuva_;
     }
 
+    // Viimeksi luetun ruudun aikaleima (s videon alusta) tai -1 (cv2.VideoCapture.get(CAP_PROP_POS_MSEC) / 1000).
+    double aika_s() {
+        std::lock_guard<std::mutex> lk(m_);
+        if (suljettu_ || !on_kuva_ || !kuva_ || kuva_->best_effort_timestamp == AV_NOPTS_VALUE) return -1.0;
+        AVStream* st = ic_->streams[vs_];
+        const int64_t alku = st->start_time == AV_NOPTS_VALUE ? 0 : st->start_time;
+        return double(kuva_->best_effort_timestamp - alku) * r2d(st->time_base);
+    }
+
     // Viimeksi puretun ruudun BGR-kuva (korkeus, leveys, 3) tai None.
     py::object retrieve() {
         int w, h;
@@ -487,6 +496,7 @@ PYBIND11_MODULE(netti_purku, m) {
         .def("retrieve", &Purkaja::retrieve)
         .def("sulje", &Purkaja::sulje)
         .def_property_readonly("fps", &Purkaja::fps)
+        .def_property_readonly("aika_s", &Purkaja::aika_s)
         .def_property_readonly("ruutuja", &Purkaja::ruutuja)
         .def_property_readonly("leveys", &Purkaja::leveys)
         .def_property_readonly("korkeus", &Purkaja::korkeus)

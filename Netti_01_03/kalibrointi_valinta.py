@@ -14,6 +14,7 @@
 Kalibrointi ja moodikuva kuuluvat yhteen kameran asentoon: vaara kansio antaa vinot paikat (6-17 cm), ~1 % nopeusvirheen ja B-sovitukseen haamureunoja, joiden vuoksi kivia hukkuu
 (rata harva, B hylkaa kiven) ja irroitus lukittuu hog-viivalle."""
 import hashlib
+import json
 import os
 import re
 import sys
@@ -23,6 +24,35 @@ sys.path.insert(0, os.path.join(KOHDE, "tools"))
 LISAKANSIO_ENV = "NETTI_KALIBROINNIT"                      # palvelin / kontti: kayttajan oma kalibrointikansioiden juuri (esim. /data/kalibroinnit); sovelluksen oma kansio on kontissa vain luettavissa
 
 TARVITTAVAT = ("kalibrointi_vasen.json", "kalibrointi_oikea.json", "moodikuva_vasen.png", "moodikuva_oikea.png")
+
+
+VARA_TUNNISTE = "tulokset epatarkkoja"                     # valitse:n selityksessa, kun kaytetaan kansiota, jonka ei tiedeta sopivan videoon
+LAATU_HYVA, LAATU_HEIKKO, LAATU_VARA, LAATU_TUNTEMATON = "hyva", "heikko", "vara", "tuntematon"
+
+
+def puutteet(kansio):
+    """Viivat, joita kansion kalibrointi ei varmistanut: ['oikea: hog-viiva', ...] (kalibrointi_netti.puuttuvat_viivat); None, ellei residuaaleja voi lukea (vanha tai puuttuva tiedosto)."""
+    import kalibrointi_netti as kn
+    out = []
+    for p in ("vasen", "oikea"):
+        try:
+            with open(os.path.join(kansio, f"kalibrointi_{p}.json"), encoding="utf-8") as f:
+                res = json.load(f)["residuaalit_cm_rms"]
+            out += [f"{p}: {v}" for v in kn.puuttuvat_viivat(res)]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError):
+            return None
+    return out
+
+
+def laatu(kansio, selitys=""):
+    """(luokka, huomautus) CSV:hen ja lokiin: hyva = viivat varmistettu kummassakin paassa | heikko = jokin viiva ei nakynyt (huomautus: mika ja missa) | vara = kaytossa kansio, jonka ei tiedeta sopivan
+    tahan videoon (valitse:n selitys) | tuntematon = kalibroinnin tietoja ei voi lukea."""
+    if VARA_TUNNISTE in selitys or "ei sovi videoon" in selitys:
+        return LAATU_VARA, "kansion ei tiedeta sopivan videoon"
+    p = puutteet(kansio)
+    if p is None:
+        return LAATU_TUNTEMATON, "kalibroinnin laatutietoja ei ole"
+    return (LAATU_HEIKKO, ", ".join(p) + " ei nay") if p else (LAATU_HYVA, "")
 
 
 def lisakansio():

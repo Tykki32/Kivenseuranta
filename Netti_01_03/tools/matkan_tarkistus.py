@@ -16,6 +16,8 @@ Heiton tila:
     SAMA KIVI    kaukopaassa on kirjattu sama ylitys kuin toisella heitolla. Jos matka sopii vain yhteen heittoon, kivi on sen, ja merkinta tulee muille
     RISTIRIITA   ero on yli RAJA. Plus: aika on liian pitka (vaara kivi tai pelaajien siirtama kivi). Miinus: aika on liian lyhyt tai nopeus hog-viivalla liian pieni
     KENTÄNPÄÄ    heitto ei poikkea muista, mutta koko kentanpaan mediaani tai paiden valinen ero on yli PUOLI_RAJA. Naissa paissa RISTIRIITA lasketaan paan mediaanista
+    poltettu     ohjelma on jo itse merkinnyt heiton (CSV:n sarake kulku = poikkeava): kivi pysahtyi matkalle tai poltettiin ja siirrettiin perille, tai kaukopaan mittaus epaonnistui.
+                 Hog-hog-aika ja kierrokset ovat silloin CSV:ssa tyhjia, joten heitto ei ole ristiriita
     ei mitattu   ylitysaika tai nopeus puuttuu, joten heittoa ei voi tarkistaa
 Tarkistus ei nae virhetta, joka ei muuta matkaa: esimerkiksi vaaraa lepopaikkaa tai kierretta.
 """
@@ -34,6 +36,7 @@ PUOLI_RAJA = 0.03          # kentanpaan mediaaniero tai paiden mediaanien ero (k
 MIN_PUOLI = 8              # kentanpaan mediaaniin tarvitaan vahintaan nain monta tarkistettua heittoa
 SAMA_S = 0.05              # kaukopaan ylitykset nain lahella toisiaan ovat sama kivi
 SAMA, RISTIRIITA, PUOLI, OK, EI_MITATTU = "SAMA KIVI", "RISTIRIITA", "KENTÄNPÄÄ", "ok", "ei mitattu"
+POLTETTU = "poltettu"
 EI_ARVIOTA = "ei arviota"
 JARJESTYS = {PUOLI: 0, RISTIRIITA: 1, EI_ARVIOTA: 2, OK: 3}
 UUDET = ["matka_ero_pros", "matka_tila"]
@@ -76,10 +79,11 @@ def samat_kivet(rivit):
 def arvioi(rivit):
     """CSV:n rivit -> dict(tila, puolet {puoli: (mediaaniero tai None, n)}, huono {puoli}, erot [ero tai None], tilat [heiton tila], samat [ryhma], n = tarkistettuja heittoja)."""
     erot = [heiton_ero(r) for r in rivit]
+    merkitty = [(r.get("kulku") or "").strip() == "poikkeava" for r in rivit]
     puoli = [(r.get("puoli") or "").strip() for r in rivit]
     puolet = {}
     for p in sorted(set(puoli)):
-        e = [x for x, q in zip(erot, puoli) if q == p and x is not None]
+        e = [x for x, q, m in zip(erot, puoli, merkitty) if q == p and x is not None and not m]
         puolet[p] = (statistics.median(e) if len(e) >= MIN_PUOLI else None, len(e))
     med = {p: m for p, (m, _) in puolet.items() if m is not None}
     huono = {p for p, m in med.items() if abs(m) > PUOLI_RAJA or max(med.values()) - min(med.values()) > PUOLI_RAJA}
@@ -91,6 +95,7 @@ def arvioi(rivit):
         for i in g:
             if sopii != [i]:
                 tilat[i] = SAMA
+    tilat = [POLTETTU if m and t != SAMA else t for t, m in zip(tilat, merkitty)]
     n = sum(x is not None for x in erot)
     tila = PUOLI if huono else RISTIRIITA if any(t in (SAMA, RISTIRIITA) for t in tilat) else OK if med else EI_ARVIOTA
     return dict(tila=tila, puolet=puolet, huono=huono, erot=erot, tilat=tilat, samat=samat, n=n)
@@ -103,7 +108,7 @@ def tallenna(polku, kansio, rivit, t):
     excel = otsikko.count(";") > otsikko.count(",")
     ulos = os.path.join(kansio, os.path.splitext(os.path.basename(polku))[0] + "_matka.csv")
     with open(ulos, "x", encoding="utf-8-sig" if excel else "utf-8", newline="") as f:
-        w = csv.DictWriter(f, [k for k in rivit[0] if k is not None] + UUDET, delimiter=";" if excel else ",", extrasaction="ignore")
+        w = csv.DictWriter(f, [k for k in rivit[0] if k is not None and k not in UUDET] + UUDET, delimiter=";" if excel else ",", extrasaction="ignore")
         w.writeheader()
         for r, ero, tila in zip(rivit, t["erot"], t["tilat"]):
             x = "" if ero is None else f"{100 * ero:.1f}"
