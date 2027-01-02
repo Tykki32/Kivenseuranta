@@ -693,6 +693,16 @@ def vakiot_argumentit(kauko, kauko_kierto, kierre, hog2_f, fps):
     return dict(t=t, X=P[:, 1], Y=P[:, 2], vahva=np.asarray(kauko["vahva"], bool), omega=omega, kaarto_merkki=None, t_loppu=t_loppu, pysahtynyt=pys), lahde
 
 
+HOG_KELLO_ERO = 0.10             # hog-viivan nopeus lasketaan videon kellosta, ellei kiven liikkeesta luettu aika (Aikajana) anna yli taman verran eri nopeutta: silloin video jumitti viivan kohdalla
+
+
+def hog_nopeus(t, t_kello, X, Y):
+    """hog_ikkuna videon kellosta t_kello (ruutunumero / ruutunopeus). Kiven liikkeesta luettu ruutuindeksi (t) lisaa tai pudottaa joskus yhden ruudun, ja noin 35 ruudun ikkunassa se on 3-5 % nopeudesta
+    (Ahrenbergin 124 heitosta neljalla); kellon keskinopeus on oikea myos silloin, kun ruutujen vali on epatasainen. Jos ajat eroavat enemman (HOG_KELLO_ERO), kaytetaan liikkeesta luettua."""
+    a, b = hog_ikkuna(t, X, Y), hog_ikkuna(t_kello, X, Y)
+    return a if a is None or b is None or abs(b["v_m_s"] / a["v_m_s"] - 1.0) > HOG_KELLO_ERO else b
+
+
 def hog_ikkuna(t, X, Y, y0=None, ikkuna=None):
     """Kiven nopeus (m/s) ja suunta (astetta, kulma Y-akseliin) hog-viivan kohdalla suoraan radasta: Y(t) ja X(Y) suorat paikoista |Y - y0| <= ikkuna. Tavallisesti kivi on
     viivalla jo vapaassa lennossa, joten tama on irroituksen tunnistuksesta riippumaton mittaus (vertailu: nopeus_jalkeen >= nopeus_hog1, suunta_jalkeen ~ suunta_hog1). Jos irroitus on viivan
@@ -771,7 +781,7 @@ def aseta_aikaperusta(fps_lahde, fps_ulos):
 def valmistele_rata(f, X, Y, fps_lahde=25.0, fps_ulos=30.0, lisa_f=None, korjaa=True, tiedot=None):
     """Kelvollisten (ruutu, X, Y) -naytteiden esikasittely viivaestimaattia varten: jarjestys, aikaperusta (aikaperusta.Aikajana: lahdevirran kopioruudut pois, todellinen aika) ja (korjaa)
     B-sovituksen hog-viivan harhan korjaus (korjaa_hog_harha). Palauttaa (t, X, Y, t_lisa); t_lisa = lisa_f:n ruutujen ajat (kierteen mittauksen ruudut) tai None.
-    tiedot (dict): saa radan lahderuutujen taajuuden R (aikaperusta.arvioi_lahdetaajuus: 25 tai 30 r/s radan omasta liikkeesta)."""
+    tiedot (dict): saa radan lahderuutujen taajuuden R (aikaperusta.arvioi_lahdetaajuus: 25 tai 30 r/s radan omasta liikkeesta) ja naytteiden ajat videon kellosta (t_kello)."""
     aseta_aikaperusta(fps_lahde, fps_ulos)
     f = np.asarray(f, float)
     X = np.asarray(X, float)
@@ -786,6 +796,8 @@ def valmistele_rata(f, X, Y, fps_lahde=25.0, fps_ulos=30.0, lisa_f=None, korjaa=
         mk = np.array([int(fi) not in aj.kopio for fi in f])
         f, X, Y = f[mk], X[mk], Y[mk]
         t = aj.aika(f)
+        if tiedot is not None:
+            tiedot["t_kello"] = f / float(fps_ulos)
         t_lisa = [float(x) for x in aj.aika(np.asarray(lisa_f, float))] if lisa_f is not None and len(lisa_f) else None
     return t, X, (korjaa_hog_harha(Y) if korjaa else Y), t_lisa
 
@@ -809,7 +821,7 @@ def laske_viivat(f, X, Y, fps_lahde=25.0, fps_ulos=30.0, lisa_f=None):
         return None
     ti, ys, la, ir = r["tila"], r["yhteenveto"], r["liuku"], r["irroitus"]
     vapaa_Y = float(Y.max() - ti["Y_cm"])
-    hg = hog_ikkuna(t, X, Y)
+    hg = hog_nopeus(t, tiedot["t_kello"], X, Y)
     return dict(
         liuku_a=ys["liun_suora_X_Y0_cm"], liuku_b=ys["liun_suora_kulmakerroin"], liuku_suunta_deg=ys["liun_suunta_deg"],
         liuku_Y0=ys["liun_suunta_alku_cm"], liuku_Y1=ys["liun_suunta_loppu_cm"],

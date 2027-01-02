@@ -1,6 +1,7 @@
 """Ruutunumerot videon aikaleimoista (aikaleimat.Lukija, netti_live.Lahde): vaihteleva ruutunopeus, aukot, live-katko ja kaukopaan aikaperusta: python tools/testaa_aikaleimat.py"""
 import contextlib
 import io
+import json
 import os
 import re
 import shutil
@@ -250,6 +251,20 @@ def testaa_epatasainen_vali():
     tarkista("mittaamaton ruutu saa saman vaiheen siirron, ruutujen vali ei siirtoa", abs(aj.aika(puuttuva)[0] - puuttuva / 30.0) < 0.03 and aj._siirto(50.5) == 0.0)
 
 
+def testaa_hog_nopeus():
+    print("nopeus hog-viivalla videon kellosta (netti_seuranta.hog_nopeus)")
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "testaa_aikaleimat_radat.json"), encoding="utf-8") as tied:
+        radat = json.load(tied)                                          # Ahrenberg, heitot 1959, 5628 ja 6074 s: liikkeesta luettu ruutuindeksi lisasi tai pudotti ruudun hog-viivan kohdalla
+    for q in radat:
+        f, X, Y = np.array(q["f"], float), np.array(q["X"]), np.array(q["Y"])
+        t, Xk, Yk, _ = ns.valmistele_rata(f, X, Y, 25.0, 30.0)
+        ero = [((v + q["nopeus_hog2_m_s"]) / 2.0 * q["hog_hog_s"] / 21.82 - 1.0) * 100.0 for v in (ns.hog_ikkuna(t, Xk, Yk)["v_m_s"], ns.laske_viivat(f, X, Y, 25.0, 30.0)["nopeus_hog1"])]
+        tarkista(f"hog-viivojen vali nopeuksista ja ajasta {ero[1]:+.1f} % oikeasta (ruutuindeksista {ero[0]:+.1f} %)", abs(ero[1]) <= 1.5 and abs(ero[0] - ero[1]) > 2.0)
+    t = np.arange(0, 60) / 30.0
+    Y, X = 500.0 + 200.0 * t, 0.0 * t
+    tarkista("video jumitti viivan kohdalla (kello 20 % hitaampi kuin kiven liike): nopeus kiven liikkeesta", abs(ns.hog_nopeus(t, t * 1.2, X, Y)["v_m_s"] - 2.0) < 1e-6 and abs(ns.hog_nopeus(t * 1.05, t, X, Y)["v_m_s"] - 2.0) < 1e-6)
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="aikaleimat_")
     try:
@@ -258,6 +273,7 @@ def main():
         testaa_live()
         testaa_kaukopaa()
         testaa_epatasainen_vali()
+        testaa_hog_nopeus()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("\nVIRHEITA: " + ", ".join(VIRHEITA) if VIRHEITA else "\nkaikki ok")
