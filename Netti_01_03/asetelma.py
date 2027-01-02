@@ -33,6 +33,7 @@ KULKU_TAUKO_S = 6.0      # ... ja kivi saa olla peitossa enintään näin kauan
 TAAKSE_CM = 8.0          # osuman siirtämä kivi ei voi tulla heittäjää kohti tätä enempää
 TONAISY_CM = 15.0        # löytö näin lähellä ennen heittoa ollutta samanväristä kiveä on tuo kivi tönäistynä (kivet eivät mahdu näin lähelle toisiaan) ...
 TONAISY_S = 2.0          # ... ellei heitettyä kiveä näy muualla näin pitkään aikaan
+TAUKO_CM = 10.0          # ... ja silloinkin näin lähellä oleva on vanha kivi: heitetty kivi jäi peittoon muualle
 HALK_CM = 29.0           # kiven halkaisija: osumahetkellä keskipisteet ovat näin kaukana toisistaan
 ULOS_Y = -200.0          # takaviivan (-183 cm) yli kokonaan mennyt kivi ei ole pelissä
 ALUE_X, ALUE_Y = 250.0, (-215.0, 700.0)      # haettava alue: |X| enintään, Y välillä (takaviiva -183 cm + kiven säde ja varaa)
@@ -78,7 +79,7 @@ def kulku(katselut, vari, ennen, f0, f1, fps):
                     break
                 muut = [m for m in muut if g - m[0] <= 2.0 * fps]; E = []
                 for x, y, p in Q:
-                    if dt <= TONAISY_S and any(np.hypot(x - e["X"], y - e["Y"]) <= TONAISY_CM for e in vanhat):
+                    if any(np.hypot(x - e["X"], y - e["Y"]) <= (TONAISY_CM if dt <= TONAISY_S else TAUKO_CM) for e in vanhat):
                         continue
                     if v is None:
                         ok, d = abs(x - x0) <= 40.0 * dt + 5.0 and -260.0 * dt <= y - y0 <= 8.0, float(np.hypot(x - x0, y - y0))
