@@ -1375,7 +1375,9 @@ class Kirjaaja:
                "liuku_merkista_cm", "heitto_merkista_cm",
                # kaukopaan hog-viiva: kiven paikka viivalla heittajan koordinaatistossa (cm keskiviivasta, + = heittajan oikealle; hog2_lahde kertoo, mitattiinko se radasta vai ekstrapoloitiinko)
                # ja nopeus viivalla m/s (sama mittaus kuin nopeus_hog2_cm_s, mutta vain radasta mitattuna, hog2_lahde = B-rata; tyhja ekstrapoloinnissa), vertailtavissa nopeus_hog1_m_s:aan
-               "hog2_X_cm", "nopeus_hog2_m_s"]
+               "hog2_X_cm", "nopeus_hog2_m_s",
+               # kierrosmaara lukittu kahvan kulmiin (kierre_lahde = kulmista): todennakoisyys, etta kokonaiset kierrokset ovat oikein; tyhja = ei lukittu
+               "kierre_lukitus_p"]
     OTSIKKO_KIVET = ["vari", "kivi_nro", "heittoja", "A_mediaani", "A_hajonta", "kappa_heittoja", "kappa_mediaani", "kappa_hajonta", "heitot"]
 
     def __init__(self, csv_polku=None, hiljaa=False, fps=30.0, tapahtumat=False, radat_polku=None):
@@ -1696,6 +1698,7 @@ class Kirjaaja:
         X_h = None if k is None else k.get("X_hog2")
         v_h = k["v_hog_cm_s"] if k is not None and k.get("hog2_lahde") == "B-rata" and k.get("v_hog_cm_s") else None
         rivi += [N(None if X_h is None else -X_h, 1), N(None if v_h is None else v_h / 100.0, 3)]
+        rivi.append(N(None if r is None else r.get("p_lukitus"), 3))
         return rivi
 
     def _kirjoita_csv(self, an):

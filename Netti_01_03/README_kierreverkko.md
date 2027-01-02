@@ -99,6 +99,26 @@ jäivät 10–20 % liian pieniksi. Nyt kopioruutujen osuus lasketaan vain ruudui
 
 Aiemmin analysoidut Turun pelit voi ajaa uudelleen; virheen tunnistaa siitä, että 21,945 m / `hog_hog_s` on selvästi suurempi kuin nopeuksien `nopeus_hog1_m_s` ja `nopeus_hog2_m_s` keskiarvo.
 
+## Kahvan suunta ja tarkka kierrosmäärä (2.1.2027)
+
+Kulmaverkko lukee kahvan kulman vain puolen kierroksen jaksolla. Uusi osa (`u1`, `u2` samassa painotiedostossa) kertoo, kummin päin kahva on, joten kulma tunnetaan nyt koko kierroksella. Kulmalukemat eivät muuttuneet, koska verkon muihin kerroksiin ei koskettu.
+
+**Kierrosmäärä lukitaan kahvan kulmiin** (`yhdista_laki(..., kulmat=)`): kiertymä päästä päähän = kaukopään kulma - heittopään kulma - 180° (kamera katsoo vastakkaiseen suuntaan) + täydet kierrokset. Täydet kierrokset ratkaisee nopeuksista laskettu kiertymä.
+
+* `kierre_lahde` on `kulmista`, kun lukitus onnistui, ja uudessa sarakkeessa `kierre_lukitus_p` on sen todennäköisyys. Alle 90 %:n varmuudella (`LUKITUS_P`) ei lukita, vaan tulos lasketaan kuten ennen.
+* `kierre_sigma` pienenee tyypillisesti 0,06:sta noin 0,01:een kierrokseen.
+
+**Opetus** (`tools/kierreverkko_opetus/suunta/`): heittopäässä kahvan heittäjän puoleinen pää osoittaa kierteen alussa aina heittäjään päin (-90 ... 90°, käyttäjän sääntö; tyypillisesti 42° pyörimissuunnan vastaisella puolella). Kaukopää opetettiin vain heitoista, joissa hidastumismalli ja pelkästä
+heittopäästä oppinut verkko olivat samaa mieltä (1 233 heittoa, 51 eri mieltä) tai verkko oli yksimielinen ja malli epävarma (220). 36 peliä, 120 000 muunneltua kuvaa.
+
+| Testi: 9 peliosaa, joita verkko ei ole nähnyt | Heittopää | Kaukopää |
+|---|---|---|
+| Suunta oikein, yksittäiset kuvat | 98,6 % | 98,2 % |
+| Suunta oikein, heitot | 521 / 523 | 303 / 304 |
+
+Kolmessa poikkeavassa heitossa väärässä oli silmin katsottuna merkintä, ei verkko (06 h465, `THeE` h325, 02 h219). Kun kummankin pään suunta luettiin vain verkolla, kiertymä erosi nopeuksista lasketusta alle 90° 97,8 %:ssa ja yli 135° 0,5 %:ssa 411 heitosta. Väärin päin luettu kahva näkyisi noin 180° erona.
+Kierrosmäärä lukittuu 407 heitossa 411:stä, ja arvioitu todennäköisyys on keskimäärin 99 %. Todellista kierrosmäärää ei ole mitattu mistään, joten luku perustuu poikkeamien jakaumaan.
+
 ## Verkko 2.1.2027 (iso7) – KÄYTÖSSÄ
 
 Rakenne sama kuin ennen, leveydet kaksinkertaiset (1,9 M parametria). Opetus Colabin L4:llä 2,5 h, 340 000 kuvaa, kukin noin 368 kertaa. Opetuskoodi: `tools/kierreverkko_opetus/colab/`.

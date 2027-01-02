@@ -89,8 +89,8 @@ def tallenna(polku, arch, P, blocks=2, kierrot=None):
     np.savez_compressed(polku, arch=arch, blocks=blocks, **lisa, **{k: np.asarray(v, np.float32) for k, v in P.items()})
 
 
-def piirteet(malli, x):
-    """Verkon toiseksi viimeinen kerros: x (B, 56, 56, 3) float32 [-0,5 ... 0,5] -> (B, D)."""
+def konvoluutiot(malli, x):
+    """Konvoluutiokerrosten ulostulo: x (B, 56, 56, 3) float32 [-0,5 ... 0,5] -> (B, piirteitä)."""
     P = malli["P"]
     if malli["arch"] == "pieni":
         for nimi in ("c1a", "c1b", "c2a", "c2b", "c3a", "c3b"):
@@ -106,7 +106,25 @@ def piirteet(malli, x):
                 h = _relu(_konv(x, P[f"s{s}_b{b}_c1/w"], P[f"s{s}_b{b}_c1/b"]))
                 x = _relu(x + _konv(h, P[f"s{s}_b{b}_c2/w"], P[f"s{s}_b{b}_c2/b"]))
             s += 1
-    return _relu(x.reshape(len(x), -1) @ P["d1/w"] + P["d1/b"])
+    return x.reshape(len(x), -1)
+
+
+def piirteet(malli, x):
+    """Verkon toiseksi viimeinen kerros: x (B, 56, 56, 3) float32 [-0,5 ... 0,5] -> (B, D)."""
+    P = malli["P"]
+    return _relu(konvoluutiot(malli, x) @ P["d1/w"] + P["d1/b"])
+
+
+def suuntaluku(malli, leikkeet, kulmat, erakoko=64):
+    """Kummin päin kahva on: kulmat = kahvan täysi kulma kuvittain (aste, 0...360) -> log-suhde sille, että kahva on siinä eikä 180 astetta käännettynä (> 0 = oikein päin); None, ellei verkossa ole suunnan kerroksia (u1, u2).
+    Kulma 90 = leikkeen yläreunaan. u2:n ulostulo k on positiivinen, kun kahva on kulmassa 3k, ja negatiivinen, kun se on kulmassa 3k + 180."""
+    P = malli["P"]
+    if "u1/w" not in P:
+        return None
+    x = np.asarray(leikkeet, np.uint8).astype(np.float32) / 255.0 - 0.5; kulmat = np.asarray(kulmat, float)
+    z = np.concatenate([_relu(konvoluutiot(malli, x[j:j + erakoko]) @ P["u1/w"].astype(np.float32) + P["u1/b"]) @ P["u2/w"] + P["u2/b"] for j in range(0, len(x), erakoko)])
+    w = np.exp(-0.5 * (ero180(KUL[None], kulmat[:, None]) / 8.0) ** 2)
+    return (w * np.where(np.cos(np.radians(KUL[None] - kulmat[:, None])) > 0, z, -z)).sum(axis=1) / w.sum(axis=1)
 
 
 def etenemista(malli, x):

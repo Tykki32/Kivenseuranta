@@ -103,6 +103,18 @@ def testaa_yhdista():
     tarkista("yksi hyvä alku ei siirry, eikä alku mene viimeisen mittausjakson yli", kvk.alku_pois(tk_, np.zeros(len(tk_)), np.ones(len(tk_), bool), 0.2) == 0.2
              and kvk.alku_pois(tk_, np.full(len(tk_), 30.0), np.ones(len(tk_), bool), 0.2) <= tk_[-1] - kvk.ALKU_IKKUNA_S + 0.05)
     tarkista("irrotusta ei jatketa aukon yli", kvk.irti_radan_mukaan(tk_, np.zeros(len(tk_)), tk_ > 0.8, 1.0) >= 0.78)
+    # kierrosmäärän lukitus kahvan kulmiin: kiertymä päästä päähän tiedetään kulmista täysiä kierroksia vaille, ja kaukopään kamera katsoo vastakkaiseen suuntaan (+180 astetta)
+    for suunta in (1.0, -1.0):
+        w = np.radians(2.5); a_, b_ = (10.0, suunta * np.radians(75.0), w, True), (24.0, suunta * np.radians(60.0), w, True); r0 = kvk.yhdista_laki(a_, b_, 10.0, 24.0, 2.1, 0.9)
+        for poikkeama in (-40.0, 0.0, 40.0):
+            kiertyma = r0["N"] * 360.0 + poikkeama; r1 = kvk.yhdista_laki(a_, b_, 10.0, 24.0, 2.1, 0.9, kulmat=(37.0, (37.0 + 180.0 + kiertyma) % 360.0))
+            tarkista(f"kulmiin lukittu kierrosmäärä ({suunta:+.0f}, poikkeama {poikkeama:+.0f} astetta)", r1["lahde"] == "kulmista" and abs(r1["N"] * 360.0 - kiertyma) < 3.0 and r1["N_sigma"] < 0.02 and r1["p_lukitus"] > 0.95, f"{r1['N'] * 360.0:.1f} / {kiertyma:.1f}, p {r1['p_lukitus']:.3f}")
+        r2 = kvk.yhdista_laki(a_, b_, 10.0, 24.0, 2.1, 0.9, kulmat=(37.0, (37.0 + r0["N"] * 360.0) % 360.0))
+        tarkista("puoli kierrosta pielessä olevaan kulmaan ei lukita", r2["lahde"] == "kaksi mittausta" and r2["p_lukitus"] is None and abs(r2["N"] - r0["N"]) < 1e-9)
+    hyva = dict(kulma360_deg=10.0, suunta360=4.0, suunta360_osuus=1.0)
+    tarkista("kahvan suunta: epävarma pää estää lukituksen", kvk.paiden_kulmat(hyva, hyva) == (10.0, 10.0) and kvk.paiden_kulmat(hyva, dict(hyva, suunta360=0.5)) is None and kvk.paiden_kulmat(hyva, dict(virhe="x")) is None and kvk.paiden_kulmat(None, hyva) is None)
+    m_ = kvk.verkko(); kuvat_ = np.random.default_rng(0).integers(0, 255, (4, 56, 56, 3), np.uint8); l1, l2 = kvk.ku.suuntaluku(m_, kuvat_, [20.0] * 4), kvk.ku.suuntaluku(m_, kuvat_, [200.0] * 4)
+    tarkista("suuntaluku: vastakkainen kulma vaihtaa merkin", np.allclose(l1, -l2, atol=1e-3))
     for nimi_, mf_ in (("vastakkainen suunta", (tf, -2.0 * mn[1], np.radians(2.0), True)), ("moninkertainen kierre", (tf, 4.0 * mn[1], np.radians(2.0), True))):
         rl = kvk.yhdista_laki((mn[0], mn[1], mn[2], True), mf_, t1, t2, 2.1)
         tarkista(f"hidastumislaki, kaukopaassa {nimi_}: ristiriita, kierrosmaara heittopaasta", rl["ristiriita"] and rl["lahde"] == "ristiriita" and abs(rl["N"] - yksin) < 1e-6, f"N {rl['N']:.2f} vs {yksin:.2f}")

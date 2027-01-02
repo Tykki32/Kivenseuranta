@@ -3,3 +3,5 @@ Opetusketju sellaisena kuin se ajettiin 30.-31.12.2026 (polut /home/claude/tyo):
 NYKYINEN KETJU (31.12.2026, ei halli2_bLgm:ää missään vaiheessa): palvelimella leikkaa_kivet.py -> tuo_rinnan.py -> mittaa.lataa; kohdistus kansi.py; gL -> c1..c3 ja d1..d3 (t7.py, ketjuP.sh, ketjuD.sh) -> y1 (yhteinen.py, alku gF) -> y2 (yht2.py, kielteiset) -> z1..z4 (opeta3.py: heittopään merkinnät kaukopäästä) -> vie.py = kierreverkko_paino.npz (z4). Testit: testi_jw.py, koodi_jw.py (treenipeli 7.12.), arvio_t.py (THeEAsTpjXo), vert_hyv.py (02, 06, 09), harha2.py (kulmaharha), sdkal.py (epävarmuus). Uuden pelin tarkistus: pelitarkistus.py (kameroiden aikaero).
 
 KÄYTÖSSÄ OLEVA VERKKO (2.1.2027, iso7): kansio colab/ – kivikoulutus7.ipynb (Google Colab) ajaa kouluta.py:n; merkinnat.py tekee opetusmerkinnät ja laki.py hidastumiskäyrän. Kuvapaketit (kuvat_01–03.zip) ja lähtöpainot ovat käyttäjän Google Drivessa kansiossa kivikoulutus.
+
+KAHVAN SUUNTA (2.1.2027): kansio suunta/ – suunta1.py (verkon lukemat opetuskuville), suunta2.py (suuntien merkinnät: merkinnat.suunnat; uuden osan opetus, prosessorilla noin 8 min), suunta3.py (testi ei-nähdyillä peleillä).

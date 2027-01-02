@@ -3019,7 +3019,7 @@ class Analyysi:
             return
         r = None
         if kierreverkko.kaytossa() and v.get("nopeus_hog1"):
-            r = kierreverkko.yhdista_laki(mn, mf, t1, t1 + T, float(v["nopeus_hog1"]))          # hidastumislaki d omega / dt = -C omega / v
+            r = kierreverkko.yhdista_laki(mn, mf, t1, t1 + T, float(v["nopeus_hog1"]), kulmat=kierreverkko.paiden_kulmat(h.kierto, h.kauko_kierto))          # hidastumislaki d omega / dt = -C omega / v
         if r is None:
             r = nk.yhdista(mn, mf, t1, t1 + T)
         if r is None:
@@ -3032,7 +3032,10 @@ class Analyysi:
             rk = nk.yhdista(mn, mf, float(v["t_irr"]), k_["f_pys"] / fps)
             if rk is not None:
                 N_koko, N_koko_sigma = rk["N"], rk["N_sigma"]
-        h.kierre = dict(N=r["N"], T=float(T), lahde=lahde, omega=om, omega_lahde=r["lahde"], k=r["k"], N_sigma=r["N_sigma"], ristiriita=r["ristiriita"], N_koko=N_koko, N_koko_sigma=N_koko_sigma,
+                hh = nk.yhdista(mn, mf, t1, t1 + T) if r.get("p_lukitus") else None                       # kulmiin lukittu hog-hog-osuus tilalle; epavarmuudeksi jaavat vain paiden osuudet
+                if hh is not None:
+                    N_koko += r["N"] - hh["N"]; N_koko_sigma = float(np.sqrt(max(N_koko_sigma ** 2 - hh["N_sigma"] ** 2, 0.0) + r["N_sigma"] ** 2))
+        h.kierre = dict(N=r["N"], T=float(T), lahde=lahde, p_lukitus=r.get("p_lukitus"), omega=om, omega_lahde=r["lahde"], k=r["k"], N_sigma=r["N_sigma"], ristiriita=r["ristiriita"], N_koko=N_koko, N_koko_sigma=N_koko_sigma,
                         omega1_deg=float(np.degrees(r["omega1"])), omega2_deg=float(np.degrees(r["omega2"])),
                         varma=bool(not r["ristiriita"] and r["N_sigma"] <= KIERRE_SIGMA_VARMA and ((mn is not None and mn[3]) or (mf is not None and mf[3]))))
 
