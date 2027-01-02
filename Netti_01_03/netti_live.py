@@ -1503,7 +1503,7 @@ class Kirjaaja:
         sd = f" +-{k['omega_sd_deg_s']:.0f}" if k.get("omega_sd_deg_s") is not None else ""
         sg = f" +-{_pilkku(s['kierre_sigma'], 1)}" if s.get("kierre_sigma") is not None else ""
         self._tulosta(f"          heitto {n} kierre (alustava): omega {k['omega_deg_s']:+.0f}{sd} deg/s ({suunta}, {'varma' if k.get('varma') else 'epavarma'}), hog-hog {s['T_hh']:.1f} s "
-                      f"(arvio: hidastuvuus {_pilkku(ns.HIDASTUVUUS_TYYPILLINEN, 3)} m/s2, omegan vaimeneminen {_pilkku(100.0 * nk.K_KIERRE, 1)} %/s) -> {_pilkku(s['kierre'], 1, True)}{sg} kierrosta "
+                      f"(arvio: hidastuvuus {_pilkku(ns.HIDASTUVUUS_TYYPILLINEN, 3)} m/s2, omegan vaimeneminen {_pilkku(100.0 * h.kierre['k'], 1)} %/s) -> {_pilkku(s['kierre'], 1, True)}{sg} kierrosta "
                       f"(- = vastapaivaan); tarkentuu, kun kivi ylittaa kaukopaan hog-viivan")
 
     @staticmethod

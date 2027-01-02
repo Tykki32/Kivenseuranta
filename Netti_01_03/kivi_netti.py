@@ -39,7 +39,14 @@ def graniitti_harmaa(cam, frame, hsv):
 
 
 LANE_X_CM = (-130.0, 130.0)
-LANE_Y_CM = (-430.0, 1150.0 if os.environ.get("NETTI_KIERRE_VERKKO", "").strip().lower() in ("1", "on", "kylla") else 900.0)     # 900 cm katkaisi kiven seurannan ennen kuvan reunaa (Turku 1120 cm); pidempi raja vain neuroverkon kanssa
+
+
+def verkko_valittu():
+    """Kierteen mittaus neuroverkolla (kierreverkko): oletuksena paalla. NETTI_KIERRE_VERKKO=0 (tai off, ei, pois) palauttaa sapluunamittauksen."""
+    return os.environ.get("NETTI_KIERRE_VERKKO", "").strip().lower() not in ("0", "off", "ei", "pois")
+
+
+LANE_Y_CM = (-430.0, 1150.0 if verkko_valittu() else 900.0)     # 900 cm katkaisi kiven seurannan ennen kuvan reunaa (Turku 1120 cm); pidempi raja vain neuroverkon kanssa
 
 
 class Kamera:
@@ -402,8 +409,8 @@ SININEN_SMIN = 100
 
 
 def siniset_kaytossa():
-    """Sinisten kivien seuranta: vain neuroverkon kanssa (NETTI_KIERRE_VERKKO=1), koska sininen takki tai harja erotetaan kivesta "ei kivi" -verkolla. NETTI_SINISET=0 poistaa."""
-    return os.environ.get("NETTI_KIERRE_VERKKO", "").strip().lower() in ("1", "on", "kylla") and os.environ.get("NETTI_SINISET", "1").strip() != "0"
+    """Sinisten kivien seuranta: vain neuroverkon kanssa (oletus; ei kun NETTI_KIERRE_VERKKO=0), koska sininen takki tai harja erotetaan kivesta "ei kivi" -verkolla. NETTI_SINISET=0 poistaa."""
+    return verkko_valittu() and os.environ.get("NETTI_SINISET", "1").strip() != "0"
 
 
 def kivivarit(cam):

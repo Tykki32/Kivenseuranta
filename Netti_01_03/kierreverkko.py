@@ -1,7 +1,7 @@
 """Kierteen mittaus neuroverkolla heitto- ja kaukopäässä sekä kierteen hidastumislaki (NumPy + OpenCV, ei uusia riippuvuuksia).
 
 Sama rajapinta kuin netti_kierre.arvioi_posteriori / arvioi_posteriori_kauko: havainnot = [(t, f, X, Y, leike, cx0, cy0)], tulos = dict(omega_deg_s, omega_sd_deg_s, p_suunta, varma, f_keski, ...)
-tai dict(virhe=...). Käyttöön: NETTI_KIERRE_VERKKO=1 (netti_seuranta.kierto_laske). Verkko (kierreverkko_paino.npz, 0,48 M parametria) saa yhden top-down-leikkeen kivestä ja antaa kahvan kulman
+tai dict(virhe=...). Oletuksena käytössä, pois: NETTI_KIERRE_VERKKO=0 (netti_seuranta.kierto_laske). Verkko (kierreverkko_paino.npz, 0,48 M parametria) saa yhden top-down-leikkeen kivestä ja antaa kahvan kulman
 jakauman (60 lokeroa, jakso 180 astetta); ruudut yhdistetään kiertoradaksi, joka noudattaa hidastumislakia
 
     d |omega| / dt = -(A + B |omega|) / v^Q      (omega astetta/s, v = kiven vauhti m/s, A, B, Q = HIDASTUMINEN_A, HIDASTUMINEN_B, HIDASTUMINEN_Q)
@@ -80,7 +80,7 @@ def kivi_radasta(cam, vari, hav):
 
 
 def kaytossa():
-    return os.environ.get("NETTI_KIERRE_VERKKO", "").strip().lower() in ("1", "on", "kylla") and os.path.exists(PAINOT)
+    return kv.verkko_valittu() and os.path.exists(PAINOT)
 
 
 def _maski(im, vari):
