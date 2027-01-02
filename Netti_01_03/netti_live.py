@@ -1384,7 +1384,10 @@ class Kirjaaja:
                "kulku", "matka_ero_pros",
                # lepopaikan varmuus (netti_seuranta.lepo_varmuus): vahvistettu (seuranta ja pesan kartta samassa paikassa) | ristiriita (eri paikassa: toinen on vaara, irroituksen tarkistus pysahtymismatkasta tyhja) |
                # vahvistamaton (paikka vain toisesta) | tarkistamatta (karttaa ei tutkittu) | tyhja = lepopaikkaa ei ole
-               "lepo_varmuus"]
+               "lepo_varmuus",
+               # 1 = irroitus jai hakualueen ylareunalle (kivea tyonnettiin viela radan lopussa tai rata loppui): oikea irroituskohta on irroitus_Y_cm tai myohemmin. Hog-viivan jalkeen irroitettu kivi
+               # mitataan kuten muutkin: irroitus_ennen_hogia_m on silloin negatiivinen
+               "irroitus_rajalla"]
     OTSIKKO_KIVET = ["vari", "kivi_nro", "heittoja", "A_mediaani", "A_hajonta", "kappa_heittoja", "kappa_mediaani", "kappa_hajonta", "heitot"]
 
     def __init__(self, csv_polku=None, hiljaa=False, fps=30.0, tapahtumat=False, radat_polku=None):
@@ -1433,7 +1436,8 @@ class Kirjaaja:
                     v = h.viivat
                     self._tulosta(f"          heitto {n} valmis: irroitus Y={v['irr_Y']:.0f} cm, suunta {v['irr_suunta_deg']:+.2f} +-{v['irr_virhe_deg']:.2f} deg, liuku {v['liuku_suunta_deg']:+.2f} deg, "
                                   f"nopeus {s['v_ennen']:.2f} -> {s['v_jalkeen']:.2f} m/s, hidastuvuus {s['hidastuvuus']:+.3f} m/s2 (liuku {v['liuku_hidastuvuus']:+.3f}); "
-                                  f"kaukopaan T-viiva: liuku {s['liuku_cm']:+.0f}, irroitus {s['heitto_cm']:+.0f} cm; irroitus ennen hogia {s['irr_hog_m']:.2f} m")
+                                  f"kaukopaan T-viiva: liuku {s['liuku_cm']:+.0f}, irroitus {s['heitto_cm']:+.0f} cm; "
+                                  + (f"irroitus ennen hogia {s['irr_hog_m']:.2f} m" if s["irr_hog_m"] >= 0.0 else f"irroitus hogin jalkeen {-s['irr_hog_m']:.2f} m") + (" tai myohemmin" if s["irr_rajalla"] else ""))
             if h.tunnus in self.valmis and h.tunnus not in self.kierre_ilm and self._kierre_valmis(an, h, n, lopuksi):
                 self.kierre_ilm.add(h.tunnus)
                 self.muuttunut = True
@@ -1711,7 +1715,7 @@ class Kirjaaja:
         v_h = k["v_hog_cm_s"] if k is not None and k.get("hog2_lahde") == "B-rata" and k.get("v_hog_cm_s") and (ku is None or ku["tila"] == "normaali") else None
         rivi += [N(None if X_h is None else -X_h, 1), N(None if v_h is None else v_h / 100.0, 3)]
         rivi.append(N(None if r is None else r.get("p_lukitus"), 3))
-        rivi += ["" if ku is None else ku["tila"], N(None if ku is None or ku["matka_ero"] is None else 100.0 * ku["matka_ero"], 1), varmuus or ""]
+        rivi += ["" if ku is None else ku["tila"], N(None if ku is None or ku["matka_ero"] is None else 100.0 * ku["matka_ero"], 1), varmuus or "", "" if s is None else int(s["irr_rajalla"])]
         return rivi
 
     def _kirjoita_csv(self, an):
