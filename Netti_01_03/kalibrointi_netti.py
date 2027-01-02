@@ -350,6 +350,10 @@ RENGAS_MUU_SININEN_N = 2            # sininen "rengas", jonka sisalla ei ole pun
 # yli, renkaan paalla kivia): k1 -0,94...-1,18, sinisen ulkoreunan RMS 3,8-4,0 cm, hoglinea ei loytynyt.
 K1_MAX = 0.3
 SIN_ULKO_RMS_MAX_CM = 1.5
+HOG_MIN_N, KESKI_MIN_N = 10, 20                           # puuttuvat_viivat: viiva on varmistettu, kun reunapisteita on vahintaan nain monta (hyvissa kalibroinneissa 45-75 ja 35-58; peitetysta keskiviivasta
+                                                          # loytyi kokeessa 11-13 vaaraa pistetta ja suunta jai 2 astetta vaaraksi)
+HOG_KAPEA_CM = 8.0                                        # hogreunat: alle taman levyinen viiva (jossain halleissa noin 5 cm, saannoissa 10,16 cm) mitataan vain sisareunasta
+HOG_KAPEA_MIN_N = 20                                      # ... ja vain, jos nain moni piste on samalla suoralla (naarmu tai varjo ei kelpaa)
 SIN_ULKO_RMS_OSITTAIN_CM, SIN_ULKO_OSUUS = 2.5, 0.75      # ... paitsi jos vain pieni osa kehasta on pielessa (epauskottava_kalibrointi)
 
 # T-viivan ja keskiviivan ehdokassegmenttien suoran suurin etaisyys napin (punaisen sisaellipsin) keskipisteesta. Oikeat viivat: 0-6 px; vaarat valinnat
@@ -1430,7 +1434,9 @@ def rengasreunat(frame, malli, askel_aste=2.0):
 
 def hogreunat(frame, malli, x_vali=(-225.0, 225.0), askel_cm=6.0):
     """Hoglinen sisa- (pesan puoleinen, pienempi Y) ja ulkoreuna kuvapisteina. Profiili Y-suunnassa jokaisella X:lla:
-    tummin kohta -> reunat puolitasokohdista valkoisen jaan ja viivan valilla. Logojen valkoiset kohdat ohitetaan."""
+    tummin kohta -> reunat puolitasokohdista valkoisen jaan ja viivan valilla. Logojen valkoiset kohdat ohitetaan.
+    Kapea viiva (mediaani alle HOG_KAPEA_CM): vain sisareuna (saannoissa 6,40 m T-viivasta viivan leveydesta riippumatta), ulkoreunan pisteet tyhjia; ennen kapea viiva hylattiin kokonaan
+    ja mittakaava jai renkaiden varaan (Kalmari, 5 cm)."""
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).astype(np.float32)
     y_c = HOG_Y_CM + 0.5 * HOG_LEVEYS_CM
     ys = np.arange(y_c - 30.0, y_c + 30.0 + 1e-6, 0.25)
@@ -1457,10 +1463,19 @@ def hogreunat(frame, malli, x_vali=(-225.0, 225.0), askel_cm=6.0):
             return ys[jj] + t * (ys[j] - ys[jj])
 
         y_in, y_out = crossing(-1), crossing(+1)
-        if y_in is None or y_out is None or not 6.0 <= (y_out - y_in) <= 14.0:
+        if y_in is None or y_out is None or not 3.5 <= (y_out - y_in) <= 14.0:
             continue
         inner.append([x, y_in])
         outer.append([x, y_out])
+    if inner:
+        A, B = np.array(inner), np.array(outer)
+        lev = B[:, 1] - A[:, 1]
+        if np.median(lev) < HOG_KAPEA_CM:
+            ok = (lev <= HOG_KAPEA_CM) & (np.abs(A[:, 1] - np.median(A[:, 1])) <= 4.0)          # samalla suoralla: yksittaiset naarmut ja varjot pois
+            inner, outer = (A[ok].tolist() if int(ok.sum()) >= HOG_KAPEA_MIN_N else []), []
+        else:
+            ok = lev >= 6.0
+            inner, outer = A[ok].tolist(), B[ok].tolist()
     def f(a):
         if not a:
             return np.zeros((0, 2)), np.zeros(0)
@@ -1502,7 +1517,8 @@ def sovita_reunoilla(frame, malli, k1_vapaa=True, kierrokset=4, verbose=True, ho
                     sign = 1.0 if RENGAS_REUNAT[nimi][2] else -1.0
                     parts.append(np.hypot(xy[:, 0], xy[:, 1]) - RINGS_CM[nimi] - sign * g * sc)
             if len(hog_in):
-                parts.append(hog_paino * (m.kuva_fyysiseksi(hog_in)[:, 1] - HOG_Y_CM - gh * sc_in))
+                parts.append(hog_paino * (m.kuva_fyysiseksi(hog_in)[:, 1] - HOG_Y_CM - (gh * sc_in if len(hog_out) else 0.0)))         # kutistuma vain, kun molemmat reunat mitattiin
+            if len(hog_out):
                 parts.append(hog_paino * (m.kuva_fyysiseksi(hog_out)[:, 1] - (HOG_Y_CM + HOG_LEVEYS_CM) + gh * sc_out))
             for nimi, col in (("keskiviiva", 0), ("T-viiva", 1)):
                 if len(lp[nimi]) >= 3:
@@ -1643,6 +1659,15 @@ def renkaan_osumat(malli, d, nimi="sin_ulko"):
     return float(np.mean(np.abs(np.hypot(xy[:, 0], xy[:, 1]) - RINGS_CM[nimi] - sign * d["g"] * sc) <= 1.0))
 
 
+def puuttuvat_viivat(res):
+    """Viivat (hog-viiva, keskiviiva), joita kalibrointi ei varmistanut: alle HOG_MIN_N tai KESKI_MIN_N reunapistetta. res: residuaalit_reunat tai kalibrointitiedoston residuaalit_cm_rms. Renkaat yksin kiinnittavat
+    mittakaavan vain pesan kohdalla: ilman hog-viivaa nopeus on enintaan noin 2 % pielessa, mutta ilman kumpaakaan viivaa suunta oli kokeissa 0,2-17 astetta vaarin."""
+    def n(avain):
+        x = res.get(avain)
+        return 0 if x is None else int(x["n"] if isinstance(x, dict) else x[2])
+    return [nimi for nimi, avain, raja in (("hog-viiva", "hog_sisareuna", HOG_MIN_N), ("keskiviiva", "keskiviiva", KESKI_MIN_N)) if n(avain) < raja]
+
+
 def epauskottava_kalibrointi(k1, resr, osumat=None):
     """Syy (teksti), jos kalibrointi on epauskottava (K1_MAX, SIN_ULKO_RMS_MAX_CM), muuten None. resr: residuaalit_reunat (avain -> (rms_cm, mediaani_cm, n)).
     osumat (renkaan_osumat): sinisen ulkoreunan RMS saa ylittaa rajan (enintaan SIN_ULKO_RMS_OSITTAIN_CM), jos vahintaan SIN_ULKO_OSUUS pisteista on kohdallaan ja kaikki kolme muuta rengasta ovat tarkkoja:
@@ -1684,6 +1709,11 @@ def kalibroi_puoli(video, puoli, ulos, k1_vapaa=True, koko_video=0, moodi=None):
     if osumat is not None:
         print(f"  sinisen ulkoreunan pisteista {osumat:.0%} enintaan 1 cm paassa")
     syy = epauskottava_kalibrointi(malli.k1, resr, osumat)
+    puuttuu = puuttuvat_viivat(resr)
+    if len(puuttuu) == 2:
+        syy = "; ".join(x for x in (syy, "hog-viivaa eika keskiviivaa nay moodikuvassa: radan suunta ei ole varma") if x)
+    elif puuttuu:
+        print(f"  HUOM: {puuttuu[0]} ei nay moodikuvassa ({puoli}): kalibrointi on tavallista epavarmempi", flush=True)
     if syy:
         print(f"  HYLATTY: kalibrointi ({puoli}) ei ole uskottava: {syy}", flush=True)
         raise RuntimeError(f"kalibrointi ({puoli}) ei ole uskottava: {syy}")

@@ -1346,6 +1346,9 @@ def _aika_teksti(s):
     return f"{m}:{s - 60 * m:04.1f}".replace(".", ",")
 
 
+MITTAKAAVA_MIN_N = 4                                       # Kirjaaja._mittakaava_ilmoita: vahintaan nain monta mitattua matkaa
+
+
 class Kirjaaja:
     """Tulosten kirjaus konsoliin ja CSV:hen: heiton vahvistus, viivaestimaatti (liuku, heitto, irroitus, nopeudet), kierre (kierrokset hog-hog-valilla)."""
 
@@ -1387,10 +1390,15 @@ class Kirjaaja:
                "lepo_varmuus",
                # 1 = irroitus jai hakualueen ylareunalle (kivea tyonnettiin viela radan lopussa tai rata loppui): oikea irroituskohta on irroitus_Y_cm tai myohemmin. Hog-viivan jalkeen irroitettu kivi
                # mitataan kuten muutkin: irroitus_ennen_hogia_m on silloin negatiivinen
-               "irroitus_rajalla"]
+               "irroitus_rajalla",
+               # kameran kalibrointi (kalibrointi_valinta.laatu): kansio ja laatu hyva | heikko (hog-viiva tai keskiviiva ei nakynyt) | vara (kalibrointi epaonnistui, kaytossa vanha kansio, jonka ei tiedeta
+               # sopivan videoon: paikat ja nopeudet epatarkkoja) | tuntematon
+               "kalibrointi", "kalibrointi_laatu"]
     OTSIKKO_KIVET = ["vari", "kivi_nro", "heittoja", "A_mediaani", "A_hajonta", "kappa_heittoja", "kappa_mediaani", "kappa_hajonta", "heitot"]
 
-    def __init__(self, csv_polku=None, hiljaa=False, fps=30.0, tapahtumat=False, radat_polku=None):
+    def __init__(self, csv_polku=None, hiljaa=False, fps=30.0, tapahtumat=False, radat_polku=None, kalibrointi=None):
+        self.kalibrointi = kalibrointi or ("", "")      # (kansion nimi, laatu) CSV:n joka riville
+        self.mittakaava_ilm = False
         self.csv_polku, self.hiljaa, self.fps = csv_polku, hiljaa, fps
         self.radat_polku = radat_polku                  # heittojen radat ja mittaukset (pickle) jalkianalyysia varten
         self.nayta_tapahtumat = tapahtumat              # tulosta seurannan kaikki tapahtumat (myos hylatyt heittoyritykset)
@@ -1463,11 +1471,22 @@ class Kirjaaja:
                 else:
                     self._tulosta(f"          heitto {n} kaukopaa: kivi hukattiin, lepopaikkaa ei loytynyt pesan kartasta")
         self._kello_ilmoita(an, lopuksi)
+        self._mittakaava_ilmoita(an)
         if self.csv_polku:
             sig = self._allekirjoitus(an)
             if lopuksi or self.muuttunut or sig != self.csv_sig:
                 self._kirjoita_csv(an)
                 self.csv_sig, self.muuttunut = sig, False
+
+    def _mittakaava_ilmoita(self, an):
+        """Varoitus kerran, kun nopeuksista ja hog-hog-ajasta laskettu matka poikkeaa oikeasta useimmilla heitoilla samaan suuntaan: silloin vika ei ole yksittaisessa kivessa vaan kalibroinnissa tai videon kellossa."""
+        if self.mittakaava_ilm:
+            return
+        erot = [h.kulku["matka_ero"] for h in list(an.heitot) if getattr(h, "kulku", None) is not None and h.kulku["matka_ero"] is not None]
+        if len(erot) >= MITTAKAAVA_MIN_N and abs(float(np.median(erot))) > ns.HH_MATKA_RAJA:
+            self.mittakaava_ilm = True
+            self._tulosta(f"  VAROITUS: nopeuksista ja hog-hog-ajoista laskettu matka poikkeaa oikeasta (21,82 m) {len(erot)} heitolla mediaanina {100.0 * float(np.median(erot)):+.0f} %: "
+                          "kameran kalibrointi tai videon kello on todennakoisesti vaarin, eivatka nopeudet ole luotettavia")
 
     def _kierre_valmis(self, an, h, n, lopuksi):
         """Kierteen tulostus, kun se on lopullinen (hog-hog-aika mitattu tai kaukopaan haku paattynyt); True kun asia on hoidettu."""
@@ -1716,6 +1735,7 @@ class Kirjaaja:
         rivi += [N(None if X_h is None else -X_h, 1), N(None if v_h is None else v_h / 100.0, 3)]
         rivi.append(N(None if r is None else r.get("p_lukitus"), 3))
         rivi += ["" if ku is None else ku["tila"], N(None if ku is None or ku["matka_ero"] is None else 100.0 * ku["matka_ero"], 1), varmuus or "", "" if s is None else int(s["irr_rajalla"])]
+        rivi += list(self.kalibrointi)
         return rivi
 
     def _kirjoita_csv(self, an):
@@ -2865,7 +2885,8 @@ def viive_varoitus(myohassa, tilasto, an, fps):
 
 
 def kalibrointitarkistus(video, kansio):
-    """Varoitus, jos kansion kalibrointi ja moodikuva eivat sovi videon kamera-asentoon (toinen peli / kentta / pystytys): seuranta toimisi huonosti ja paikat olisivat vinossa (tools/tarkista_kalibrointi.py)."""
+    """Varoitus, jos kansion kalibrointi ja moodikuva eivat sovi videon kamera-asentoon (toinen peli / kentta / pystytys): seuranta toimisi huonosti ja paikat olisivat vinossa (tools/tarkista_kalibrointi.py).
+    Palauttaa True, jos kansio ei sovi; None, jos tarkistus ei onnistunut."""
     try:
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools"))
         import tarkista_kalibrointi as tk
@@ -2877,6 +2898,7 @@ def kalibrointitarkistus(video, kansio):
     if sopimattomat:
         print(f"VAROITUS: kalibrointi (kansio {kansio}) ei sovi tahan videoon, tulokset ovat epatarkkoja: " + "; ".join(f"{p}: {t}" for p, t in sopimattomat)
               + f"\n  Kalibroi video: python tools/uusi_kalibrointi.py {video} --ulos <uusi kansio>  ja aja --kansio <uusi kansio>  (--ei-kalibrointitarkistusta ohittaa tarkistuksen)", flush=True)
+    return bool(sopimattomat)
 
 
 def asenna_sulkusignaali():
@@ -3034,6 +3056,7 @@ def main():
         cv2.setNumThreads(cv_saikeet)
         if cv_saikeet <= 1:
             ns.cpp_yksi_saie()                                 # C++-sovittimen oma OpenCV samoin (paaprosessin B-sovitus synkronisessa ajossa)
+    selitys = ""
     if a.kansio is None:
         a.kansio = "tulokset"
         if a.lahde and not a.ei_kalibrointitarkistusta:
@@ -3058,6 +3081,7 @@ def main():
                         print(kalibrointivaroitus(selitys, virta=True), flush=True)
                 elif live:
                     print("Huom: live-virralle kalibrointikansiota ei voi valita automaattisesti (vain --kalibrointi uusi kalibroi virrasta): kaytetaan kansiota tulokset (anna --kansio)", flush=True)
+                    selitys = kval.VARA_TUNNISTE
                 else:
                     uusi = a.kalibrointi == "uusi" and bool(a.youtube)
                     if not uusi:
@@ -3070,6 +3094,7 @@ def main():
                 raise
             except Exception as e:                      # noqa: BLE001
                 print(f"Huom: kalibrointikansion automaattinen valinta virrasta epaonnistui ({e!r}): kaytetaan kansiota tulokset (anna --kansio)", flush=True)
+                selitys = kval.VARA_TUNNISTE
             a.ei_kalibrointitarkistusta = True
     if not os.path.isdir(a.kansio):                    # ajettu muualta kuin projektin kansiosta, tai nimi on kayttajan kalibrointikansio (NETTI_KALIBROINNIT)
         lisa = kalibrointikansio_lisa()
@@ -3092,7 +3117,8 @@ def main():
     elif a.dekoodaus_saikeet <= 0:
         a.dekoodaus_saikeet = None                     # FFmpegin oma (loogiset ytimet)
     if a.lahde and not a.ei_kalibrointitarkistusta and not a.hiljaa:
-        kalibrointitarkistus(a.lahde, a.kansio)
+        if kalibrointitarkistus(a.lahde, a.kansio):
+            selitys = "kansio ei sovi videoon"
     # laskentaprosessit kayntiin ENNEN lahteen avaamista: spawn-prosessien kaynnistys kestaa 5-15 s eika virta saa odottaa
     an = ns.Analyysi(a.kansio, fps=30.0, saikeet=a.saikeet, tarkka=a.saikeet > 0, synkroninen=sim, fps_lahde=a.fps_lahde, kierre=not a.ei_kierretta)
     if not a.hiljaa:
@@ -3141,7 +3167,11 @@ def main():
         print(f"Kuva tulee {a.viive:.0f} s viiveella. " + ((f"Selainnakyma: http://<palvelin>:{naytto.portti}/ " if a.web_osoite != "127.0.0.1" else f"Selainnakyma: sisaportti {naytto.portti} (rinnakkaisajo: selaimessa palvelimen sivun valilehti) ") if a.web else "Ikkuna: 'q' tai ESC (tai ikkunan sulkeminen) lopettaa, 'f' vaihtaa kokoruudun. " if naytto else "")
               + (f"Tallennus: {a.ulos} ({kirjoittaja.nimi})" if kirjoittaja else "Ei tallennusta (lisaa --ulos)."), flush=True)
         print(f"Heittojen tiedot: {a.csv} (kivikohtaiset vakiot: {os.path.splitext(a.csv)[0]}_kivet.csv)" if a.csv else "Ei CSV-tallennusta (--ei-csv).", flush=True)
-    kirjaaja = Kirjaaja(a.csv, a.hiljaa, lahde.fps, a.tapahtumat, a.radat)
+    import kalibrointi_valinta as kval
+    k_laatu, k_huom = kval.laatu(a.kansio, selitys)
+    if not a.hiljaa:
+        print(f"Kalibroinnin laatu: {k_laatu}" + (f" ({k_huom})" if k_huom else "") + f", kansio {os.path.basename(os.path.normpath(a.kansio))}", flush=True)
+    kirjaaja = Kirjaaja(a.csv, a.hiljaa, lahde.fps, a.tapahtumat, a.radat, kalibrointi=(os.path.basename(os.path.normpath(a.kansio)), k_laatu))
     vahti = Jumivahti(lambda: an.yksilollisia + an.kopioita, a.jumivahti).kaynnista()      # hiljainen jumi (ei virhetta, ei etenemista) -> tila ja saikeiden pinot lokiin
     try:
         if sim:

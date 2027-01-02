@@ -60,6 +60,27 @@ def _lopeta(proc):
 AIKARAJA_TAUSTA = 0.75                                        # moodikuvan lisaruutuja (tyhjat hackit) luetaan enintaan tama osuus kalibrointivaiheen aikarajasta (loput kalibrointiin ja kirjoitukseen)
 
 
+def _paranna_heikkoa(komento, ulos, toinen, aikaraja_s, tulosta):
+    """Kalibrointi onnistui, mutta hog-viiva tai keskiviiva ei nakynyt alun moodikuvassa: kokeillaan moodikuvaa koko videon yli (kansioon toinen) ja otetaan se, jos siina viivoja puuttuu vahemman.
+    Palauttaa 0 (ensimmainen kalibrointi kelpaa joka tapauksessa)."""
+    import kalibrointi_valinta as kval
+    p1 = kval.puutteet(ulos)
+    if not p1:
+        return 0
+    tulosta(f"kalibroinnista puuttuu ({', '.join(p1)}): yritetaan moodikuvalla koko videon yli")
+    k = list(komento)
+    k[k.index("--ulos") + 1] = toinen
+    r = _aja(k + ["--koko-video", "40"], aikaraja_s, tulosta)
+    p2 = None if r else kval.puutteet(toinen)
+    if p2 is None or len(p2) >= len(p1):
+        tulosta("koko videon moodikuva ei ollut parempi: pidetaan ensimmainen kalibrointi")
+        return 0
+    for nimi in os.listdir(toinen):
+        shutil.copy2(os.path.join(toinen, nimi), os.path.join(ulos, nimi))
+    tulosta("kaytetaan koko videon moodikuvan kalibrointia" + (f" (puuttuu {', '.join(p2)})" if p2 else " (viivat loytyivat)"))
+    return 0
+
+
 def kalibroi_video(video, ulos, pohja=None, koko_video=0, tulosta=print, aikaraja_s=None, live=False):
     """Kalibroi video kansioon ulos (mallit kopioidaan pohjasta, oletus tulokset); palauttaa 0, jos onnistui ja tulos sopii videoon (tools/tarkista_kalibrointi.py). Sama kuin komentorivi.
     video: tiedosto tai virran osoite (YouTube-VOD: ruudut haetaan hakemalla virrasta); aikaraja_s: kunkin vaiheen (kalibrointi, varakalibrointi, tarkistus) enimmaisaika, None = ei rajaa.
@@ -91,6 +112,8 @@ def kalibroi_video(video, ulos, pohja=None, koko_video=0, tulosta=print, aikaraj
         if r and r != AIKARAJA_KOODI and not koko_video:       # videon alussa voi olla ihmisia viivoilla: moodikuva koko videon yli (aikarajaan keskeytynyt vaihe ei parane 40 haulla)
             tulosta("kalibrointi epaonnistui ensimmaisen 2 minuutin moodikuvalla, yritetaan moodikuvalla koko videon yli")
             r = _aja(komento + ["--koko-video", "40"], aikaraja_s, tulosta)
+        elif not r and not koko_video:
+            r = _paranna_heikkoa(komento, ulos, os.path.join(tmp, "toinen"), aikaraja_s, tulosta)
         if r:
             tulosta("kalibrointi epaonnistui (renkaita tai viivoja ei loytynyt moodikuvasta): katso kalibrointi_netti.py:n tuloste")
             return r
