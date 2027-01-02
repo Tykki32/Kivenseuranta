@@ -19,6 +19,7 @@ import kivimalli
 LEPO_VALI = 15                    # ruutua: pesan katselun vali
 LEPO_AIKARAJA_S = 45.0            # haku loppuu taman jalkeen seurannan katkeamisesta
 LEPO_KARTTA_CM = 4.0              # ehdokas on vanha kivi, jos se on taman sisalla ennen heittoa olleesta samanvarisesta kahvasta
+LEPO_VERKKO_CM = 10.0             # sama etsintaverkon kartalle (kiven B-paikka; verkon ja sovituksen ero)
 LEPO_N = 4                        # ehdokkaan havaintoja (katselukertoja) ...
 LEPO_PIDETTY_S = 3.0              # ... jotka kattavat vahintaan taman ajan (katselu LEPO_VALI ruudun valein: 3 s = 7 katselua; 4 perakkaista katselua kattaisi vain 1,5 s)
 LEPO_HAJONTA_CM = 2.5             # ... ja pysyvat taman sisalla mediaanipaikasta
@@ -69,9 +70,10 @@ class PesaKartta:
 class LepoHaku:
     """Yhden heiton lepopaikan haku (ks. moduulin kuvaus). viim = (f, X', Y', vX', vY') kiven viimeinen tunnettu paikka ja nopeus (cm / ruutu) seurannasta."""
 
-    def __init__(self, mittari, kartta, vari, ala_med, kartta_ennen, viim, f_alku, fps):
+    def __init__(self, mittari, kartta, vari, ala_med, kartta_ennen, viim, f_alku, fps, kivet_ennen=()):
         self.m, self.kartta, self.vari, self.ala_med = mittari, kartta, vari, ala_med
         self.ennen = list(kartta_ennen)
+        self.kivet_ennen = list(kivet_ennen)       # etsintaverkon loytamat kivet ennen heittoa (kiven paikka, ei kahvan): kahvan vari ei erota kaikkia
         self.viim = viim
         self.f_alku = int(f_alku)
         self.fps = float(fps)
@@ -144,6 +146,8 @@ class LepoHaku:
         if s is None or "virhe" in s:
             return None
         poik = float(np.hypot(s["X"] - X, s["Y"] - Y))
+        if any(np.hypot(s["X"] - q[0], s["Y"] - q[1]) <= LEPO_VERKKO_CM for q in self.kivet_ennen):
+            return None                                                 # vanha kivi
         if s.get("peitto", 1.0) >= LEPO_B_PEITTO and s["kelvolliset"] >= LEPO_B_KELV and s["rms"] <= LEPO_B_RMS and poik <= LEPO_B_POIK_CM:
             return float(s["X"]), float(s["Y"])
         return None

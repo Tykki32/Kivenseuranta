@@ -229,7 +229,7 @@ SAAP_VERKKO_RATA = (6, 0.6, 2.0)  # verkon rata hyvaksytaan ilman graniittitodis
                                   # ja erillinen kivi / ei kivi -verkko antaa radan kuville vahintaan taman luvun
 VERKKO_B = (0.6, 8.0, 0.2, 0.7)   # etsintaverkon loyto todistaa kiven, kun graniittiosuus ei riita: p vahintaan; B-sovitus kelpaa paikaksi, jos se on enintaan nain kaukana (cm) ja jaannos enintaan tama;
                                   # muuten paikka on verkon oma (tarkkuus muutama cm), jos p on vahintaan viimeinen luku
-KAUKO_VERKKO_AUKKO = 6            # kaukopaan seuranta: kun B-paikkaa ei ole ollut nain moneen ruutuun, kivi etsitaan verkolla ...
+KAUKO_VERKKO_AUKKO = 15           # kaukopaan seuranta: kun B-paikkaa ei ole ollut nain moneen ruutuun (lyhyemmassa aukossa B on vain myohassa), kivi etsitaan verkolla ...
 KAUKO_VERKKO_VALI = 3             # ... joka n:s ruutu, ja loydetty paikka on tarkan sovituksen (B) alkuarvo
 KAUKO_VERKKO_P = 0.4
 SAAP_KAHVA_CM = 6.0              # kahvan blobin keskipiste enintaan taman kaukana radan pisteesta
@@ -1726,6 +1726,7 @@ class Saapuminen:
         self._n_g = 0
         self.radat_v = []                                 # etsintaverkon radat (kivi yksittaisesta kuvasta: toimii myos, kun harjaajat peittavat osan kivesta)
         self.verkko = analyysi.etsija(self.puoli, True) if analyysi.tarkka else None
+        self.karttat_v = []                               # [(ruutu, [(X', Y')])]: verkon loytamat saman varin kivet koko puoliskolta ennen heittoa
         heitto.saapuminen = "haku"
 
     def _maski(self, roi):
@@ -1804,6 +1805,8 @@ class Saapuminen:
         if f - self._kartta_f >= SAAP_KARTTA_VALI:
             self._kartta_f = f
             self._kartoita(f, ruutu)
+            if self.verkko is not None:                   # samat kivet verkolla: kahvan vari ei aina erotu (pelaajan takana), ja seuranta voisi hypata paikallaan olleeseen kiveen
+                self.karttat_v = (self.karttat_v + [(f, [(X, Y) for X, Y, p, vari in self.an.etsija(self.puoli, False).etsi(ruutu, KAUKO_VERKKO_P) if vari == h.vari])])[-8:]
         uudet = []
         for u, v, ala, bb in self._blobit(ruutu):
             if not (0.35 <= bb[2] / max(bb[3], 1) <= 2.8):
@@ -1928,7 +1931,9 @@ class Saapuminen:
         if f_yl is not None:
             h.hog2_f = f_yl
             self.an._paivita_kierre(h)
-        self.an.kaukoseurannat.append(KaukoSeuranta(self.an, h, r, self.kartta_ennen(r[0][0])))
+        k = KaukoSeuranta(self.an, h, r, self.kartta_ennen(r[0][0]))
+        k.kartta_v = k.heitto.paikallaan = [q for fs, pos in self.karttat_v if fs <= r[0][0] - 20 for q in pos]
+        self.an.kaukoseurannat.append(k)
 
     def _ylitys(self, r):
         """Radan sovitus Y'(ruutu) = c0 f + c1 hog-viivan ymparilta (+-1,3 m; kiihtyvyys ei vaikuta): ylitysruutu (hog-viivan keskiviiva) tai None, jos rata ei kelpaa tai kivi ei ole
@@ -2026,6 +2031,7 @@ class KaukoSeuranta(_Seuranta):
         self.vari = heitto.vari
         self.heitto = rata.heitto
         self.heitto.lepo = np.array(rata[-1][1:3], float)
+        self.kartta_v = []                                # verkon loytamat kivet ennen heittoa (Saapuminen.karttat_v)
         self.kartta = list(kartta)                        # paikallaan olevat saman varin kahvat ennen heittoa: ei seurata (loppuu tormayksessa)
         self.ala_norm = [heitto.ala_med] if heitto.ala_med else []
         self._ennuste_luotettava = False
@@ -2040,11 +2046,20 @@ class KaukoSeuranta(_Seuranta):
         self.n_verkko = 0                                 # verkon antamien alkuarvojen maara
         analyysi.tapahtumat.append(("kauko_alku", heitto.tunnus, rata[-1][0], f"{self.puoli} {heitto.vari}" + (f" ({rata.lahde})" if getattr(rata, "lahde", "kahva") != "kahva" else "")))
 
+    def _ulottuu(self, X, Y, aukko):
+        """Kivi ei kiihdy: aukon aikana se ehtii viimeisesta todetusta paikasta enintaan nopeutensa verran (pysahtynytta kivea ei seurata, kun se siirretaan pois)."""
+        B = [(m.f, np.array(m.paikka(), float)) for m in self.heitto.naytteet[-400:] if m.kivi()]
+        B = [q for q in B if B[-1][0] - q[0] <= 1.5 * self.an.fps][-8:]
+        if len(B) < 3 or B[-1][0] - B[0][0] < 6:
+            return True
+        (f0, p0), (f1, p1) = B[0], B[-1]
+        return float(np.hypot(X - p1[0], Y - p1[1])) <= 35.0 + 1.5 * float(np.hypot(*(p1 - p0))) / (f1 - f0) * aukko
+
     def _verkko_paikka(self, ruutu, Xp, Yp, aukko):
         """Hukassa oleva kivi etsintaverkolla ennusteen ymparilta: (X, Y, p) tai None. Ennen heittoa paikallaan olleita kivia ei oteta, eika kivi palaa taaksepain."""
-        paras, d_paras = None, min(35.0 + 3.0 * aukko, 220.0)
+        paras, d_paras = None, min(35.0 + 6.0 * aukko, 220.0)
         for X, Y, p, vari in self.verkko.etsi(ruutu, KAUKO_VERKKO_P, (Xp, Yp)):
-            if vari != self.vari or any(np.hypot(X - q[0], Y - q[1]) <= 12.0 for q in self.kartta) or Y > float(self.heitto.lepo[1]) + 25.0:
+            if vari != self.vari or any(np.hypot(X - q[0], Y - q[1]) <= 12.0 for q in self.kartta + self.kartta_v) or Y > float(self.heitto.lepo[1]) + 25.0 or not self._ulottuu(X, Y, aukko):
                 continue
             d = float(np.hypot(X - Xp, Y - Yp)) - 40.0 * p
             if d < d_paras:
@@ -2105,6 +2120,12 @@ class KaukoSeuranta(_Seuranta):
         f_paikka_ed = max([m.f for m in kh.naytteet[-240:] if m.kivi()] or [self.f_alku])
         portti = min(14.0 + 0.5 * self._nopeus_ruutu() + KAUKO_PORTTI_KASVU_CM * max(f - f_paikka_ed - 2, 0), KAUKO_PORTTI_MAX_CM)      # piilossa oleva kivi: hakuportti kasvaa
         a = self._vari_a(ruutu, (Xp, Yp), portti, ohita=self.kartta)
+        if a is not None and self.verkko is not None and f - f_paikka_ed >= KAUKO_VERKKO_AUKKO and not self._ulottuu(a[0], a[1], f - f_paikka_ed):
+            a = None
+        if a is not None and self.kartta_v:                                   # kahva kuuluu viereiselle kivelle, joka oli paikallaan jo ennen heittoa (etsintaverkon kartta)
+            qa = np.array(a[:2], float) + self._offset_b()
+            if any(np.hypot(qa[0] - q[0], qa[1] - q[1]) <= 12.0 and np.hypot(Xp - q[0], Yp - q[1]) > 20.0 for q in self.kartta_v):
+                a = None
         n = Naytteet(f)
         a_kelpaa = a is not None
         if a is not None and (f - f_paikka_ed) > KAUKO_A_LUOTTO_RUUTUA:
@@ -2132,13 +2153,13 @@ class KaukoSeuranta(_Seuranta):
             esi = None
         kh.naytteet.append(n)
         v = self._nopeus_ruutu()
+        vali = KAUKO_B_LIIKKUU_RUUTUA if v > 1.0 else (KAUKO_B_HIDAS_RUUTUA if v > 0.1 else KAUKO_B_LEPO_RUUTUA)
         ev = None
-        if self.verkko is not None and f - f_paikka_ed >= KAUKO_VERKKO_AUKKO and self.n_ruutu % KAUKO_VERKKO_VALI == 0:
+        if self.verkko is not None and f - f_paikka_ed >= KAUKO_VERKKO_AUKKO and self.n_ruutu % KAUKO_VERKKO_VALI == 0 and (vali == 1 or self.n_ruutu % vali != 0):
             ev = self._verkko_paikka(ruutu, Xp, Yp, f - f_paikka_ed)
         if ev is not None:                                # kivi nakyy muualla kuin ennuste: tarkka sovitus siita
             self.n_verkko += 1
             self.an.pyyda_b(self, kh, n, ruutu, ev[0], ev[1], laaja=True, verkko=ev)
-        vali = KAUKO_B_LIIKKUU_RUUTUA if v > 1.0 else (KAUKO_B_HIDAS_RUUTUA if v > 0.1 else KAUKO_B_LEPO_RUUTUA)
         if self.n_ruutu % vali == 0 and ev is None:
             self.an.pyyda_b(self, kh, n, ruutu, X0, Y0, (Xp, Yp) if luotettava else None, laaja=v > 1.0, esi=esi)
         if KAUKO_KIERTO_Y_MIN_CM <= Y0 <= (KIERTO_Y_MAX_VERKKO_CM if kierreverkko.kaytossa() else KAUKO_KIERTO_Y_MAX_CM) and len(kh.kierto_kehykset) < KAUKO_KIERTO_MAX_RUUTUJA and (a is not None or luotettava):
@@ -2157,15 +2178,18 @@ class KaukoSeuranta(_Seuranta):
         """Kivi on pysahtynyt: viimeiset 4 B-paikkaa (enintaan 3 s vanhoja) ovat KAUKO_PYS_CM:n sisalla ja kattavat vahintaan KAUKO_PYS_S, ja kivi on liikkunut seurannan alusta yli 50 cm.
         (Hitaalla kivella B tulee harvemmin, joten ikkuna maaraytyy paikkojen lukumaaran mukaan.)"""
         kh = self.heitto
-        pts = []
+        pts, verkolla = [], False
         for m in reversed(kh.naytteet):
             if f - m.f > 3.0 * self.an.fps:
                 break
             if m.kivi():
                 pts.append((m.f, np.array(m.paikka(), float)))
-                if len(pts) >= 4:
+                verkolla = verkolla or m.verkko is not None
+                if len(pts) >= 4 and (not verkolla or pts[0][0] - pts[-1][0] >= KAUKO_PYS_S * self.an.fps):      # verkon loydot tulevat tiheammin: ikkunaa jatketaan, kunnes se on tarpeeksi pitka
                     break
         if len(pts) < 4 or pts[0][0] - pts[-1][0] < KAUKO_PYS_S * self.an.fps:
+            return False
+        if len(pts) > 4 and self._nopeus_ruutu() > 0.1:       # pidennetty ikkuna: kivi viela hidastuu (B-paikkojen harvempi vali kertoo saman ilman verkkoa)
             return False
         P = np.array([p[1] for p in pts])
         if float(max(np.ptp(P[:, 0]), np.ptp(P[:, 1]))) > KAUKO_PYS_CM:
@@ -2739,6 +2763,8 @@ class Analyysi:
         renkaat: kelvollisia pikseleita vain muutama prosentti, mutta paikka on silti paljon tarkempi kuin A)."""
         naytteet.odottaa = False
         self._liita_sovitus(heitto, naytteet, s, alku)
+        if naytteet.kivi() and any(np.hypot(naytteet.paikka()[0] - q[0], naytteet.paikka()[1] - q[1]) <= 12.0 and np.hypot(alku[0] - q[0], alku[1] - q[1]) > 20.0 for q in getattr(heitto, "paikallaan", ())):
+            naytteet.B = naytteet.Bs = None                                    # sovitus liukui viereiseen kiveen, joka oli paikallaan jo ennen heittoa (etsintaverkon kartta)
         if naytteet.verkko is not None and not naytteet.kivi():                # graniittia ei nay tarpeeksi, mutta etsintaverkko tunnistaa kiven
             X, Y, p = naytteet.verkko
             if p < VERKKO_B[0]:
@@ -3316,7 +3342,7 @@ class Analyysi:
         kartta = self._lepo_kartat.get(ks.puoli)
         if kartta is None:
             kartta = self._lepo_kartat[ks.puoli] = lepo_haku.PesaKartta(ks.m)
-        haku = lepo_haku.LepoHaku(ks.m, kartta, h.vari, h.ala_med, ks.kartta, (float(F[-1]), float(P[-1][0]), float(P[-1][1]), float(v[0]), float(v[1])), self.viim_f if self.viim_f is not None else float(F[-1]), self.fps)
+        haku = lepo_haku.LepoHaku(ks.m, kartta, h.vari, h.ala_med, ks.kartta, (float(F[-1]), float(P[-1][0]), float(P[-1][1]), float(v[0]), float(v[1])), self.viim_f if self.viim_f is not None else float(F[-1]), self.fps, kivet_ennen=ks.kartta_v)
         self.lepohaut.append((h, haku))
 
     def _lepo_valmis(self, h, haku):
