@@ -169,6 +169,23 @@ def testaa_poikkeava_ulos():
     tarkista("epavarma: aika kirjataan, vertailunopeus on tyhja", e["kierre_mitattu"] == 1 and e["nopeus_hog2_m_s"] == "" and e["nopeus_hog2_cm_s"] != "")
 
 
+def testaa_lepo_varmuus():
+    print("lepopaikan varmuus: seuranta ja pesan kartta")
+    kirj = nl.Kirjaaja(None, hiljaa=True, fps=FPS)
+    pys = dict(tila="pysahtyi", X_pys=-50.0, Y_pys=30.0, f_pys=4000.0)
+    for nimi, kauko, odotus in (("sama paikka", dict(pys, lepo_kartta=dict(X=-47.0, Y=35.0, ero_cm=6.0, ehdokkaita=1)), "vahvistettu"), ("eri paikka", dict(pys, lepo_kartta=dict(X=-47.0, Y=60.0, ero_cm=30.0, ehdokkaita=1)), "ristiriita"),
+                                ("kartta ei loytanyt", dict(pys, lepo_kartta=dict(ei_loytynyt=True, ehdokkaita=0)), "vahvistamaton"), ("karttaa ei tutkittu", dict(pys), "tarkistamatta"),
+                                ("vain kartasta", dict(tila="hukassa", X_pys=0.0, Y_pys=200.0, f_pys=4000.0, lepo_kartta=dict(X=-47.0, Y=35.0, ero_cm=170.0, ehdokkaita=1)), "vahvistamaton"),
+                                ("ei mistaan", dict(tila="hukassa", X_pys=0.0, Y_pys=200.0, f_pys=4000.0, lepo_kartta=dict(epaselva=True, ehdokkaita=2)), None),
+                                ("vain ehdotelma verkosta, ei hog-ylitysta", dict(tila="hukassa", X_pys=None, Y_pys=None, f_pys=None, lepo_kartta=dict(X=1.0, Y=2.0, ero_cm=0.0, ehdokkaita=1)), "vahvistamaton")):
+        h = heitto(1, 100.0, 2.0)
+        h.f_alku = 95 * FPS
+        h.kauko = dict(dict(f_hog2=None, hog2_lahde=None, v_hog_cm_s=None, X_hog2=None, tormays=None, f_ulos=None), **kauko)
+        h.vakiot = dict(ok=True, A=0.008, kappa=3.0, kappa_ok=True, rms_y_cm=2.0, rms_x_cm=2.0, irr_tarkistus=dict(epailyttava=True, matka_ero_m=3.0, A_matka=0.01, sivu_ero_cm=10.0))
+        r = dict(zip(kirj.OTSIKKO, kirj._rivi(1, h, dict(f_stop=None, aika_s=None, joukkue_yht_s=0.0), dict(paa=1, heitto_paassa=1))))
+        tarkista(f"{nimi}: {odotus}", ns.lepo_varmuus(h) == odotus and r["lepo_varmuus"] == (odotus or "") and (r["irr_tarkistus"] == "") == (odotus == "ristiriita"))
+
+
 def rata(v2, stop=None, alku=1.4, a0=0.07, p=0.2):
     """Kiven rata kaukopaan hog-viivan ymparilla: (t, Y cm, v); viivan ylitys t = 0. stop: kivi pysahtyy seinaan tormaten nain monta metria viivan jalkeen."""
     dt = 1 / FPS / 10
@@ -224,7 +241,7 @@ def testaa_hog_ylitys():
 
 
 def main():
-    for t in (testaa_omistaja, testaa_poltettu, testaa_poikkeava_ulos, testaa_hog_ylitys):
+    for t in (testaa_omistaja, testaa_poltettu, testaa_poikkeava_ulos, testaa_lepo_varmuus, testaa_hog_ylitys):
         t()
     print("\nVIRHEITA: " + ", ".join(VIRHEITA) if VIRHEITA else "\nkaikki ok")
     return 1 if VIRHEITA else 0

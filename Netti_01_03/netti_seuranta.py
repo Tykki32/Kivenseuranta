@@ -2424,6 +2424,30 @@ def hog_hog_mitattu(h, fps, T_malli=None):
     return float(T) if T >= hog_hog_rajat(h)[0] else None
 
 
+LEPO_VAHVISTUS_CM = 10.0         # seurannan pysahtymispaikka ja pesan kartasta loydetty kivi ovat sama paikka: 2217 vertailusta 91 % on taman sisalla (mediaani 2 cm), loput jakautuvat tasaisesti metreihin asti
+
+
+def lepo_varmuus(h):
+    """Kuinka varma heiton lepopaikka on. Seuranta (KaukoSeuranta) ja pesan kartta (lepo_haku) mittaavat sen toisistaan riippumatta:
+    "vahvistettu"     molemmat antavat saman paikan (LEPO_VAHVISTUS_CM)
+    "ristiriita"      ne antavat eri paikan: toinen niista on vaara (kirjattu paikka on seurannan; kartan paikka on omissa sarakkeissaan)
+    "vahvistamaton"   paikka on vain toisesta (seuranta nakyi loppuun, mutta kartta ei loytanyt kivea, tai seuranta hukkasi kiven ja paikka on kartasta)
+    "tarkistamatta"   karttaa ei ole (viela) tutkittu
+    None, jos lepopaikkaa ei ole."""
+    k = getattr(h, "kauko", None)
+    if k is None or "virhe" in k:
+        return None
+    lk = k.get("lepo_kartta")
+    kartta = lk is not None and "X" in lk
+    if k.get("tila") != "pysahtyi" or k.get("X_pys") is None:
+        return "vahvistamaton" if kartta else None
+    if lk is None:
+        return "tarkistamatta"
+    if not kartta:
+        return "vahvistamaton"
+    return "vahvistettu" if float(np.hypot(lk["X"] - k["X_pys"], lk["Y"] - k["Y_pys"])) <= LEPO_VAHVISTUS_CM else "ristiriita"
+
+
 def kaukokaarto(h):
     """Kaarto kaukopaassa: (kiertosuunta, sivuero_cm). sivuero = lepopaikan X - irroitussuoran X lepopaikan kohdalla (heittajan koordinaatisto, + = heittajan oikealle); myotapaivaan pyoriva
     kivi kaartaa oikealle. Suunta (+1 vastapaivaan, -1 myotapaivaan) vain, kun kivi pysahtyi tormaamatta ja |sivuero| >= KAARTO_KAUKO_CM, muuten 0 (sivuero silti, jos se voitiin laskea)."""

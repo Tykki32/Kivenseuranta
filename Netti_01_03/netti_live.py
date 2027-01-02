@@ -1381,7 +1381,10 @@ class Kirjaaja:
                # kiven matka hog-viivalta hog-viivalle (netti_seuranta.heiton_kulku): normaali | poikkeava (kivi pysahtyi matkalle tai poltettiin ja se siirrettiin perille: hog2_s ja nopeus_hog2_cm_s ovat oikeita
                # havaintoja, mutta eivat kerro heitosta; hog-hog-aika, kierrokset ja vakiot tyhjia) | epavarma (nopeus kaukopaan viivalla mitattu liian pieneksi) | tyhja = ylitysta ei mitattu. matka_ero_pros: nopeuksista
                # ja ajasta laskettu viivojen vali verrattuna oikeaan (21,82 m)
-               "kulku", "matka_ero_pros"]
+               "kulku", "matka_ero_pros",
+               # lepopaikan varmuus (netti_seuranta.lepo_varmuus): vahvistettu (seuranta ja pesan kartta samassa paikassa) | ristiriita (eri paikassa: toinen on vaara, irroituksen tarkistus pysahtymismatkasta tyhja) |
+               # vahvistamaton (paikka vain toisesta) | tarkistamatta (karttaa ei tutkittu) | tyhja = lepopaikkaa ei ole
+               "lepo_varmuus"]
     OTSIKKO_KIVET = ["vari", "kivi_nro", "heittoja", "A_mediaani", "A_hajonta", "kappa_heittoja", "kappa_mediaani", "kappa_hajonta", "heitot"]
 
     def __init__(self, csv_polku=None, hiljaa=False, fps=30.0, tapahtumat=False, radat_polku=None):
@@ -1445,7 +1448,7 @@ class Kirjaaja:
                 n = list(an.heitot).index(h) + 1
                 if "X" in lk and h.kauko["tila"] == "pysahtyi":
                     ero = float(np.hypot(lk["X"] - h.kauko["X_pys"], lk["Y"] - h.kauko["Y_pys"]))
-                    if ero > 10.0:
+                    if ns.lepo_varmuus(h) == "ristiriita":
                         self._tulosta(f"          heitto {n} kaukopaa: seurannan lepopaikka (X' {h.kauko['X_pys']:.0f}, Y' {h.kauko['Y_pys']:.0f}) poikkeaa pesan kartasta loydetysta (X' {lk['X']:.0f}, Y' {lk['Y']:.0f}) {ero:.0f} cm")
                 elif "X" in lk:
                     self._tulosta(f"          heitto {n} kaukopaa: kivi hukattiin, lepopaikka loytyi pesan kartasta: X' {lk['X']:.0f}, Y' {lk['Y']:.0f} cm ({lk['ero_cm']:.0f} cm viimeisesta tunnetusta paikasta; pysahtymishetkea ei tiedeta)")
@@ -1675,7 +1678,8 @@ class Kirjaaja:
             rivi += [""] * 8
         rivi += [N(None if kt["f_stop"] is None else kt["f_stop"] / fps), N(kt["aika_s"], 1), N(kt["joukkue_yht_s"], 1)]
         tk = (vk or {}).get("irr_tarkistus") if vk is not None else None
-        if tk is not None and "virhe" not in tk:
+        varmuus = ns.lepo_varmuus(h)
+        if tk is not None and "virhe" not in tk and varmuus != "ristiriita":          # pysahtymismatka lasketaan lepopaikasta
             teksti = "epailyttava" if tk["epailyttava"] else "ok"
             rivi += [N(None if v is None else v.get("nopeus_hog1"), 3), N(None if v is None else v.get("suunta_hog1_deg"), 3), N(tk["matka_ero_m"], 2), N(tk["A_matka"], 5), N(tk.get("sivu_ero_cm"), 0), teksti]
         else:
@@ -1707,7 +1711,7 @@ class Kirjaaja:
         v_h = k["v_hog_cm_s"] if k is not None and k.get("hog2_lahde") == "B-rata" and k.get("v_hog_cm_s") and (ku is None or ku["tila"] == "normaali") else None
         rivi += [N(None if X_h is None else -X_h, 1), N(None if v_h is None else v_h / 100.0, 3)]
         rivi.append(N(None if r is None else r.get("p_lukitus"), 3))
-        rivi += ["" if ku is None else ku["tila"], N(None if ku is None or ku["matka_ero"] is None else 100.0 * ku["matka_ero"], 1)]
+        rivi += ["" if ku is None else ku["tila"], N(None if ku is None or ku["matka_ero"] is None else 100.0 * ku["matka_ero"], 1), varmuus or ""]
         return rivi
 
     def _kirjoita_csv(self, an):
