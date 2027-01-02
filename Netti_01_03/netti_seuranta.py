@@ -227,6 +227,9 @@ SAAP_VERKKO_Y_CM = (0.0, 1100.0)  # verkon hakualue: kivi kelpaa viela pesan ede
 SAAP_VERKKO_P = 0.35              # verkon ehdokkaan pienin todennakoisyys; ehdokkaan varin on oltava heiton kiven vari
 SAAP_VERKKO_RATA = (6, 0.6, 2.0)  # verkon rata hyvaksytaan ilman graniittitodistetta (runko varjossa tai harjaajien takana), kun pisteita on vahintaan nain monta, todennakoisyyden mediaani on vahintaan tama
                                   # ja erillinen kivi / ei kivi -verkko antaa radan kuville vahintaan taman luvun
+PIENI_B = (0.9, 0.35, 0.6, 5.0, 0.3) # pieni tarkistusverkko: varmuus vahintaan; tarkka sovitus on luotettava, kun kelvollisia pikseleita ja graniittipeittoa on vahintaan nain paljon. Epavarman sovituksen
+                                  # paikka korvataan verkon paikalla, kun ne eroavat yli taman (cm): pesan punaisella ja sinisella sovitus voi olla 10 cm pielessa.
+                                  # Ilman kelvollista sovitusta verkon paikka kelpaa, kun graniittia nakyy vahintaan viimeisen luvun verran tai myos etsintaverkko loysi kiven
 VERKKO_B = (0.6, 8.0, 0.2, 0.7)   # etsintaverkon loyto todistaa kiven, kun graniittiosuus ei riita: p vahintaan; B-sovitus kelpaa paikaksi, jos se on enintaan nain kaukana (cm) ja jaannos enintaan tama;
                                   # muuten paikka on verkon oma (tarkkuus muutama cm), jos p on vahintaan viimeinen luku
 KAUKO_VERKKO_AUKKO = 15           # kaukopaan seuranta: kun B-paikkaa ei ole ollut nain moneen ruutuun (lyhyemmassa aukossa B on vain myohassa), kivi etsitaan verkolla ...
@@ -851,7 +854,7 @@ def tviiva_ruutu(pts, Y_raja=KELLO_TVIIVA_Y_CM, ikkuna=KELLO_TVIIVA_IKKUNA_CM):
 
 class Naytteet:
     """Yksi yksilollinen ruutu: A (kahvan sentroidi) ja B (tarkka sovitus), maakoordinaatit cm."""
-    __slots__ = ("f", "A", "ala", "B", "Bs", "Bk", "rms", "kelv", "peitto", "odottaa", "poik", "lepo", "verkko")
+    __slots__ = ("f", "A", "ala", "B", "Bs", "Bk", "rms", "kelv", "peitto", "odottaa", "poik", "lepo", "verkko", "pieni")
 
     def __init__(self, f, A=None, ala=0):
         self.f, self.A, self.ala = f, A, ala
@@ -860,6 +863,7 @@ class Naytteet:
         self.poik = None                       # B:n etaisyys alkuarvosta (A / ennuste), cm
         self.lepo = False                      # levossa viritetylle kahvalle pyydetty B (tiukempi kiven hyvaksynta: B_LEPO_POIK_CM)
         self.verkko = None                     # etsintaverkon loyto (X, Y, p), jos B pyydettiin siita
+        self.pieni = None                      # pienen tarkistusverkon (X, Y, p) samasta kohdasta (kaukopaan seuranta)
 
     def paikka(self):
         """Paras tunnettu paikka: B, muuten pehmea B (kelvollisia >= SOFT_KELV), muuten A."""
@@ -2500,6 +2504,7 @@ class Analyysi:
         self.laske_kierre = bool(kierre) and self.tarkka
         self.M = {p: Mittari(kansio, p) for p in paat}
         self._haut = {}                                 # graniittihaku (kivi_haku) per puolisko, luodaan ensimmaisella kaytolla
+        self._tarkistajat = {}                          # pieni tarkistusverkko (etsintaverkko.Tarkistaja) per puolisko
         self._etsijat = {}                              # etsintaverkko (etsintaverkko.Etsija) per (puolisko, hakualue)
         self._haut_k = {}                               # ... ja hack-alueelle
         self.pool = self.est_pool = self.kierto_pool = self.kauko_pool = None
@@ -2617,8 +2622,17 @@ class Analyysi:
             return None
         k = (puoli, bool(saapuminen))
         if k not in self._etsijat:
-            self._etsijat[k] = etsintaverkko.Etsija(self.M[puoli], (-215.0, 215.0), SAAP_VERKKO_Y_CM) if saapuminen else etsintaverkko.Etsija(self.M[puoli])
+            t = self.tarkistaja(puoli)
+            self._etsijat[k] = etsintaverkko.Etsija(self.M[puoli], (-215.0, 215.0), SAAP_VERKKO_Y_CM, tarkistaja=t) if saapuminen else etsintaverkko.Etsija(self.M[puoli], tarkistaja=t)
         return self._etsijat[k]
+
+    def tarkistaja(self, puoli):
+        """Pieni tarkistusverkko puoliskolle (valimuistissa) tai None, jos se ei ole kaytossa."""
+        if not etsintaverkko.tarkistus_kaytossa():
+            return None
+        if puoli not in self._tarkistajat:
+            self._tarkistajat[puoli] = etsintaverkko.Tarkistaja(self.M[puoli])
+        return self._tarkistajat[puoli]
 
     def graniittihaku_hack(self, puoli):
         """Hack-alueen graniittihaku (valimuistissa): kivi levossa rungosta (viritys)."""
@@ -2750,6 +2764,11 @@ class Analyysi:
             return
         naytteet.odottaa = True
         naytteet.verkko = verkko
+        if isinstance(hp, KaukoSeuranta):
+            t = self.tarkistaja(hp.puoli)
+            if t is not None:
+                p, Xt, Yt = t.tarkista(ruutu, X0, Y0)
+                naytteet.pieni = (Xt, Yt, p)
         alku = (X0, Y0) if ennuste is None else (X0, Y0, float(ennuste[0]), float(ennuste[1]))
         if self.pool is not None:
             fut = self.pool.submit(tyo_b, (id(naytteet), hp.puoli, v[0], v[1], v[2], X0, Y0, laaja, esi))
@@ -2765,6 +2784,13 @@ class Analyysi:
         self._liita_sovitus(heitto, naytteet, s, alku)
         if naytteet.kivi() and any(np.hypot(naytteet.paikka()[0] - q[0], naytteet.paikka()[1] - q[1]) <= 12.0 and np.hypot(alku[0] - q[0], alku[1] - q[1]) > 20.0 for q in getattr(heitto, "paikallaan", ())):
             naytteet.B = naytteet.Bs = None                                    # sovitus liukui viereiseen kiveen, joka oli paikallaan jo ennen heittoa (etsintaverkon kartta)
+        if naytteet.pieni is not None and naytteet.pieni[2] >= PIENI_B[0]:
+            X, Y, p = naytteet.pieni
+            vahva = naytteet.kivi() and (naytteet.kelv or 0.0) >= PIENI_B[1] and (naytteet.peitto or 0.0) >= PIENI_B[2]
+            vanha = any(np.hypot(X - q[0], Y - q[1]) <= 12.0 and np.hypot(alku[0] - q[0], alku[1] - q[1]) > 20.0 for q in getattr(heitto, "paikallaan", ()))
+            if not vahva and not vanha and (np.hypot(naytteet.paikka()[0] - X, naytteet.paikka()[1] - Y) > PIENI_B[3] if naytteet.kivi() else ((naytteet.peitto or 0.0) >= PIENI_B[4] or naytteet.verkko is not None) and min(np.hypot(X - alku[0], Y - alku[1]), np.hypot(X - alku[-2], Y - alku[-1])) <= B_MAX_POIKKEAMA_CM):
+                heitto.b_laskuri += not naytteet.kivi()
+                naytteet.B, naytteet.Bs = None, (X, Y)                         # epavarma sovitus (varilliset renkaat, osin peitossa): paikka pienelta verkolta
         if naytteet.verkko is not None and not naytteet.kivi():                # graniittia ei nay tarpeeksi, mutta etsintaverkko tunnistaa kiven
             X, Y, p = naytteet.verkko
             if p < VERKKO_B[0]:

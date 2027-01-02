@@ -90,11 +90,11 @@ class Alue:
 class Etsija:
     """Kiven etsintä ruudusta verkolla: etsi(ruutu) -> [(X, Y, p, väri)] maakoordinaateissa (cm), varmin ensin. Yksi olio vain yhteen säikeeseen."""
 
-    def __init__(self, mittari, X=None, Y=None, painot=PAINOT):
-        self.alue = Alue(mittari, X, Y); self.ok = self.alue.sallittu(); self.net = cv2.dnn.readNetFromONNX(painot)
+    def __init__(self, mittari, X=None, Y=None, painot=PAINOT, tarkistaja=None):
+        self.alue = Alue(mittari, X, Y); self.ok = self.alue.sallittu(); self.net = cv2.dnn.readNetFromONNX(painot); self.tarkistaja = tarkistaja
 
     def etsi(self, ruutu, raja=RAJA, keski=None, koko=(160, 160)):
-        """keski = (X, Y): tutkitaan vain koko-kokoinen (harvennettua px) ikkuna sen ympäriltä."""
+        """keski = (X, Y): tutkitaan vain koko-kokoinen (harvennettua px) ikkuna sen ympäriltä. Pieni verkko (tarkistaja) hylkää ehdotukset, jotka eivät ole kiviä, ja tarkentaa paikan."""
         a = self.alue; H, W = a.koko; x0 = y0 = 0; h, w = H, W
         if keski is not None:
             h, w = min(koko[0], H), min(koko[1], W); x, y = a.ruudukkoon(*keski); x0, y0 = (int(min(max(round(float(q)) - n // 2, 0), N - n)) // ASKEL * ASKEL for q, n, N in ((x[0], w, W), (y[0], h, H)))
@@ -102,5 +102,48 @@ class Etsija:
         for x, y, p, c in pura(self.net.forward()[0], raja):
             x, y = x + x0, y + y0
             if self.ok[min(max(int(round(y)), 0), H - 1), min(max(int(round(x)), 0), W - 1)]:
-                out.append((*a.maahan(x, y), p, VARIT[c]))
+                X, Y = a.maahan(x, y)
+                if self.tarkistaja is not None:
+                    p2, X2, Y2 = self.tarkistaja.tarkista(ruutu, X, Y)
+                    if p2 < RAJA_PIENI or any(np.hypot(X2 - q[0], Y2 - q[1]) < 8.0 for q in out):
+                        continue
+                    X, Y, p = X2, Y2, 0.5 * (p + p2)
+                out.append((X, Y, p, VARIT[c]))
         return out
+
+
+IKKUNA = 72                              # pienen verkon ikkuna (px, täysi tarkkuus); verkko tuntee kiven, jonka piste on enintään 18 px ikkunan keskeltä
+RAJA_PIENI = 0.3                         # etsintäverkon ehdotus hylätään, kun pienen verkon todennäköisyys on alle tämän
+PAINOT_PIENI = os.environ.get("NETTI_TARKISTUSVERKKO_PAINOT") or os.path.join(_KANSIO, "kivitarkistus.onnx")
+
+
+def tarkistus_kaytossa():
+    """Pieni tarkistusverkko käytössä: etsintäverkko on käytössä, ja myös pienen verkon painot ovat kansiossa."""
+    return kaytossa() and os.path.exists(PAINOT_PIENI)
+
+
+class Tarkistaja:
+    """Pieni verkko katsoo täystarkkaa 72 x 72 px ikkunaa: onko siinä kivi, ja missä kohdassa. Etsintäverkon ehdotus (esim. pelaajan pää) hylätään, ja kiven paikka saadaan myös silloin, kun tarkka sovitus
+    jää epävarmaksi pesän värillisillä renkailla tai kivi on osin peitossa. Yksi olio vain yhteen säikeeseen."""
+
+    def __init__(self, mittari, painot=PAINOT_PIENI):
+        self.m = mittari; self.net = cv2.dnn.readNetFromONNX(painot)
+
+    def _aja(self, ruutu, P):
+        k = self.m.kuvain; q = [(int(round(u)) - IKKUNA // 2, int(round(v)) - IKKUNA // 2) for u, v in P]; X = []
+        for x0, y0 in q:
+            jx, jy = np.clip(np.arange(x0, x0 + IKKUNA), 0, k.w - 1), np.clip(np.arange(y0, y0 + IKKUNA), 0, k.h - 1); ix = np.ix_(jy, jx); X.append(((cv2.remap(ruutu, k.mx[ix], k.my[ix], cv2.INTER_LINEAR).astype(np.float32) - 128.0) / 255.0).transpose(2, 0, 1))
+        out = []
+        for (x0, y0), x in zip(q, X):
+            self.net.setInput(np.ascontiguousarray(x)[None]); o = np.asarray(self.net.forward(), float).reshape(3); out.append((1.0 / (1.0 + np.exp(-np.clip(o[0], -30, 30))), x0 + IKKUNA / 2.0 - 0.5 + 10.0 * o[1], y0 + IKKUNA / 2.0 - 0.5 + 10.0 * o[2]))
+        return out
+
+    def tarkista(self, ruutu, X, Y):
+        """(p, X', Y'): kiven todennäköisyys kohdassa (X, Y) ja kiven paikka (cm). Jos kivi on ikkunan reunalla, katsotaan uudestaan sen kohdalta."""
+        u, v = kuvapiste(self.m.cam, X, Y); u, v = float(np.ravel(u)[0]), float(np.ravel(v)[0])
+        if not (np.isfinite(u) and np.isfinite(v)):
+            return 0.0, float(X), float(Y)
+        p, x, y = self._aja(ruutu, [(u, v)])[0]
+        if p >= 0.3 and np.hypot(x - u, y - v) > 6.0:
+            p, x, y = self._aja(ruutu, [(x, y)])[0]
+        a, b = kv.maan_paikka(self.m.cam, x, y, z=Z_KIVI); return float(p), float(a), float(b)
