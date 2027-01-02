@@ -125,11 +125,15 @@ Kulmaverkko lukee kahvan kulman vain puolen kierroksen jaksolla. Uusi osa (`u1`,
 |---|---|---|
 | Kierot Heittäjät (`4hX6eJKux18`), 84 lukittua heittoa | 84 lukittua | 83 samaa kierrosmäärää, 1 ristiriita (98) |
 | Kalmari (`THeEAsTpjXo`), 78 lukittua heittoa | 78 lukittua | 76 samaa, 2 ristiriitaa (13 ja 53) |
+| Ahrenberg (`NettiVideotKoko5`), koko peli videosta, 124 heittoa | 117 lukittua | samat 117, kaikki kierrosmäärät ennallaan |
 | Simuloitu, väärä kivi varmana kaukopäässä: lukitus yli 90° väärin | 34 % | 8 % |
 | Simuloitu, oikea kivi mutta kierre epävarma: virheen hajonta | 42° (ei lukitu) | 8° (68 % lukittuu) |
 | Simuloitu, väärä kivi ja kierre epävarma: virhe yli 90° | 4,9 % | 5,6 % |
 
-Pelien vertailu on laskettu CSV-tiedostoista, joissa ei ole kulmia eikä mittaushetkiä: kulmat on palautettu lukitusta kierrosmäärästä ja hetket arvioitu kiven radasta. Simuloinnissa väärän kiven kierre ja kulma on arvottu, joten sen osuudet riippuvat tästä oletuksesta.
+Ahrenberg ajettiin kokonaan uudella versiolla, ja vanha lukitus laskettiin samoista mittauksista (neljä heittoa ajettiin myös vanhalla ohjelmalla: samat tulokset). Pelissä ei ollut yhtään ristiriitaa. Kaukopään kierre oli epävarma kahdessa heitossa, eikä kumpikaan
+lukittunut, koska liian harva lukema istui samalle radalle. Kaukopään kulmaan perustuvasta lukituksesta ei siis ole vielä esimerkkiä oikeasta pelistä.
+
+Kierot Heittäjät ja Kalmari on laskettu CSV-tiedostoista, joissa ei ole kulmia eikä mittaushetkiä: kulmat on palautettu lukitusta kierrosmäärästä ja hetket arvioitu kiven radasta. Simuloinnissa väärän kiven kierre ja kulma on arvottu, joten sen osuudet riippuvat tästä oletuksesta.
 
 Ristiriitaiset heitot katsottiin videolta. Väärää kiveä ei löytynyt yhdestäkään, vaan kiven kierre oli muuttunut matkalla:
 
