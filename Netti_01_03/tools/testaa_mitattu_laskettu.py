@@ -96,7 +96,7 @@ def testaa_tilasto():
     R[1].update(hidastuvuus_hog_hog_m_s2="", kulku="poikkeava")
     R[2].update(vakaa="0", hidastuvuus_hog_hog_m_s2="0.060")
     (t,), huom = tilasto(R, hidastuvuus="vapaa")
-    tarkista("irroitus rajalla: ei Heitto- eika Tönäisy-luvuissa, Liuku on", t["n"][:3] == (8, 7, 7) and t["mediaani"][1] == 20.0 and abs(t["mediaani"][2] - 0.05) < 1e-9 and any("radan lopussa" in h for h in huom), f"{t['n']} {huom}")
+    tarkista("irroitus rajalla: ei Heitto- eika Tönäisy-luvuissa, Liuku on", t["n"][:3] == (8, 7, 7) and t["mediaani"][1] == 20.0 and abs(t["mediaani"][2] - 0.05) < 1e-9 and any("irroituksen kohtaa ei loytynyt" in h for h in huom), f"{t['n']} {huom}")
     tarkista("vapaa hidastuvuus hog-viivalta hog-viivalle: poltettu puuttuu, vakaa-lippu ei vaikuta", t["n"][6] == 7 and abs(t["mediaani"][6] - 0.070) < 1e-9 and not any("vanha CSV" in h for h in huom), f"{t['n']} {t['mediaani']}")
     (t,), huom = tilasto(rivit(), hidastuvuus="vapaa")
     tarkista("vanha CSV: entinen sarake ja huomautus", abs(t["mediaani"][6] - 0.20) < 1e-9 and any("ei kuvaa jaan hidastuvuutta" in h for h in huom))

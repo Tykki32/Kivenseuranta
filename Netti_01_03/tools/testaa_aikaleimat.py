@@ -187,6 +187,58 @@ def testaa_kaukopaa():
     tarkista("jokaista Aikajana-kutsua edeltaa aseta_aikaperusta", len(kutsut) == 3 and all(any("aseta_aikaperusta(" in r for r in rivit[max(0, i - 9):i]) for i in kutsut), str(kutsut))
 
 
+def epatasainen_rata(kamera, siemen=0, vaihto=None, a=0.5, Y_irr=480.0):
+    """Kivi, jota tyonnetaan (a m/s2) kohtaan Y_irr, 60 r/s -videossa, josta analysoidaan joka toinen ruutu. kamera: 50 = 50 r/s -kamera, 6 = joka kuudes ruutu on edellisen kopio, None = 60 r/s ilman kopioita.
+    vaihto = analyysiruutu, josta alkaen kopion paikka siirtyy. Palauttaa ruudut, kuvaushetkien poikkeamat (s, keskiarvo 0) ja paikat."""
+    f = np.arange(0, 130, dtype=float)
+    k = 2 * f + 1
+    if kamera == 50:
+        tau = np.floor((k + 3) * 5 / 6) / 50.0
+    elif kamera == 6:
+        s = np.where(f >= vaihto, 2, 0) if vaihto else 0
+        tau = (k - (((k + s) % 6) == 5)) / 60.0
+    else:
+        tau = k / 60.0
+    hienot = np.arange(-0.2, 4.6, 0.001)
+    y, v, Yh = -300.0, 185.0, []
+    for _ in hienot:
+        Yh.append(y)
+        y += v * 0.001
+        v += (100.0 * a if 250.0 < y < Y_irr else -7.0) * 0.001
+    Y = np.interp(tau, hienot, Yh) + np.random.default_rng(siemen).normal(0, 0.3, len(f))
+    ei = np.random.default_rng(50 + siemen).random(len(f)) > 0.08
+    o = tau - f / 30.0
+    return f[ei], (o - o[ei].mean())[ei], Y[ei]
+
+
+def testaa_epatasainen_vali():
+    print("epatasainen ruutuvali (60 r/s -video, aikaperusta.vaihesiirrot)")
+    import aikaperusta as ap
+    import liuku_irroitus as li
+    for nimi, kamera, vaihto in (("50 r/s -kamera (40, 40, 20 ms)", 50, None), ("joka kuudes ruutu kopio (50, 33, 17 ms)", 6, None), ("kopion paikka vaihtuu kesken radan", 6, 70)):
+        ennen, jalkeen, irr_e, irr_j = [], [], [], []
+        for s in range(3):
+            f, o, Y = epatasainen_rata(kamera, s, vaihto)
+            aj = ap.Aikajana(f, Y, kello=True)
+            t = aj.aika(f)
+            e = t - f / 30.0 - o
+            ennen.append(1000 * np.sqrt(np.mean((o - o.mean()) ** 2)))
+            jalkeen.append(1000 * np.sqrt(np.mean((e - np.median(e)) ** 2)))
+            X = np.random.default_rng(90 + s).normal(0, 0.3, len(f))
+            for tt, lista in ((f / 30.0, irr_e), (t, irr_j)):
+                r = li.irroitus_muutos(tt, X, Y, ns.ESTIMAATTI["Y_r_min"], ns.ESTIMAATTI["Y_r_max"], ns.ESTIMAATTI["min_jalkeen"], Y_r_jatko=ns.ESTIMAATTI["Y_r_jatko"])
+                lista.append(abs(r["Y_r"] - 480.0))
+        tarkista(f"{nimi}: kuvaushetken virhe {max(ennen):.1f} -> {max(jalkeen):.1f} ms", min(ennen) > 4.0 and max(jalkeen) < 3.0)
+        tarkista(f"{nimi}: irroituksen virhe enintaan {max(irr_j):.0f} cm (tasaisella kellolla {max(irr_e):.0f} cm)", max(irr_j) <= 40.0)
+    f, o, Y = epatasainen_rata(None)
+    tarkista("tasainen ruutuvali: ei korjausta", ap.vaihesiirrot(f, Y) is None and np.array_equal(ap.Aikajana(f, Y, kello=True).aika(f), f / 30.0))
+    tarkista("lyhyt rata tai paikallaan oleva kivi: ei korjausta", ap.vaihesiirrot(f[:20], Y[:20]) is None and ap.vaihesiirrot(f, Y * 0 + np.random.default_rng(1).normal(0, 0.5, len(f))) is None)
+    f, o, Y = epatasainen_rata(6)
+    aj = ap.Aikajana(f, Y, kello=True)
+    puuttuva = float(sorted(set(range(20, 100)) - set(f.astype(int)))[0])
+    tarkista("mittaamaton ruutu saa saman vaiheen siirron, ruutujen vali ei siirtoa", abs(aj.aika(puuttuva)[0] - puuttuva / 30.0) < 0.03 and aj._siirto(50.5) == 0.0)
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="aikaleimat_")
     try:
@@ -194,6 +246,7 @@ def main():
         testaa_video(tmp)
         testaa_live()
         testaa_kaukopaa()
+        testaa_epatasainen_vali()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("\nVIRHEITA: " + ", ".join(VIRHEITA) if VIRHEITA else "\nkaikki ok")

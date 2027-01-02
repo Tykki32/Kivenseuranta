@@ -56,8 +56,19 @@ def main():
     for Y_irr in (380.0, 480.0):
         v, u = viivat(Y_irr, jatko=False), viivat(Y_irr)
         tarkista(f"irroitus {Y_irr:.0f} cm: jatko ei muuta mitaan", all(repr(v[k]) == repr(u[k]) for k in v))
+    import liuku_irroitus as li
+    vaarat, ehjat = [], 0
+    for Y_loppu in (750.0, 950.0):                                       # kivi irroitetaan 420 cm:ssa, ja sen paikka vaaristyy kuvan reunalla eteenpain: se ei saa nayttaa tyonnolta hog-viivan yli
+        for s in range(3):
+            t, X, Y, Y_irr = rata(420.0, 1.2, 0.5, s, 0.0, Y_loppu)
+            ehjat += int((~li._karsi_loppu(t, Y)).sum())
+            Y = Y + 8.0 * np.clip((Y - (Y.max() - 70.0)) / 70.0, 0.0, None) ** 2
+            r = li.irroitus_muutos(t, X, Y, ns.ESTIMAATTI["Y_r_min"], ns.ESTIMAATTI["Y_r_max"], ns.ESTIMAATTI["min_jalkeen"], Y_r_jatko=ns.ESTIMAATTI["Y_r_jatko"])
+            vaarat.append(999.0 if r["rajalla"] else abs(r["Y_r"] - Y_irr))
+    tarkista(f"kuvan reunalla vaaristynyt paikka ei siirra irroitusta viivan yli: virhe enintaan {max(vaarat):.0f} cm", max(vaarat) <= 45.0)
+    tarkista("ehjan radan loppua ei karsita", ehjat == 0)
     r = viivat(900.0, Y_loppu=920.0)
-    tarkista(f"kivea tyonnetaan radan loppuun asti: tulos ({r['irr_Y']:.0f} cm) merkitaan rajalle", r["irr_rajalla"])
+    tarkista(f"kivea tyonnetaan radan loppuun asti: tulos ({r['irr_Y']:.0f} cm) merkitaan rajalle", r["irr_rajalla"] and r["irr_myohemmin"])
 
     def vakaa(r, lopullinen=True):
         h = types.SimpleNamespace(viivat_hist=[r["irr_Y"]], viivat_loki=[])
@@ -78,6 +89,8 @@ def main():
     tarkista(f"CSV: irroitus_ennen_hogia_m {rivi['irroitus_ennen_hogia_m']} on negatiivinen ja rajalla 0", float(rivi["irroitus_ennen_hogia_m"]) < -0.5 and rivi["irroitus_rajalla"] == 0)
     tarkista("paneeli: hogin jälkeen", any("hogin jälkeen" in x[2] for x in npi.paneelin_rivit(h, s)))
     h.viivat["irr_rajalla"] = True
+    tarkista("paneeli: epävarma, kun muutosta ei loytynyt", any("epävarma" in x[2] for x in npi.paneelin_rivit(h, ns.heiton_suureet(h, 30.0))))
+    h.viivat["irr_myohemmin"] = True
     tarkista("paneeli: tai myöhemmin", any("tai myöhemmin" in x[2] for x in npi.paneelin_rivit(h, ns.heiton_suureet(h, 30.0))))
     print("\nVIRHEITA: " + ", ".join(VIRHEITA) if VIRHEITA else "\nkaikki ok")
     return 1 if VIRHEITA else 0

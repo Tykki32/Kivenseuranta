@@ -350,6 +350,8 @@ MUUTOS_TYONTO_Z = 4.0
 MUUTOS_PAATOS_ENNEN_CM = 350.0                      # _tyonnon_paatos: sovitus alkaa taman verran ennen loydettya muutosta
 MUUTOS_PAATOS_MIN_M_S2 = 0.05                       # ... tyonnon kiihtyvyys vahintaan taman verran yli vapaan lennon
 MUUTOS_PAATOS_MIN_DCHI2 = 16.0                      # ... ja sovitus vahintaan taman verran parempi kuin yhdella kiihtyvyydella
+MUUTOS_LOPPU_CM = (90.0, 340.0)                     # _karsi_loppu: kuvan reunalta poistuvan kiven B-sovitus vaaristyy viimeisella 90 cm:lla; vertailu viimeisen 340 cm:n paraabeliin
+MUUTOS_LOPPU_RAJA_CM = 1.0                          # ... paikka hylataan, kun se poikkeaa paraabelista vahintaan taman verran
 MUUTOS_JATKO_CM = 10.0                              # irroitus on hog-viivan jalkeen (haku jatketaan viivan yli), jos tavallisen alueen tulos on nain lahella sen ylareunaa
 MUUTOS_TYONTO_MIN_M_S2 = 0.10
 MUUTOS_JALKEEN_MIN_M_S2 = -0.35                     # irroituksen jalkeen kivi on vapaassa lennossa: kiihtyvyys (Y(t), kinkkisovituksen jalkeinen paraabeli) on ~ -0,07 ... -0,3 m/s2 (1. nettivideo: valituilla irroituksilla -0,35 ... -0,05;
@@ -441,25 +443,57 @@ def _tyonto_loppu(t, Y, Y_alku):
 
 def irroitus_muutos(t, X, Y, Y_r_min=None, Y_r_max=None, min_jalkeen=None, Y_r_jatko=None, **_):
     """Irroitus: ensin tavalliselta alueelta (Y_r_max: ennen hog-viivaa; _irroitus_alueelta). Jos tulos jaa alueen ylareunalle tai kivea tyonnetaan viela sen jalkeen, irroitus on myohassa: haku tehdaan
-    uudelleen alueelta, joka jatkuu hog-viivan yli paikkaan Y_r_jatko (None: ei jatketa) tai radan loppuun - min_jalkeen. Muihin heittoihin jatko ei vaikuta. Lisaa tulokseen kentat
-    jatkettu (irroitus haettiin myos hog-viivan jalkeen) ja rajalla (tulos on hakualueen ylareunalla: irroitus on siina tai myohemmin)."""
+    uudelleen alueelta, joka jatkuu hog-viivan yli paikkaan Y_r_jatko (None: ei jatketa) tai radan loppuun - min_jalkeen. Muihin heittoihin jatko ei vaikuta. Viivan jalkeinen irroitus hyvaksytaan vain,
+    kun muutos on merkitseva tai tyonto jatkuu radan loppuun: kohinan vuoksi rajalle jaanyt tulos ei ole myohainen irroitus. Lisaa tulokseen kentat jatkettu (irroitus haettiin myos hog-viivan jalkeen),
+    rajalla (tulos on hakualueen ylareunalla: irroituksen kohtaa ei mitattu) ja myohemmin (kivea tyonnettiin viela rajalla: irroitus on siina tai myohemmin)."""
+    def myohassa(r):
+        return r["Y_r"] >= Y_r_max - MUUTOS_JATKO_CM or (r["tyonto_loppu"] is not None and r["tyonto_loppu"] > Y_r_max + MUUTOS_ASKEL_CM)
     ir = _irroitus_alueelta(t, X, Y, Y_r_min, Y_r_max, min_jalkeen)
     if ir is None:
         return None
     ir["jatkettu"] = False
-    if Y_r_max is not None and Y_r_jatko is not None and Y_r_jatko > Y_r_max and ir["Y_raja"] >= Y_r_max - MUUTOS_ASKEL_CM and (
-            ir["Y_r"] >= Y_r_max - MUUTOS_JATKO_CM or (ir["tyonto_loppu"] is not None and ir["tyonto_loppu"] > Y_r_max + MUUTOS_ASKEL_CM)):
-        ir2 = _irroitus_alueelta(t, X, Y, Y_r_min, Y_r_jatko, min_jalkeen)
+    if Y_r_max is not None and Y_r_jatko is not None and Y_r_jatko > Y_r_max and ir["Y_raja"] >= Y_r_max - MUUTOS_ASKEL_CM and myohassa(ir):
+        ok = _karsi_loppu(t, Y)
+        if not ok.all():                                                              # kuvan reunalla vaaristyneet paikat nayttavat tyonnolta: haku uudelleen ilman niita
+            ir1 = _irroitus_alueelta(t[ok], X[ok], Y[ok], Y_r_min, Y_r_max, min_jalkeen)
+            if ir1 is not None and not ir1["tyonto_jatkuu"]:                          # muuten tyonto oli kaynnissa jo ennen karsittuja paikkoja: ne ovat sen jatkoa
+                t, X, Y, ir = t[ok], X[ok], Y[ok], dict(ir1, jatkettu=False)
+        ir2 = _irroitus_alueelta(t, X, Y, Y_r_min, Y_r_jatko, min_jalkeen) if myohassa(ir) else None
         if ir2 is not None:
-            ir = dict(ir2, jatkettu=True)
-        if ir["kanava"] == "y":
-            ok = _poikkeamat(t, X, Y)
-            r = _tyonnon_paatos(t[ok], Y[ok], ir["Y_r"] - MUUTOS_PAATOS_ENNEN_CM, ir["Y_raja"])
+            r = None
+            if ir2["kanava"] == "y":
+                ok = _poikkeamat(t, X, Y)
+                r = _tyonnon_paatos(t[ok], Y[ok], ir2["Y_r"] - MUUTOS_PAATOS_ENNEN_CM, ir2["Y_raja"])
             if r is not None:
-                ir.update(Y_r=r["Y_r"], Y_min=r["Y_min"], Y_max=r["Y_max"], historia=[ir["Y_r"], r["Y_r"]], tyonto_m_s2=r["a_tyonto"], jatkettu=True,
-                          merkitseva=bool(ir["merkitseva"] or r["Y_max"] < ir["Y_raja"] - MUUTOS_ASKEL_CM))
+                ir = dict(ir2, Y_r=r["Y_r"], Y_min=r["Y_min"], Y_max=r["Y_max"], historia=[ir2["Y_r"], r["Y_r"]], tyonto_m_s2=r["a_tyonto"], jatkettu=True,
+                          merkitseva=bool(ir2["merkitseva"] or r["Y_max"] < ir2["Y_raja"] - MUUTOS_ASKEL_CM))
+            elif ir2["merkitseva"] or ir2["tyonto_jatkuu"]:
+                ir = dict(ir2, jatkettu=True)
     ir["rajalla"] = bool(ir["Y_r"] >= ir["Y_raja"] - MUUTOS_ASKEL_CM)
+    ir["myohemmin"] = bool(ir["rajalla"] and (ir["tyonto_jatkuu"] or ir.get("tyonto_m_s2") is not None))
     return ir
+
+
+def _karsi_loppu(t, Y):
+    """Kelpaavat naytteet: radan lopusta jaavat pois paikat siita alkaen, kun kivi on poistumassa kuvasta ja sen paikka alkaa erota (MUUTOS_LOPPU_RAJA_CM) radan edeltavan osan paraabelista (toistettu
+    sovitus ilman poikkeavia) eteenpain. Vaaristyma nayttaisi kiihtyvyydelta eli tyonnolta, joka jatkuu radan loppuun. Tyonto, joka alkoi aiemmin, nakyy paraabelissa eika karsiudu."""
+    kelpaa = np.ones(len(t), bool)
+    i = np.nonzero(Y >= float(Y.max()) - MUUTOS_LOPPU_CM[1])[0]
+    if len(i) < 20:
+        return kelpaa
+    tt, mukana = t[i] - t[i[0]], Y[i] < float(Y.max()) - MUUTOS_LOPPU_CM[0]
+    if mukana.sum() < 12:
+        return kelpaa
+    loppu = ~mukana
+    for _ in range(4):
+        r = Y[i] - np.polyval(np.polyfit(tt[mukana], Y[i][mukana], 2), tt)
+        mukana = np.abs(r) <= np.maximum(MUUTOS_LOPPU_RAJA_CM, 3.0 * 1.48 * np.median(np.abs(r[mukana])))
+        if mukana.sum() < 12:
+            return kelpaa
+    huonot = np.nonzero(loppu & ~mukana)[0]
+    if len(huonot) >= 2 and np.median(r[huonot[0]:]) > 0.0:                          # jaljessa paraabelista: tyonto paattyi, ei vaaristyma
+        kelpaa[i[huonot[0]]:] = False
+    return kelpaa
 
 
 def _tyonnon_paatos(t, Y, Y_alku, Y_raja):

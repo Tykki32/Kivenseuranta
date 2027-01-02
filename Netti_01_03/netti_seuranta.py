@@ -814,7 +814,7 @@ def laske_viivat(f, X, Y, fps_lahde=25.0, fps_ulos=30.0, lisa_f=None):
         liuku_a=ys["liun_suora_X_Y0_cm"], liuku_b=ys["liun_suora_kulmakerroin"], liuku_suunta_deg=ys["liun_suunta_deg"],
         liuku_Y0=ys["liun_suunta_alku_cm"], liuku_Y1=ys["liun_suunta_loppu_cm"],
         irr_X=ti["X_cm"], irr_Y=ti["Y_cm"], irr_suunta_deg=ti["suunta_deg"], irr_virhe_deg=ti["suunta_virhe_deg"],
-        irr_Y_vali=(ir["Y_min"], ir["Y_max"]), merkitseva=bool(ir["merkitseva"]), irr_rajalla=bool(ir.get("rajalla")), dchi2=float(ir["dchi2_med"]),
+        irr_Y_vali=(ir["Y_min"], ir["Y_max"]), merkitseva=bool(ir["merkitseva"]), irr_rajalla=bool(ir.get("rajalla")), irr_myohemmin=bool(ir.get("myohemmin")), dchi2=float(ir["dchi2_med"]),
         vapaa_matka_cm=vapaa_Y, vapaa_ruutuja=int(ti["ruutuja"]), Y_max=float(Y.max()), t_lahto=float(la["t_lahto"]),
         nopeus_ennen=ys["nopeus_ennen_m_s"], nopeus_jalkeen=ys["nopeus_jalkeen_m_s"],
         liuku_hidastuvuus=ys["liun_hidastuvuus_m_s2"], vapaa_hidastuvuus=ys["vapaan_lennon_hidastuvuus_m_s2"],
@@ -2584,7 +2584,7 @@ def heiton_suureet(h, fps=None):
                 liuku_merkista_cm=(float(XT_l - T_m) * s if T_m is not None and s else None), heitto_merkista_cm=(float(XT_i - T_m) * s if T_m is not None and s else None),
                 suunta_kaarrosta=kaarrosta, kierre_mitattu=bool(h.kierre is not None and h.kierre["lahde"] == "mitattu"), T_hh=(h.kierre["T"] if h.kierre else None),
                 hh_s=(None if poikkeava else hh if hh is not None else hh_malli), hh_mitattu=hh is not None, poikkeava=poikkeava,                                                       # paneelin hog-hog-aika: mitattu, muuten arvio nopeudesta
-                irr_hog_m=float((HOG_SISA_CM - (v["irr_Y"] + KIVI_R_CM)) / 100.0), irr_rajalla=bool(v.get("irr_rajalla")), v_ennen=float(v["nopeus_ennen"]), v_jalkeen=float(v["nopeus_jalkeen"]),
+                irr_hog_m=float((HOG_SISA_CM - (v["irr_Y"] + KIVI_R_CM)) / 100.0), irr_rajalla=bool(v.get("irr_rajalla")), irr_myohemmin=bool(v.get("irr_myohemmin")), v_ennen=float(v["nopeus_ennen"]), v_jalkeen=float(v["nopeus_jalkeen"]),
                 hidastuvuus=float(v["vapaa_hidastuvuus"]), vapaa_matka_cm=float(v["vapaa_matka_cm"]), virhe_cm=float((L - v["irr_Y"]) * np.tan(np.radians(v["irr_virhe_deg"]))), vakaa=bool(v.get("vakaa")),
                 omega_deg_s=(h.kierto["omega_deg_s"] if h.kierto is not None and "virhe" not in h.kierto else None),
                 kierto_varma=(bool(h.kierto.get("varma")) if h.kierto is not None and "virhe" not in h.kierto else None),
@@ -2975,7 +2975,7 @@ class Analyysi:
             return False
         heitto.viivat_hist = (heitto.viivat_hist + [r["irr_Y"]])[-3:]
         edel = heitto.viivat_hist[-2] if len(heitto.viivat_hist) >= 2 else None
-        kattava = r["Y_max"] - ESTIMAATTI["min_jalkeen"] >= ESTIMAATTI["Y_r_max"] and not r.get("irr_rajalla")        # hakualueen ylareunalle jaanyt irroitus: oikea kohta on siina tai myohemmin
+        kattava = r["Y_max"] - ESTIMAATTI["min_jalkeen"] >= ESTIMAATTI["Y_r_max"] and not r.get("irr_rajalla")        # hakualueen ylareunalle jaanyt irroitus: kohtaa ei ole viela loytynyt
         r["vakaa"] = bool(r["merkitseva"] and kattava and edel is not None and abs(r["irr_Y"] - edel) < 30.0 and r["irr_virhe_deg"] < 0.4)
         if lopullinen and r["merkitseva"] and not r.get("irr_rajalla"):
             r["vakaa"] = True

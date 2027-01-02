@@ -1431,7 +1431,7 @@ class Kirjaaja:
                # lepopaikan varmuus (netti_seuranta.lepo_varmuus): vahvistettu (seuranta ja pesan kartta samassa paikassa) | ristiriita (eri paikassa: toinen on vaara, irroituksen tarkistus pysahtymismatkasta tyhja) |
                # vahvistamaton (paikka vain toisesta) | tarkistamatta (karttaa ei tutkittu) | tyhja = lepopaikkaa ei ole
                "lepo_varmuus",
-               # 1 = irroitus jai hakualueen ylareunalle (kivea tyonnettiin viela radan lopussa tai rata loppui): oikea irroituskohta on irroitus_Y_cm tai myohemmin. Hog-viivan jalkeen irroitettu kivi
+               # 1 = irroituksen kohtaa ei mitattu: tulos jai hakualueen ylareunalle, koska nopeuden tai suunnan muutosta ei loytynyt tai kivea tyonnettiin viela radan lopussa. Hog-viivan jalkeen irroitettu kivi
                # mitataan kuten muutkin: irroitus_ennen_hogia_m on silloin negatiivinen
                "irroitus_rajalla",
                # kameran kalibrointi (kalibrointi_valinta.laatu): kansio ja laatu hyva | heikko (hog-viiva tai keskiviiva ei nakynyt) | vara (kalibrointi epaonnistui, kaytossa vanha kansio, jonka ei tiedeta
@@ -1493,7 +1493,7 @@ class Kirjaaja:
                     self._tulosta(f"          heitto {n} valmis: irroitus Y={v['irr_Y']:.0f} cm, suunta {v['irr_suunta_deg']:+.2f} +-{v['irr_virhe_deg']:.2f} deg, liuku {v['liuku_suunta_deg']:+.2f} deg, "
                                   f"nopeus {s['v_ennen']:.2f} -> {s['v_jalkeen']:.2f} m/s, hidastuvuus {s['hidastuvuus']:+.3f} m/s2 (liuku {v['liuku_hidastuvuus']:+.3f}); "
                                   f"kaukopaan T-viiva: liuku {s['liuku_cm']:+.0f}, irroitus {s['heitto_cm']:+.0f} cm; "
-                                  + (f"irroitus ennen hogia {s['irr_hog_m']:.2f} m" if s["irr_hog_m"] >= 0.0 else f"irroitus hogin jalkeen {-s['irr_hog_m']:.2f} m") + (" tai myohemmin" if s["irr_rajalla"] else ""))
+                                  + (f"irroitus ennen hogia {s['irr_hog_m']:.2f} m" if s["irr_hog_m"] >= 0.0 else f"irroitus hogin jalkeen {-s['irr_hog_m']:.2f} m") + (" tai myohemmin" if s["irr_myohemmin"] else " (epavarma: nopeuden tai suunnan muutosta ei loytynyt)" if s["irr_rajalla"] else ""))
             if h.tunnus in self.valmis and h.tunnus not in self.kierre_ilm and self._kierre_valmis(an, h, n, lopuksi):
                 self.kierre_ilm.add(h.tunnus)
                 self.muuttunut = True

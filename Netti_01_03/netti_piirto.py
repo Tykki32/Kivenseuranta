@@ -194,7 +194,7 @@ def paneelin_rivit(h, s, kierre_paalla=True):
         (f"Irroitus: {irr}", VARI_VALKOINEN, ""),
         (f"Heitto: {heitto}", VARI_IRROITUS, ""),
         (f"Kierre: {kierre}", VARI_KIERRE, kierre_lisa),
-        (f"Irroitus: {_luku(s['irr_hog_m'], 1)}m", VARI_VALKOINEN, "tai myöhemmin" if s.get("irr_rajalla") else ("hogin jälkeen" if s["irr_hog_m"] <= -0.05 else "")),
+        (f"Irroitus: {_luku(s['irr_hog_m'], 1)}m", VARI_VALKOINEN, "tai myöhemmin" if s.get("irr_myohemmin") else "epävarma" if s.get("irr_rajalla") else ("hogin jälkeen" if s["irr_hog_m"] <= -0.05 else "")),
         (f"Nopeus: Ennen {_luku(s['v_ennen'], 2)} m/s Jälkeen {_luku(s['v_jalkeen'], 2)} m/s", VARI_VALKOINEN, ""),
         (f"Hog-hog: {_luku(s['hh_s'], 1) + ' s' if s.get('hh_s') is not None else '?'}", VARI_VALKOINEN,                         # arvio heti nopeudesta, mitattu kun kivi ylittaa kaukopaan hog-viivan
          ("mitattu" if s.get("hh_mitattu") else "arvio") if s.get("hh_s") is not None else ("pysähtyi tai poltettu" if s.get("poikkeava") else "ei yllä")),

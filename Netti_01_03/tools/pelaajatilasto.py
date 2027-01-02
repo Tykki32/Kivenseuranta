@@ -23,7 +23,7 @@ irroitus_delta_cm = (heitto_T_cm - liuku_T_cm) * suunta; jos suuntaa ei saada se
     Hidastuvuus     oletus (--hidastuvuus liuku): liukuvaiheen hidastuvuus ennen irroitusta (m/s2, liun_hidastuvuus_m_s2); --hidastuvuus vapaa: vapaan lennon hidastuvuus irroituksen jalkeen
                     hog-viivalta hog-viivalle mitattuna (hidastuvuus_hog_hog_m_s2; vain heitot, joiden kummankin viivan ylitys mitattiin). Vanhassa CSV:ssa sita ei ole: silloin
                     hidastuvuus_m_s2, vain vakaat heitot (vakaa = 1) ja arvot 0 ... 0,25, ja huomautus kertoo, ettei se kuvaa jaata
-Vain mitatut arvot: jos kivea tyonnettiin viela radan lopussa (irroitus_rajalla = 1), irroituksen jalkeista suuntaa ja nopeutta ei mitattu, eika heitto ole Heitto- ja Tönäisy-luvuissa. Huomautus kertoo
+Vain mitatut arvot: jos irroituksen kohtaa ei loytynyt tai kivea tyonnettiin viela radan lopussa (irroitus_rajalla = 1), heitto ei ole Heitto- ja Tönäisy-luvuissa. Huomautus kertoo
 myos, jos kalibrointi oli heikko tai varakansiosta. Poltettu tai matkalle pysahtynyt kivi (kulku = poikkeava) on mukana: sen liuku ja irroitus mitattiin heittopaassa normaalisti.
 STD on otoskeskihajonta (n - 1, kuten Excelin STDEV.S; --std-populaatio: jakaja n). Kunkin luvun laskentaan kaytetaan heittoja, joilta kyseinen mittaus on olemassa (CSV:n lopussa n-sarakkeet);
 yksittaisesta arvosta ei saa hajontaa (tyhja). Tulos tulostetaan ja tallennetaan CSV:ksi (oletus <syote>_pelaajat.csv; --ei-tallenna: vain tuloste).
@@ -169,7 +169,7 @@ def mitat(r, a):
     hid = luku(r.get(a["hid"]))
     if a["vapaa"] and hid is not None and not (0.0 <= hid <= VAPAA_MAX and (not a["vakaa"] or luku(r.get("vakaa")) == 1)):
         hid = None
-    if luku(r.get("irroitus_rajalla")) == 1:                         # tyonto jatkui radan loppuun: irroituksen jalkeista suuntaa ja nopeutta ei ole mitattu
+    if luku(r.get("irroitus_rajalla")) == 1:                         # irroituksen kohtaa ei mitattu: suunta ja nopeus sen jalkeen eivat ole luotettavia
         return kierron_suunta(r), [luku(r.get(a["liuku"])), None, None], hid
     return kierron_suunta(r), [luku(r.get(a["liuku"])), luku(r.get(a["heitto"])), None if ennen is None or jalkeen is None else jalkeen - ennen], hid
 
@@ -179,7 +179,7 @@ def laatuhuomautukset(rivit):
     huom = []
     n = sum(luku(r.get("irroitus_rajalla")) == 1 for r in rivit)
     if n:
-        huom.append(f"{n} heitossa kivea tyonnettiin viela radan lopussa: irroituksen jalkeista suuntaa ja nopeutta ei mitattu, eivatka ne ole Heitto- ja Tönäisy-luvuissa")
+        huom.append(f"{n} heitossa irroituksen kohtaa ei loytynyt: ne eivat ole Heitto- ja Tönäisy-luvuissa")
     laadut = {(r.get("kalibrointi_laatu") or "").strip() for r in rivit}
     if "vara" in laadut:
         huom.append("kameran kalibrointi ei onnistunut ja kaytossa oli vanha kalibrointi, jonka ei tiedeta sopivan videoon: kaikki luvut voivat olla vaarin")
