@@ -99,6 +99,8 @@ def merkitse(D, al, T=None, kasin=None):
                     kivet.append((X, Y, ev.VARIT.index(c["vari"]), False, 0.6, max(z, 0.0), 0.0))
                 elif q == "ohi":
                     ohi.append((X, Y))
+                else:                                                         # ei kiveä: muutkaan säännöt eivät jätä kohtaa auki
+                    ohi = [o for o in ohi if np.hypot(o[0] - X, o[1] - Y) > 14.0]
                 ehka.setdefault(s["puoli"], []).append((i, X, Y, ev.VARIT.index(c["vari"]), c["peitto"], z, q)); continue
             if c["p"] >= 0.4 and z >= 7.5 or c["p"] >= 0.35 and runko and z > 0.0:      # pään ääriviiva voi sopia rungoksi, mutta silloin z on negatiivinen
                 kivet.append((*(c["B"] if runko else (X, Y)), ev.VARIT.index(c["vari"]), False, max(c["peitto"], 0.6), max(z, 0.0), c["kelv"] if runko else 0.0))
