@@ -3431,19 +3431,21 @@ class Analyysi:
             if s is not None and "virhe" not in s and np.hypot(s["X"] - X, s["Y"] - Y) <= 6.0 and s.get("peitto", 1.0) >= lepo_haku.LEPO_B_PEITTO and s["kelvolliset"] >= PIENI_B[1] and s["rms"] <= lepo_haku.LEPO_B_RMS:
                 X, Y = float(s["X"]), float(s["Y"])
             r = dict(X=X, Y=Y, f_vahv=t["f_vahv"], ero_cm=float(np.hypot(X - viim[0], Y - viim[1])) if viim else 0.0, ehdokkaita=t["uusia"], katsottu=len(L.a.katselut), lahde="verkko")
+        elif t["uusia"] and t["peruste"] != "läpi":
+            r = dict(epaselva=True, ehdokkaita=t["uusia"], f_vahv=t["f_vahv"], lahde="verkko")
         else:
-            r = dict(epaselva=True, ehdokkaita=t["uusia"], f_vahv=t["f_vahv"], lahde="verkko") if t.get("uusia") else dict(ei_loytynyt=True, ehdokkaita=0, f_vahv=t["f_vahv"], lahde="verkko")
+            r = dict(ei_loytynyt=True, ehdokkaita=t["uusia"], f_vahv=t["f_vahv"], lahde="verkko")
         if k is None:
             if paikka is None:
                 return
             k = h.kauko = dict(tila="hukassa", peitossa=True, f_alku=None, f_loppu=None, f_pys=None, X_pys=None, Y_pys=None, f_hog2=None, hog2_lahde=None, v_hog_cm_s=None, X_hog2=None, tormays=None, f_viim_b=None, kohde_vaihtui_f=None, f_ulos=None,
                                pisteet=[], t=[], vahva=[], n_b=0, n=0)
             h.saapuminen = "asetelma"
-        elif k["tila"] == "pysahtyi" and paikka is not None and r["ero_cm"] > 8.0:      # seuranta paatyi toiseen kiveen tai kivi liikkui viela: paikka asetelmasta, pysahtymishetkea ei tiedeta
+        elif k["tila"] == "pysahtyi" and (r["ero_cm"] > 8.0 if paikka is not None else t["peruste"] == "läpi"):      # seuranta paatyi toiseen kiveen tai kivi liikkui viela: paikka asetelmasta, pysahtymishetkea ei tiedeta
             k["tila"] = "hukassa"
         k["lepo_kartta"] = r
         teksti = f"paikka ({r['X']:.0f}, {r['Y']:.0f}) cm, {r['ero_cm']:.0f} cm viimeisesta tunnetusta" if "X" in r else ("epaselva" if r.get("epaselva") else "ei loytynyt")
-        self.tapahtumat.append(("lepo_haku", h.tunnus, int(f), f"{k['tila']}: {teksti} (verkko, uusia {t.get('uusia', 0)}, poistuneita {t.get('poistuneita', 0)})"))
+        self.tapahtumat.append(("lepo_haku", h.tunnus, int(f), f"{k['tila']}: {teksti} (verkko, {t['peruste']}, uusia {t['uusia']}, poistuneita {t['poistuneita']})"))
 
     def valmista_kaikki(self):
         """True kun mikaan tausta- tai kaukopaan tyo ei ole kesken (reaaliajassa: lopetus voi odottaa tulokset)."""

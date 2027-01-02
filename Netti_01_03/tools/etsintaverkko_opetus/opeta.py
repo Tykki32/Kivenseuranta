@@ -59,7 +59,7 @@ class Aineisto:
             for i in range(n):
                 q = L[len(L) - n + i]; c = c0 + int(kuvat[i, 0])
                 if len(q) and c in self.kartta:
-                    q = q.copy(); q[:, :2] = self.jaahan(c, q[:, 0], q[:, 1]); L[len(L) - n + i] = q
+                    q = q.copy(); q[:, :2] = self.jaahan(c, q[:, 0], q[:, 1]); h_, w_ = self.sall[c].shape[:2]; L[len(L) - n + i] = q[(q[:, 0] >= 0) & (q[:, 1] >= 0) & (q[:, 0] < w_) & (q[:, 1] < h_)] if L is self.kivet else q      # jääkuvan ulkopuolella oleva kivi pois
 
     def jaahan(self, c, x, y):
         """Harvennetun kuvan pikselit -> jääkuvan pikselit (n, 2)"""
