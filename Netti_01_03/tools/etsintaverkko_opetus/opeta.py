@@ -24,7 +24,7 @@ class Aineisto:
             self.pelit += [str(p) for p in I["pelit"]]; self.puolet += [str(p) for p in I["puolet"]]; self.tausta += [I[f"tausta{i}"] for i in range(nk)]; self.sall += [I[f"sallittu{i}"] for i in range(nk)]
             J = I["kivet"]; self.kivet += np.split(J[:, 1:], np.searchsorted(J[:, 0], np.arange(1, n))); J = I["ohita"]; self.ohi += np.split(J[:, 1:3], np.searchsorted(J[:, 0], np.arange(1, n)))
         self.kuvat, self.missa = np.concatenate(K), np.concatenate(W); t = np.array([self.pelit[c] in testi for c in self.kuvat[:, 0]]); self.opetus, self.testi = np.nonzero(~t)[0], np.nonzero(t)[0]; self.kam = {c: np.nonzero(self.kuvat[:, 0] == c)[0] for c in range(len(self.pelit))}
-        self.hyvat = {c: [(i, q) for i in ix for q, s in enumerate(self.kivet[i]) if s[4] >= 0.8 and s[5] > 5 and s[2] >= 0] for c, ix in self.kam.items()}
+        self.hyvat = {c: [(i, q) for i in ix for q, s in enumerate(self.kivet[i]) if s[4] >= 0.8 and s[5] > 5 and s[2] >= 0 and s[6] >= 0.4] for c, ix in self.kam.items()}
 
     def kuva(self, i):
         a, b, c = self.missa[i]; return cv2.imdecode(np.asarray(self.raaka[a][b:c]), cv2.IMREAD_COLOR)
@@ -40,7 +40,8 @@ def kivialue(x, y, h, w, rx=9.5, ry=9.5):
 
 def nayte(D, i, r, lisaa=True):
     """Yksi opetuskuva -> (kuva, tausta) uint8-liukuluvut, tavoite (KH/A, KW/A, 5): lämpö, dx, dy, väri, paino, paikka"""
-    c = int(D.kuvat[i, 0]); im = D.kuva(i).astype(np.float32); t = D.tausta[c].astype(np.float32); h, w = im.shape[:2]; kivet = [list(k[:3]) + [1.0] for k in D.kivet[i]]; ohi = [tuple(o) for o in D.ohi[i]]; sall = D.sall[c].copy()
+    c = int(D.kuvat[i, 0]); im = D.kuva(i).astype(np.float32); t = D.tausta[c].astype(np.float32); h, w = im.shape[:2]; # neljäs luku: paikan luotettavuus. Tarkka sovitus voi olla renkaiden päällä 5-10 cm pielessä (vähän kelvollisia pikseleitä), joten paikka opitaan luotettavista sovituksista ja liitetyistä kivistä
+    kivet = [list(k[:3]) + [1.0 if k[4] >= 0.6 and k[6] >= 0.35 else 0.05] for k in D.kivet[i]]; ohi = [tuple(o) for o in D.ohi[i]]; sall = D.sall[c].copy()
     if lisaa and D.hyvat[c] and r.random() < 0.6:                                   # kiviä uusiin paikkoihin (samalle etäisyydelle kamerasta, jolloin koko on oikea)
         for _ in range(r.integers(1, 4)):
             j, q = D.hyvat[c][r.integers(len(D.hyvat[c]))]; s = D.kivet[j][q]; sx, sy = s[0], s[1]; dx, dy = int(r.integers(-22, 23)), int(r.integers(-h // 2, h // 2)); x, y = sx + dx, sy + dy
@@ -59,7 +60,7 @@ def nayte(D, i, r, lisaa=True):
                 dx, dy = int(r.integers(-20, 21)), int(r.integers(-60, 61))
             M = np.float32([[1, 0, dx], [0, 1, dy]]); a = cv2.warpAffine(a, M, (w, h)); g = cv2.warpAffine(g, M, (w, h)).astype(np.float32); u = []
             for k in kivet:
-                z = kivialue(k[0], k[1], h, w, 8.5, 8.5); nak = 1 - float((z * a).sum() / max(z.sum(), 1e-6)); (u if nak > 0.3 else ohi).append([k[0], k[1], k[2], k[3] * nak] if nak > 0.3 else (k[0], k[1]))
+                z = kivialue(k[0], k[1], h, w, 8.5, 8.5); nak = 1 - float((z * a).sum() / max(z.sum(), 1e-6)); (u if nak > 0.3 else ohi).append([k[0], k[1], k[2], k[3]] if nak > 0.3 else (k[0], k[1]))
             kivet = u; ohi += [(o[0] + dx, o[1] + dy) for o in D.ohi[j] if all(np.hypot(o[0] + dx - k[0], o[1] + dy - k[1]) > 10 for k in kivet)]; im = im * (1 - a[..., None]) + g * a[..., None]
     s = float(np.exp(r.uniform(np.log(0.8), np.log(1.25)))) if lisaa else 1.0; vino = float(r.normal(0, 0.03)) if lisaa else 0.0; sxx, syy = s * float(np.exp(r.normal(0, 0.05))), s
     if kivet and r.random() < 0.75:
@@ -88,8 +89,8 @@ def nayte(D, i, r, lisaa=True):
         x, y = pa(k[0], k[1]); d = np.hypot(gx - x, gy - y); g = np.exp(-d ** 2 / (2 * (0.9 * s) ** 2)); g[g < 0.02] = 0; n = d < 1.05
         if not (-0.5 <= x < L - 0.5 and -0.5 <= y < H - 0.5):
             Y[..., 4][d < 3] = 0; continue
-        Y[..., 4][d < 2.6 * s] = 1; Y[..., 0] = np.maximum(Y[..., 0], g); l = n & ((Y[..., 5] == 0) | (d < np.hypot(Y[..., 1], Y[..., 2]))); Y[l, 1], Y[l, 2], Y[l, 3], Y[l, 5] = (x - gx)[l], (y - gy)[l], k[2], 0.3
-        i_, j_ = int(round(y)), int(round(x)); Y[i_, j_, 0] = 1; Y[i_, j_, 5] = 1
+        Y[..., 4][d < 2.6 * s] = 1; Y[..., 0] = np.maximum(Y[..., 0], g); l = n & ((Y[..., 5] == 0) | (d < np.hypot(Y[..., 1], Y[..., 2]))); Y[l, 1], Y[l, 2], Y[l, 3], Y[l, 5] = (x - gx)[l], (y - gy)[l], k[2], 0.3 * k[3]
+        i_, j_ = int(round(y)), int(round(x)); Y[i_, j_, 0] = 1; Y[i_, j_, 5] = k[3]
     return np.clip(im, 0, 255), np.clip(t, 0, 255), Y
 
 
@@ -123,7 +124,7 @@ def tappio(P, S, x, Y):
     import jax, jax.numpy as jnp
     o, u = eteen(P, S, x, True); z = o[..., 0]; p = jnp.clip(jax.nn.sigmoid(z), 1e-6, 1 - 1e-6); h, w, n = Y[..., 0], Y[..., 4], Y[..., 5]; pos = (h >= 0.999).astype(jnp.float32); N = jnp.maximum(pos.sum(), 1.0)
     L1 = -((1 - p) ** 2 * jax.nn.log_sigmoid(z) * pos).sum() / N - ((1 - h) ** 4 * p ** 2 * jax.nn.log_sigmoid(-z) * w * (1 - pos)).sum() / N; L2 = (jnp.abs(o[..., 1:3] - Y[..., 1:3]).sum(-1) * n).sum() / jnp.maximum(n.sum(), 1.0)
-    v = Y[..., 3].astype(jnp.int32); q = (v >= 0) * n; L3 = -(jnp.take_along_axis(jax.nn.log_softmax(o[..., 3:6]), jnp.maximum(v, 0)[..., None], -1)[..., 0] * q).sum() / jnp.maximum(q.sum(), 1.0); return L1 + L2 + 0.3 * L3, (u, jnp.stack([L1, L2, L3]))
+    v = Y[..., 3].astype(jnp.int32); q = (v >= 0) * (n > 0); L3 = -(jnp.take_along_axis(jax.nn.log_softmax(o[..., 3:6]), jnp.maximum(v, 0)[..., None], -1)[..., 0] * q).sum() / jnp.maximum(q.sum(), 1.0); return L1 + L2 + 0.3 * L3, (u, jnp.stack([L1, L2, L3]))
 
 
 def mittaa(D, ix, P, S, raja=0.3, kuvia=1500, et=3.5):

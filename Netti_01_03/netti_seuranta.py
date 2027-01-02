@@ -42,6 +42,7 @@ import cv2
 import numpy as np
 
 import aikaperusta as aikap
+import etsintaverkko
 import kahva_malli as km
 import kivi_haku
 import kivi_netti as kv
@@ -221,6 +222,16 @@ SAAP_GRAN_VALI = 2                # graniittikanava: ehdokashaku joka n:s yksilo
 SAAP_B_HYVAKSY_G = 3             # graniittirata (kanava ei tunne varia) hyvaksytaan, kun B toteaa kiven vahintaan taman monessa pisteessa ...
 SAAP_KAHVA_G = 3                 # ... ja heiton kiven varinen kahva nakyy kiven keskella vahintaan taman monessa B-pyynnossa ja ...
 SAAP_KAHVA_OSUUS_G = 0.2         # ... vahintaan taman osassa radan B-pyynnoista (sweeperin kuviollinen paita on graniitin nakoinen: B hyvaksyy sen, mutta kahvaa ei ole; osuusraja estaa pitkan radan satunnaisten osumien kertymisen)
+SAAP_VERKKO_VALI = 3              # etsintaverkko (etsintaverkko.py): ehdokashaku joka n:s yksilollinen ruutu
+SAAP_VERKKO_Y_CM = (0.0, 1100.0)  # verkon hakualue: kivi kelpaa viela pesan edessa, jos harjaajat peittivat sen hog-viivalla (muut kanavat: SAAP_Y_CM)
+SAAP_VERKKO_P = 0.35              # verkon ehdokkaan pienin todennakoisyys; ehdokkaan varin on oltava heiton kiven vari
+SAAP_VERKKO_RATA = (6, 0.6, 2.0)  # verkon rata hyvaksytaan ilman graniittitodistetta (runko varjossa tai harjaajien takana), kun pisteita on vahintaan nain monta, todennakoisyyden mediaani on vahintaan tama
+                                  # ja erillinen kivi / ei kivi -verkko antaa radan kuville vahintaan taman luvun
+VERKKO_B = (0.6, 8.0, 0.2, 0.7)   # etsintaverkon loyto todistaa kiven, kun graniittiosuus ei riita: p vahintaan; B-sovitus kelpaa paikaksi, jos se on enintaan nain kaukana (cm) ja jaannos enintaan tama;
+                                  # muuten paikka on verkon oma (tarkkuus muutama cm), jos p on vahintaan viimeinen luku
+KAUKO_VERKKO_AUKKO = 6            # kaukopaan seuranta: kun B-paikkaa ei ole ollut nain moneen ruutuun, kivi etsitaan verkolla ...
+KAUKO_VERKKO_VALI = 3             # ... joka n:s ruutu, ja loydetty paikka on tarkan sovituksen (B) alkuarvo
+KAUKO_VERKKO_P = 0.4
 SAAP_KAHVA_CM = 6.0              # kahvan blobin keskipiste enintaan taman kaukana radan pisteesta
 SAAP_B_VALI = 3                  # ... ja B pyydetaan radan uusimmalle pisteelle taman monen ruudun valein (vain kulkevalle radalle)
 # kaukopaan seuranta: kivi tunnistettu -> seuranta (A + B) pysahtymiseen asti
@@ -840,7 +851,7 @@ def tviiva_ruutu(pts, Y_raja=KELLO_TVIIVA_Y_CM, ikkuna=KELLO_TVIIVA_IKKUNA_CM):
 
 class Naytteet:
     """Yksi yksilollinen ruutu: A (kahvan sentroidi) ja B (tarkka sovitus), maakoordinaatit cm."""
-    __slots__ = ("f", "A", "ala", "B", "Bs", "Bk", "rms", "kelv", "peitto", "odottaa", "poik", "lepo")
+    __slots__ = ("f", "A", "ala", "B", "Bs", "Bk", "rms", "kelv", "peitto", "odottaa", "poik", "lepo", "verkko")
 
     def __init__(self, f, A=None, ala=0):
         self.f, self.A, self.ala = f, A, ala
@@ -848,6 +859,7 @@ class Naytteet:
         self.Bk = None                         # levossa: graniittisovitus (kivi todettu) kauempana kuin B_LEPO_POIK_CM viritetysta kahvasta: kivi on muualla kuin kahva
         self.poik = None                       # B:n etaisyys alkuarvosta (A / ennuste), cm
         self.lepo = False                      # levossa viritetylle kahvalle pyydetty B (tiukempi kiven hyvaksynta: B_LEPO_POIK_CM)
+        self.verkko = None                     # etsintaverkon loyto (X, Y, p), jos B pyydettiin siita
 
     def paikka(self):
         """Paras tunnettu paikka: B, muuten pehmea B (kelvollisia >= SOFT_KELV), muuten A."""
@@ -1712,6 +1724,8 @@ class Saapuminen:
         self.radat_g = []                                 # graniittikanavan radat: kiven runko (ei kahvan vari), joten kahvan piilossaolo / koko / vari ei estä loytymista
         self.haku = analyysi.graniittihaku(self.puoli) if analyysi.tarkka else None
         self._n_g = 0
+        self.radat_v = []                                 # etsintaverkon radat (kivi yksittaisesta kuvasta: toimii myos, kun harjaajat peittavat osan kivesta)
+        self.verkko = analyysi.etsija(self.puoli, True) if analyysi.tarkka else None
         heitto.saapuminen = "haku"
 
     def _maski(self, roi):
@@ -1810,23 +1824,34 @@ class Saapuminen:
             self._n_g += 1
             if self._n_g % SAAP_GRAN_VALI == 0:
                 self._liita(self.radat_g, [(f, c["X"], c["Y"], int(c["ala"])) for c in self.haku.ehdokkaat(ruutu)], f, "graniitti")
+        if self.verkko is not None:
+            self._n_v = getattr(self, "_n_v", 0) + 1
+            if self._n_v % SAAP_VERKKO_VALI == 0:
+                self._liita(self.radat_v, [(f, X, Y, int(100 * p)) for X, Y, p, vari in self.verkko.etsi(ruutu, SAAP_VERKKO_P) if vari == h.vari and SAAP_VERKKO_Y_CM[0] <= Y <= SAAP_VERKKO_Y_CM[1]], f, "verkko")
         # B (asynkroninen) vain kulkevan radan uusimmalle pisteelle: kivella on graniittirunko (peitto 0,34-0,95), sweeperin kasivarsinauhalla ei (0,06-0,28)
-        for radat in (self.radat, self.radat_g):
+        for radat in (self.radat, self.radat_g, self.radat_v):
             for r in radat:
                 if len(r) >= 3 and r[-1][0] == f and f - r.f_b >= SAAP_B_VALI and self._kulkee(r):
                     r.f_b = f
                     if r.lahde == "graniitti":
                         r.pyynnot += 1
                         r.kahva_n += self._kahva_lahella(ruutu, r[-1][1], r[-1][2])
-                    self.an.pyyda_b(self, r.heitto, r.heitto.naytteet[-1], ruutu, r[-1][1], r[-1][2])
+                    self.an.pyyda_b(self, r.heitto, r.heitto.naytteet[-1], ruutu, r[-1][1], r[-1][2], verkko=(r[-1][1], r[-1][2], 0.01 * r[-1][3]) if r.lahde == "verkko" else None)
                     if kierreverkko.kaytossa():
                         self._kivikuva(r, f, ruutu)
-        for radat, b_raja in ((self.radat, SAAP_B_HYVAKSY), (self.radat_g, SAAP_B_HYVAKSY_G)):
+        for radat, b_raja in ((self.radat, SAAP_B_HYVAKSY), (self.radat_g, SAAP_B_HYVAKSY_G), (self.radat_v, SAAP_B_HYVAKSY)):
             for r in radat:
-                if len(r) >= SAAP_PISTEITA_B and sum(1 for q in r.heitto.naytteet if q.kivi()) >= b_raja and (r.lahde == "kahva" or r.kahva_n >= max(SAAP_KAHVA_G, SAAP_KAHVA_OSUUS_G * r.pyynnot)) and self._kulkee(r) and self._on_kivi(r):
+                if len(r) >= SAAP_PISTEITA_B and sum(1 for q in r.heitto.naytteet if q.kivi()) >= b_raja and (r.lahde != "graniitti" or r.kahva_n >= max(SAAP_KAHVA_G, SAAP_KAHVA_OSUUS_G * r.pyynnot)) and self._kulkee(r) and self._on_kivi(r) and (r.lahde != "verkko" or self._verkko_kelpaa(r)):
                     self._hyvaksy(r)
                     return False
         return True
+
+    def _verkko_kelpaa(self, r):
+        """Etsintaverkon rata: joko B-sovitus loysi graniittirungon kuten muissakin radoissa, tai verkko on varma pitkaan ja erillinen kivi / ei kivi -verkko on samaa mielta."""
+        if sum(1 for q in r.heitto.naytteet if q.kivi() and (q.peitto or 0.0) >= PEITTO_MIN) >= SAAP_B_HYVAKSY:
+            return True
+        n, p, z = SAAP_VERKKO_RATA
+        return len(r) >= n and np.median([q[3] for q in r]) >= 100 * p and r.kivi_z is not None and r.kivi_z >= z
 
     def _kivikuva(self, r, f, ruutu):
         """Leike radan uusimman pisteen ymparilta kivi / ei kivi -tarkistusta varten (viimeiset 6 talteen)."""
@@ -2011,7 +2036,20 @@ class KaukoSeuranta(_Seuranta):
         self.f_paattyi = None
         self.n_ruutu = 0
         self.hukka = 0
-        analyysi.tapahtumat.append(("kauko_alku", heitto.tunnus, rata[-1][0], f"{self.puoli} {heitto.vari}" + (" (graniitti)" if getattr(rata, "lahde", "kahva") == "graniitti" else "")))
+        self.verkko = analyysi.etsija(self.puoli, False)
+        self.n_verkko = 0                                 # verkon antamien alkuarvojen maara
+        analyysi.tapahtumat.append(("kauko_alku", heitto.tunnus, rata[-1][0], f"{self.puoli} {heitto.vari}" + (f" ({rata.lahde})" if getattr(rata, "lahde", "kahva") != "kahva" else "")))
+
+    def _verkko_paikka(self, ruutu, Xp, Yp, aukko):
+        """Hukassa oleva kivi etsintaverkolla ennusteen ymparilta: (X, Y, p) tai None. Ennen heittoa paikallaan olleita kivia ei oteta, eika kivi palaa taaksepain."""
+        paras, d_paras = None, min(35.0 + 3.0 * aukko, 220.0)
+        for X, Y, p, vari in self.verkko.etsi(ruutu, KAUKO_VERKKO_P, (Xp, Yp)):
+            if vari != self.vari or any(np.hypot(X - q[0], Y - q[1]) <= 12.0 for q in self.kartta) or Y > float(self.heitto.lepo[1]) + 25.0:
+                continue
+            d = float(np.hypot(X - Xp, Y - Yp)) - 40.0 * p
+            if d < d_paras:
+                paras, d_paras = (X, Y, p), d
+        return paras
 
     # ---- ennuste ----------------------------------------------------------------------------------------------------------------
     def _ennuste(self, f):
@@ -2094,8 +2132,14 @@ class KaukoSeuranta(_Seuranta):
             esi = None
         kh.naytteet.append(n)
         v = self._nopeus_ruutu()
+        ev = None
+        if self.verkko is not None and f - f_paikka_ed >= KAUKO_VERKKO_AUKKO and self.n_ruutu % KAUKO_VERKKO_VALI == 0:
+            ev = self._verkko_paikka(ruutu, Xp, Yp, f - f_paikka_ed)
+        if ev is not None:                                # kivi nakyy muualla kuin ennuste: tarkka sovitus siita
+            self.n_verkko += 1
+            self.an.pyyda_b(self, kh, n, ruutu, ev[0], ev[1], laaja=True, verkko=ev)
         vali = KAUKO_B_LIIKKUU_RUUTUA if v > 1.0 else (KAUKO_B_HIDAS_RUUTUA if v > 0.1 else KAUKO_B_LEPO_RUUTUA)
-        if self.n_ruutu % vali == 0:
+        if self.n_ruutu % vali == 0 and ev is None:
             self.an.pyyda_b(self, kh, n, ruutu, X0, Y0, (Xp, Yp) if luotettava else None, laaja=v > 1.0, esi=esi)
         if KAUKO_KIERTO_Y_MIN_CM <= Y0 <= (KIERTO_Y_MAX_VERKKO_CM if kierreverkko.kaytossa() else KAUKO_KIERTO_Y_MAX_CM) and len(kh.kierto_kehykset) < KAUKO_KIERTO_MAX_RUUTUJA and (a is not None or luotettava):
             self._kierto_leike(kh, n, ruutu, X0, Y0)
@@ -2432,6 +2476,7 @@ class Analyysi:
         self.laske_kierre = bool(kierre) and self.tarkka
         self.M = {p: Mittari(kansio, p) for p in paat}
         self._haut = {}                                 # graniittihaku (kivi_haku) per puolisko, luodaan ensimmaisella kaytolla
+        self._etsijat = {}                              # etsintaverkko (etsintaverkko.Etsija) per (puolisko, hakualue)
         self._haut_k = {}                               # ... ja hack-alueelle
         self.pool = self.est_pool = self.kierto_pool = self.kauko_pool = None
         if self.tarkka and saikeet > 0:
@@ -2541,6 +2586,15 @@ class Analyysi:
             else:
                 jaa.append((f_val, h))
         self._merkki_odottavat = jaa
+
+    def etsija(self, puoli, saapuminen):
+        """Etsintaverkko puoliskolle (valimuistissa) tai None, jos verkko ei ole kaytossa. saapuminen: vain kaukopaan hakualue (hog-viivan ymparisto), muuten koko puolisko."""
+        if not etsintaverkko.kaytossa():
+            return None
+        k = (puoli, bool(saapuminen))
+        if k not in self._etsijat:
+            self._etsijat[k] = etsintaverkko.Etsija(self.M[puoli], (-215.0, 215.0), SAAP_VERKKO_Y_CM) if saapuminen else etsintaverkko.Etsija(self.M[puoli])
+        return self._etsijat[k]
 
     def graniittihaku_hack(self, puoli):
         """Hack-alueen graniittihaku (valimuistissa): kivi levossa rungosta (viritys)."""
@@ -2659,9 +2713,9 @@ class Analyysi:
         (aja_reaaliaika). Ei sovi live-virtaan, jossa kone ei voi odottaa."""
         self.toistettava = bool(paalla)
 
-    def pyyda_b(self, hp, heitto, naytteet, ruutu, X0, Y0, ennuste=None, laaja=False, esi=None):
+    def pyyda_b(self, hp, heitto, naytteet, ruutu, X0, Y0, ennuste=None, laaja=False, esi=None, verkko=None):
         """B-mittaus naytteelle: tyoprosessille (leike) tai suoraan (ei poolia / sim ilman prosesseja). Reaaliajassa ruuhkautuessa B jatetaan pois. ennuste: luotettava
-        (B-pohjainen) paikkaennuste (X, Y), jonka suhteen tulos hyvaksytaan myos silloin, kun alkuarvo (A) oli harhainen."""
+        (B-pohjainen) paikkaennuste (X, Y), jonka suhteen tulos hyvaksytaan myos silloin, kun alkuarvo (A) oli harhainen. verkko: etsintaverkon loyto (X, Y, p), josta B pyydetaan."""
         if not self.tarkka:
             return
         if self.pool is not None and not self.synkroninen and not self.toistettava and len(self.tyot) > 24:
@@ -2671,6 +2725,7 @@ class Analyysi:
         if v is None:
             return
         naytteet.odottaa = True
+        naytteet.verkko = verkko
         alku = (X0, Y0) if ennuste is None else (X0, Y0, float(ennuste[0]), float(ennuste[1]))
         if self.pool is not None:
             fut = self.pool.submit(tyo_b, (id(naytteet), hp.puoli, v[0], v[1], v[2], X0, Y0, laaja, esi))
@@ -2683,6 +2738,19 @@ class Analyysi:
         pikseleita vahintaan B_VAIN_KELV, pehmea B (Bs) kun vahintaan SOFT_KELV, ja ennusteen lahella olevalla vahvistetun heiton paikalla heikko B (pesan varilliset
         renkaat: kelvollisia pikseleita vain muutama prosentti, mutta paikka on silti paljon tarkempi kuin A)."""
         naytteet.odottaa = False
+        self._liita_sovitus(heitto, naytteet, s, alku)
+        if naytteet.verkko is not None and not naytteet.kivi():                # graniittia ei nay tarpeeksi, mutta etsintaverkko tunnistaa kiven
+            X, Y, p = naytteet.verkko
+            if p < VERKKO_B[0]:
+                return
+            if s is not None and "virhe" not in s and np.hypot(s["X"] - X, s["Y"] - Y) <= VERKKO_B[1] and s["rms"] <= VERKKO_B[2] and s["kelvolliset"] >= B_VAIN_KELV:
+                naytteet.Bs = (s["X"], s["Y"])
+            elif p >= VERKKO_B[3]:
+                naytteet.Bs = (X, Y)
+            heitto.b_laskuri += naytteet.Bs is not None
+
+    def _liita_sovitus(self, heitto, naytteet, s, alku):
+        """B-sovituksen hyvaksynta (ks. _liita_b)."""
         if s is None or "virhe" in s:
             return
         poik = float(np.hypot(s["X"] - alku[0], s["Y"] - alku[1]))

@@ -19,7 +19,7 @@ VARIT = ("keltainen", "punainen", "sininen")
 RAJA = 0.3                               # ehdokkaan pienin todennäköisyys
 _KANSIO = os.path.dirname(os.path.abspath(__file__))
 ALUEET = (((-215.0, 215.0), (-195.0, 1150.0)), ((-110.0, 110.0), (-390.0, -195.0)))   # (X, Y) cm: rata ja pesä, hackin seutu
-PAINOT = os.path.join(_KANSIO, "etsintaverkko.onnx")
+PAINOT = os.environ.get("NETTI_ETSINTAVERKKO_PAINOT") or os.path.join(_KANSIO, "etsintaverkko.onnx")
 
 
 def kaytossa():
@@ -85,3 +85,22 @@ class Alue:
 
     def maahan(self, x, y):
         return kv.maan_paikka(self.m.cam, self.x0 + self.deci * x, self.y0 + self.deci * y, z=Z_KIVI)
+
+
+class Etsija:
+    """Kiven etsintä ruudusta verkolla: etsi(ruutu) -> [(X, Y, p, väri)] maakoordinaateissa (cm), varmin ensin. Yksi olio vain yhteen säikeeseen."""
+
+    def __init__(self, mittari, X=None, Y=None, painot=PAINOT):
+        self.alue = Alue(mittari, X, Y); self.ok = self.alue.sallittu(); self.net = cv2.dnn.readNetFromONNX(painot)
+
+    def etsi(self, ruutu, raja=RAJA, keski=None, koko=(160, 160)):
+        """keski = (X, Y): tutkitaan vain koko-kokoinen (harvennettua px) ikkuna sen ympäriltä."""
+        a = self.alue; H, W = a.koko; x0 = y0 = 0; h, w = H, W
+        if keski is not None:
+            h, w = min(koko[0], H), min(koko[1], W); x, y = a.ruudukkoon(*keski); x0, y0 = (int(min(max(round(float(q)) - n // 2, 0), N - n)) // ASKEL * ASKEL for q, n, N in ((x[0], w, W), (y[0], h, H)))
+        sl = (slice(y0, y0 + h), slice(x0, x0 + w)); kuva = cv2.remap(ruutu, a.mx[sl], a.my[sl], cv2.INTER_LINEAR); self.net.setInput(syote(kuva)[None]); out = []
+        for x, y, p, c in pura(self.net.forward()[0], raja):
+            x, y = x + x0, y + y0
+            if self.ok[min(max(int(round(y)), 0), H - 1), min(max(int(round(x)), 0), W - 1)]:
+                out.append((*a.maahan(x, y), p, VARIT[c]))
+        return out

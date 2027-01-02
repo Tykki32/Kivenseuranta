@@ -23,10 +23,10 @@ class Rata:
     """Seuratun kiven rata: tarkat paikat, lyhyet aukot täytetään sileällä käyrällä."""
 
     def __init__(self, rata, vari, kauko):
-        q = [(r[0], *paikka(r), r[5] or 0.0) for r in rata if paikka(r)]; self.vari, self.kauko = vari, kauko; self.P = np.array(sorted(q), float).reshape(-1, 4); self.F = self.P[:, 0]
+        q = [(r[0], *paikka(r), r[5] or 0.0, r[6] or 0.0) for r in rata if paikka(r)]; self.vari, self.kauko = vari, kauko; self.P = np.array(sorted(q), float).reshape(-1, 5); self.F = self.P[:, 0]
 
     def kohdassa(self, f):
-        """(X, Y, peitto | None, nopeus cm/ruutu) tai None. peitto = None: paikka on aukossa ja se on laskettu molemmin puolin olevista paikoista."""
+        """(X, Y, peitto | None, nopeus cm/ruutu, kelvolliset) tai None. peitto = None: paikka on aukossa ja se on laskettu molemmin puolin olevista paikoista."""
         if len(self.F) < 6 or not self.F[0] <= f <= self.F[-1]:
             return None
         i = int(np.searchsorted(self.F, f)); j = np.nonzero(np.abs(self.F - f) <= 24)[0]; ed = self.F[self.F <= f]; se = self.F[self.F >= f]
@@ -37,8 +37,8 @@ class Rata:
             return None
         v = float(np.hypot(cx[-2], cy[-2]))
         if i < len(self.F) and self.F[i] == f and np.hypot(self.P[i, 1] - x, self.P[i, 2] - y) < 10.0:
-            return float(self.P[i, 1]), float(self.P[i, 2]), float(self.P[i, 3]), v
-        return float(x), float(y), None, v
+            return float(self.P[i, 1]), float(self.P[i, 2]), float(self.P[i, 3]), v, float(self.P[i, 4])
+        return float(x), float(y), None, v, 0.0
 
 
 def pala(im, al, X, Y, s=8):
@@ -54,7 +54,7 @@ def ero(a, b):
 
 
 def merkitse(D, al, T=None):
-    """[(näyte, kivet [(X, Y, väri | -1, liikkuu, peitto, z)], ohita [(X, Y)])]: yhden tiedoston merkinnät."""
+    """[(näyte, kivet [(X, Y, väri | -1, liikkuu, peitto, z, kelvolliset)], ohita [(X, Y)])]: yhden tiedoston merkinnät."""
     fps = D["fps"]; R = {p: [Rata(h["rata"], h["vari"], False) for h in D["H"] if h["puoli"] == p] + [Rata(k["rata"], k["vari"], True) for k in D["K"] if k["puoli"] == p] for p in ("vasen", "oikea")}; out, ehka = [], {}
     for p in R:                                                               # radan "kivi / ei kivi": mediaani kuvista, joissa radan kohdalla on ehdokas
         for r in R[p]:
@@ -74,10 +74,10 @@ def merkitse(D, al, T=None):
             if r.z is not None and r.z < 0 and (z is None or z < 3):           # koko rata on "ei kivi": seuranta on tarttunut esimerkiksi raitapaitaan
                 ohi.append((k[0], k[1])); continue
             if k[2] is not None and k[2] >= 0.35 and (z is None or z > -4):
-                kivet.append((k[0], k[1], ev.VARIT.index(r.vari), k[3] > 0.3, k[2], 0.0 if z is None else z))
+                kivet.append((k[0], k[1], ev.VARIT.index(r.vari), k[3] > 0.3, k[2], 0.0 if z is None else z, k[4]))
             else:
                 l = [c for c in E if c["B"] and np.hypot(c["B"][0] - k[0], c["B"][1] - k[1]) <= LIIKE_CM and c["peitto"] >= 0.3]
-                c = max(l, key=lambda c: c["peitto"], default=None); (kivet.append((*c["B"], ev.VARIT.index(r.vari), k[3] > 0.3, c["peitto"], c["z"])) if c else ohi.append((k[0], k[1])))
+                c = max(l, key=lambda c: c["peitto"], default=None); (kivet.append((*c["B"], ev.VARIT.index(r.vari), k[3] > 0.3, c["peitto"], c["z"], c["kelv"])) if c else ohi.append((k[0], k[1])))
         for c in sorted(E, key=lambda c: -(c.get("peitto") or 0)):
             if c["B"] is None:
                 continue
@@ -85,7 +85,7 @@ def merkitse(D, al, T=None):
             if any(np.hypot(X - q[0], Y - q[1]) < 16.0 for q in kivet) or d > 22.0:
                 continue
             if c["rms"] <= 0.3 and ((v >= 0 and (p >= 0.6 and z > -4 or p >= 0.45 and z > 3 or p >= 0.33 and z > 9)) or (v < 0 and p >= 0.7 and z > 1)):
-                kivet.append((X, Y, v, False, p, z))
+                kivet.append((X, Y, v, False, p, z, c["kelv"]))
             elif p >= 0.4 or z > 0 and p >= 0.25 or z > 4:
                 ohi.append((X, Y))
         for c in T[i] if T else ():                                            # etsintäverkon ehdotukset, jotka tarkista.py on tarkistanut täystarkasta kuvasta
@@ -93,7 +93,7 @@ def merkitse(D, al, T=None):
             if any(np.hypot(X - q[0], Y - q[1]) < 16.0 for q in kivet):
                 continue
             if c["p"] >= 0.4 and z >= 7.5 or c["p"] >= 0.35 and runko:
-                kivet.append((*(c["B"] if runko else (X, Y)), ev.VARIT.index(c["vari"]), False, max(c["peitto"], 0.6), max(z, 0.0)))
+                kivet.append((*(c["B"] if runko else (X, Y)), ev.VARIT.index(c["vari"]), False, max(c["peitto"], 0.6), max(z, 0.0), c["kelv"] if runko else 0.0))
             elif z >= -1.0 or c["peitto"] >= 0.5:
                 ohi.append((X, Y)); ehka.setdefault(s["puoli"], []).append((i, X, Y, ev.VARIT.index(c["vari"]), c["peitto"], z))
         out.append([s, kivet, ohi])
@@ -103,7 +103,7 @@ def merkitse(D, al, T=None):
             if len(r) >= 8 and max(f) - min(f) >= 40 * fps:
                 for i, X, Y, v, pt, z in r:
                     if not any(np.hypot(X - k[0], Y - k[1]) < 16.0 for k in out[i][1]):
-                        out[i][1].append((X, Y, v, False, 0.6, max(z, 0.0)))
+                        out[i][1].append((X, Y, v, False, 0.6, max(z, 0.0), 0.0))
     for p in ("vasen", "oikea"):                                              # paikallaan olevat kivet: sama kohta eri kuvissa
         T = [o for o in out if o[0]["puoli"] == p]; ry = []
         for o in T:
@@ -112,9 +112,9 @@ def merkitse(D, al, T=None):
                     continue
                 g = next((g for g in ry if np.hypot(g["X"] - k[0], g["Y"] - k[1]) <= PAIKKA_CM and o[0]["f"] - g["f1"] <= TAUKO_S * fps), None)
                 if g is None:
-                    ry.append(dict(X=k[0], Y=k[1], f0=o[0]["f"], f1=o[0]["f"], n=1, v=collections.Counter([k[2]])))
+                    ry.append(dict(X=k[0], Y=k[1], f0=o[0]["f"], f1=o[0]["f"], n=1, v=collections.Counter([k[2]]), k=[k[6]]))
                 elif o[0]["f"] != g["f1"]:
-                    g["n"] += 1; g["f1"] = o[0]["f"]; g["v"][k[2]] += 1; w = 1.0 / min(g["n"], 15); g["X"] += w * (k[0] - g["X"]); g["Y"] += w * (k[1] - g["Y"])
+                    g["n"] += 1; g["f1"] = o[0]["f"]; g["v"][k[2]] += 1; g["k"].append(k[6]); w = 1.0 / min(g["n"], 15); g["X"] += w * (k[0] - g["X"]); g["Y"] += w * (k[1] - g["Y"])
         kuvat = {}; kuva = lambda o: kuvat.setdefault(id(o), cv2.imdecode(np.frombuffer(o[0]["jpg"], np.uint8), 1)); tau = al[p].tausta
         for g in ry:
             g["vari"] = next((a for a, b in g["v"].most_common() if a >= 0), -1); g["malli"] = []
@@ -139,7 +139,7 @@ def merkitse(D, al, T=None):
                     o[2] += [(g["X"], g["Y"])] if sis else []; continue
                 m = sorted(g["malli"], key=lambda m: abs(m[0] - f))[:3]; e = min(ero(q, a) for _, a in m); t = pala(tau, al[p], g["X"], g["Y"]); et = ero(q, t)
                 if e < 9.0 and et > 1.8 * e and et > 12.0:
-                    o[1].append((g["X"], g["Y"], g["vari"], False, 0.65, 5.0))
+                    o[1].append((g["X"], g["Y"], g["vari"], False, 0.65, 5.0, float(np.median(g["k"]))))
                 elif sis and g["n"] >= 3 or e < 0.8 * et and et > 10.0:
                     o[2].append((g["X"], g["Y"]))                             # joku on kiven edessä, tai kivi on vasta tulossa tai juuri lähdössä
             o[2] = [q for q in o[2] if not any(np.hypot(q[0] - k[0], q[1] - k[1]) < 14.0 for k in o[1])]
@@ -184,7 +184,7 @@ def main():
             print(os.path.basename(t), "kuvia", len(I), "kiviä", len(KI), "ohitettavia", len(OH), "paloja", len(PA), flush=True)
     np.savez_compressed(os.path.join(a.ulos, "indeksi.npz"), alku=np.array(alku, np.int64), kuvat=np.array(I, np.int64), kivet=np.array(KI, np.float32), ohita=np.array(OH, np.float32).reshape(-1, 5), pelit=np.array([k[0] for k in kam]), puolet=np.array([k[1] for k in kam]),
                         **{f"tausta{i}": v[0] for i, v in enumerate(kam.values())}, **{f"sallittu{i}": v[1] for i, v in enumerate(kam.values())})
-    g2.close(); np.savez_compressed(os.path.join(a.ulos, "palat.npz"), alku=np.array(pala_alku, np.int64), palat=np.array(PA, np.int64).reshape(-1, 4), kivet=np.array(PK, np.float32).reshape(-1, 7), ohita=np.array(PO, np.float32).reshape(-1, 3), pelit=np.array([k[0] for k in kam]))
+    g2.close(); np.savez_compressed(os.path.join(a.ulos, "palat.npz"), alku=np.array(pala_alku, np.int64), palat=np.array(PA, np.int64).reshape(-1, 4), kivet=np.array(PK, np.float32).reshape(-1, 8), ohita=np.array(PO, np.float32).reshape(-1, 3), pelit=np.array([k[0] for k in kam]))
     if a.zip:                                                                 # kuvat noin 180 Mt:n osina ja osat.txt; JPEG ei pakkaudu, joten vain talletus
         with open(os.path.join(a.ulos, "kuvat.bin"), "rb") as f:
             n = 0
