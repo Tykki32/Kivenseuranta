@@ -762,11 +762,17 @@ def kopioton(fps_lahde, fps_ulos):
     return float(fps_lahde) >= float(fps_ulos) - 0.5
 
 
+def aseta_aikaperusta(fps_lahde, fps_ulos):
+    """Aikaperustan ruutunopeudet talle prosessille: kutsutaan aina ennen aikap.Aikajana:a. Paaprosessi laskee kaukopaan ajat itse, ja siella oletus 30 r/s jai voimaan: 25 r/s -videon kaukopaan ajat
+    olivat 17 % liian lyhyita ja kierrosnopeus 20 % liian suuri."""
+    aikap.FPS_LAHDE, aikap.FPS_ULOS = float(fps_lahde), float(fps_ulos)
+
+
 def valmistele_rata(f, X, Y, fps_lahde=25.0, fps_ulos=30.0, lisa_f=None, korjaa=True, tiedot=None):
     """Kelvollisten (ruutu, X, Y) -naytteiden esikasittely viivaestimaattia varten: jarjestys, aikaperusta (aikaperusta.Aikajana: lahdevirran kopioruudut pois, todellinen aika) ja (korjaa)
     B-sovituksen hog-viivan harhan korjaus (korjaa_hog_harha). Palauttaa (t, X, Y, t_lisa); t_lisa = lisa_f:n ruutujen ajat (kierteen mittauksen ruudut) tai None.
     tiedot (dict): saa radan lahderuutujen taajuuden R (aikaperusta.arvioi_lahdetaajuus: 25 tai 30 r/s radan omasta liikkeesta)."""
-    aikap.FPS_LAHDE, aikap.FPS_ULOS = float(fps_lahde), float(fps_ulos)
+    aseta_aikaperusta(fps_lahde, fps_ulos)
     f = np.asarray(f, float)
     X = np.asarray(X, float)
     Y = np.asarray(Y, float)
@@ -2311,6 +2317,7 @@ class KaukoSeuranta(_Seuranta):
                 torm = dict(f=float(f1), v_ennen=float(v1), v_jalkeen=float(v2))
                 break
         try:                                               # aikaperusta (lahdevirran ruutuindeksi): todellinen aika paikoille
+            aseta_aikaperusta(self.an.fps_lahde, self.an.fps)
             t_korj = [float(x) for x in aikap.Aikajana(F, P[:, 1], kopiot_ohitettu=True, R=(h.viivat or {}).get("lahdetaajuus"),
                                                               kello=kopioton(self.an.fps_lahde, self.an.fps)).aika(F)]
         except Exception:
@@ -3049,6 +3056,7 @@ class Analyysi:
             self._lykatyt[h.tunnus] = (h, kh, F, Y)                # kaukopaan alias-ratkaisu kayttaa heittopaan mittausta ennakkona: odotetaan sen valmistumista (ei jumiteta analyysia), kuten sim-ajossa; myos silloin, kun lopullinen estimaatti (josta heittopaan kierto kaynnistyy) on viela kesken (kuormitettu kone)
             return
         try:
+            aseta_aikaperusta(self.fps_lahde, self.fps)
             aj = aikap.Aikajana(F, Y, kopiot_ohitettu=True, R=(h.viivat or {}).get("lahdetaajuus"), kello=kopioton(self.fps_lahde, self.fps))
         except Exception:
             h.kauko_kierto_tila = "virhe"

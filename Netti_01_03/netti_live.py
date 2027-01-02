@@ -39,6 +39,7 @@ import unicodedata
 import cv2
 import numpy as np
 
+import aikaleimat
 import netti_aani as na
 import netti_geom as ng
 import netti_kierre as nk
@@ -580,6 +581,8 @@ class GpuKahva:
         p = self.p
         if p is None:
             return 0.0
+        if prop == cv2.CAP_PROP_POS_MSEC:
+            return 1000.0 * getattr(p, "aika_s", -1.0)                       # aikaleima (-1: moduuli on kaannetty ennen aikaleimoja, tai ruudulla ei ole sita)
         return {cv2.CAP_PROP_FPS: p.fps, cv2.CAP_PROP_FRAME_COUNT: p.ruutuja, cv2.CAP_PROP_FRAME_WIDTH: float(p.leveys),
                 cv2.CAP_PROP_FRAME_HEIGHT: float(p.korkeus)}.get(prop, 0.0)
 
@@ -620,6 +623,7 @@ class Lahde:
         self.harvennus = 1                                    # analyysiin joka n:s lahteen ruutu (yli ANALYYSI_FPS_MAX: 60 fps -> 30 fps)
         self.purku, self.purku_laite = purku or "cpu", purku_laite
         self.gpu = False                                      # viimeisin avaus: purku naytonohjaimella (GpuKahva)
+        self._nopeus_mitattu = None                           # (ilmoitettu nopeus, ruutujen valista mitattu nimellisnopeus) epatavallisen nopeuden videolle
         self._purku_ilmoitus = None                           # viimeksi tulostettu purkurivi (tulostetaan vain muuttuessa)
         self._avaa()
 
@@ -738,30 +742,60 @@ class Lahde:
             raise SystemExit("Videolahdetta ei voitu avata")
         fps = self.cap.get(cv2.CAP_PROP_FPS)
         self.fps_lahde = float(fps) if fps and 1.0 < fps < 120.0 else 30.0
+        ilmoitettu = self.fps_lahde
+        self.fps_lahde = self._nimellisnopeus(ilmoitettu)
         self.harvennus = harvennus(self.fps_lahde)
         self.fps = self.fps_lahde / self.harvennus
         if self.tiedosto:
             n = self.cap.get(cv2.CAP_PROP_FRAME_COUNT)
-            self.ruutuja = int(n) if n and n > 0 else None
+            self.ruutuja = int(round(n * self.fps_lahde / ilmoitettu)) if n and n > 0 else None
         if self.tiedosto and self.alku_s:
-            self.cap.set(cv2.CAP_PROP_POS_FRAMES, int(self.alku_s * self.fps) * self.harvennus)
+            self.kelaa(self.cap)
+
+    def _nimellisnopeus(self, fps):
+        """Lahteen nimellinen ruutunopeus. Tiedostolle, jonka ilmoitettu (keski)nopeus ei ole mikaan tavallinen nopeus, se mitataan alun ruutujen aikaleimoista (aikaleimat.nimellisnopeus)."""
+        if not self.tiedosto or aikaleimat.on_vakionopeus(fps):
+            return fps
+        if self._nopeus_mitattu is None or self._nopeus_mitattu[0] != fps:
+            cap, ajat = self._avaa_cap(self.tiedosto, cv2.CAP_ANY), []
+            while len(ajat) < 300 and cap.grab():
+                ajat.append(cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0)
+            cap.release()
+            self._nopeus_mitattu = (fps, aikaleimat.nimellisnopeus(ajat, fps))
+            if self._nopeus_mitattu[1] != fps:
+                print(f"Videossa on vaihteleva ruutunopeus (keskimaarin {fps:.2f} r/s): analysoidaan nopeudella {self._nopeus_mitattu[1]:.2f} r/s, ja ajat luetaan videon aikaleimoista", flush=True)
+        return self._nopeus_mitattu[1]
+
+    def kelaa(self, cap):
+        """Tiedoston kahva kohtaan alku_s."""
+        if self._nopeus_mitattu is not None and self._nopeus_mitattu[0] != self._nopeus_mitattu[1]:
+            cap.set(cv2.CAP_PROP_POS_MSEC, 1000.0 * self.alku_s)               # vaihteleva nopeus: ruudun jarjestysnumero ei kerro aikaa
+        else:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(self.alku_s * self.fps) * self.harvennus)
+
+    def lukija(self, cap, kopioi=False, ilmoita=None):
+        """Ruutujen numerointi videon aikaleimoista (aikaleimat.Lukija)."""
+        return aikaleimat.Lukija(cap, self.fps_lahde, self.harvennus, int(self.alku_s * self.fps) if self.tiedosto else 0, kopioi, ilmoita)          # virroissa ruutunumero alkaa nollasta
 
     def ruudut(self):
-        f = int(self.alku_s * self.fps) if self.tiedosto else 0           # virroissa ruutunumero alkaa nollasta
+        lukija = self.lukija(self.cap, ilmoita=lambda teksti: print(teksti, flush=True))
+        try:
+            yield from self._ruudut(lukija)
+        finally:
+            if lukija.yhteenveto():
+                print(lukija.yhteenveto(), flush=True)
+
+    def _ruudut(self, lukija):
+        f = int(self.alku_s * self.fps) if self.tiedosto else 0
         f_loppu = int(self.loppu_s * self.fps) if self.loppu_s else None
         f_virta = f                                                         # pakattu virta: purettu videoaika lasketaan tasta (uudelleenavaus aloittaa virran alusta)
         virheita = 0
         varoitettu = False
+        t_luettu = time.monotonic()                                         # live: viimeisin onnistunut luku (katkon pituus)
         while f_loppu is None or f < f_loppu:
             self._f = f
-            ok = True
-            for _ in range(self.harvennus - 1):                # harvennus: valiin jaavat ruudut vain ohitetaan (grab: ei muunnosta BGR:ksi)
-                ok = self.cap.grab()
-                if not ok:
-                    break
-            if ok:
-                ok, fr = self.cap.read()
-            if not ok:
+            osa = lukija.seuraava()
+            if not osa:
                 if not self.live or self.testi_live:
                     self.loppui = True
                     return
@@ -772,19 +806,28 @@ class Lahde:
                 try:
                     self.cap.release()
                     self._avaa()
-                except Exception:
-                    pass
-                f_virta = f
-                continue
-            virheita = 0
-            if self.virta is not None:
-                self.virta.purettu_s = (f + 1 - f_virta) / self.fps
-            if fr.shape[1] != RUUTU_W or fr.shape[0] != RUUTU_H:
-                if not varoitettu:
-                    print(f"Huom: ruudun koko {fr.shape[1]} x {fr.shape[0]}, skaalataan {RUUTU_W} x {RUUTU_H} (kalibrointi on tehty talle koolle)", file=sys.stderr)
-                    varoitettu = True
-                fr = cv2.resize(fr, (RUUTU_W, RUUTU_H), interpolation=cv2.INTER_AREA if fr.shape[1] > RUUTU_W else cv2.INTER_LINEAR)
-            yield f, fr
+                except (Exception, SystemExit):                             # SystemExit: lahdetta ei viela saa auki (_avaa); yritetaan uudelleen
+                    continue
+                osa = lukija.jatka(self.cap, time.monotonic() - t_luettu)
+                f_virta = osa[-1][0] + 1 if osa else f                      # uusi virta alkaa taytteen jalkeen
+            else:
+                virheita = 0
+            t_luettu = time.monotonic()
+            kuva_ed = tulos_ed = None
+            for f, fr in osa:
+                if f_loppu is not None and f >= f_loppu:
+                    return
+                if self.virta is not None:
+                    self.virta.purettu_s = max(0.0, (f + 1 - f_virta) / self.fps)
+                if fr.shape[1] != RUUTU_W or fr.shape[0] != RUUTU_H:
+                    if not varoitettu:
+                        print(f"Huom: ruudun koko {fr.shape[1]} x {fr.shape[0]}, skaalataan {RUUTU_W} x {RUUTU_H} (kalibrointi on tehty talle koolle)", file=sys.stderr)
+                        varoitettu = True
+                    if fr is not kuva_ed:                                   # taytekuvat ovat sama kuva: skaalataan kerran
+                        kuva_ed, tulos_ed = fr, cv2.resize(fr, (RUUTU_W, RUUTU_H), interpolation=cv2.INTER_AREA if fr.shape[1] > RUUTU_W else cv2.INTER_LINEAR)
+                    fr = tulos_ed
+                self._f = f
+                yield f, fr
             f += 1
 
 
@@ -1773,7 +1816,9 @@ def aloitus_tarkista(naytto, an, fps, kirjaaja=None):
 def aja_sim(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja):
     D = int(round(a.viive * lahde.fps))
     cap2 = cv2.VideoCapture(lahde.tiedosto)          # toinen kahva: tulostettava kuva luetaan alkuperaisena (ei JPEG-pakkausta), D ruutua analyysin jalkeen
-    cap2.set(cv2.CAP_PROP_POS_FRAMES, int(lahde.alku_s * lahde.fps) * lahde.harvennus)
+    if lahde.alku_s:
+        lahde.kelaa(cap2)
+    lukija2, kuvat2 = lahde.lukija(cap2, kopioi=True), collections.deque()       # sama numerointi kuin analyysilla (aikaleimat)
     t0 = time.time()
     n = 0
     kello_loki = open(a.kello_loki, "w", encoding="utf-8") if getattr(a, "kello_loki", None) else None       # (testaus) kuvassa nakyvan kellon tila kerran sekunnissa
@@ -1781,11 +1826,19 @@ def aja_sim(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja):
         kello_loki.write("aika_s,kay,juokseva_s,viim_heitto\n")
 
     def tulosta(f_out):
-        for _ in range(lahde.harvennus - 1):
-            cap2.grab()
-        ok, kuva = cap2.read()
-        if not ok:
-            return False
+        """Seuraava kuva ruutuun f_out asti (aukon yli hypatessa numeroita ei ole kaikille arvoille)."""
+        while True:
+            if not kuvat2:
+                kuvat2.extend(lukija2.seuraava())
+            if not kuvat2:
+                return False
+            if kuvat2[0][0] > f_out:
+                return True
+            f_kuva, kuva = kuvat2.popleft()
+            if not piirra_kuva(f_kuva, kuva):
+                return False
+
+    def piirra_kuva(f_out, kuva):
         if kuva.shape[:2] != (RUUTU_H, RUUTU_W):                # (720p-lahde: piirrokset ovat 1920 x 1080 -ruudun pikseleissa)
             kuva = cv2.resize(kuva, (RUUTU_W, RUUTU_H), interpolation=cv2.INTER_AREA if kuva.shape[1] > RUUTU_W else cv2.INTER_LINEAR)
         piirtaja.piirra(kuva, f_out, an)
@@ -1795,12 +1848,13 @@ def aja_sim(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja):
                 naytto.hls_kuva(f_out / lahde.fps)
         return not (naytto is not None and naytto.nayta_heti(kuva, f_out / lahde.fps))
 
-    keskeytetty = False
+    keskeytetty, f_viim = False, None
     try:
         for f, fr in lahde.ruudut():
             aloitus_tarkista(naytto, an, lahde.fps, kirjaaja)
             an.syota(f, fr)
             n += 1
+            f_viim = f
             kirjaaja.paivita(an)
             f_out = f - D
             if f_out >= int(lahde.alku_s * lahde.fps):
@@ -1820,11 +1874,10 @@ def aja_sim(a, lahde, an, piirtaja, naytto, kirjoittaja, kirjaaja):
     kirjaaja.loppuyhteenveto(an)
     if keskeytetty:
         return
-    f_alku_out = int(lahde.alku_s * lahde.fps)
-    viim = f_alku_out + n - D
-    for f_out in range(max(viim, f_alku_out), f_alku_out + n):         # viimeiset D ruutua
-        if not tulosta(f_out):
-            break
+    if f_viim is not None:                                              # viimeiset D ruutua
+        for f_out in range(max(f_viim + 1 - D, int(lahde.alku_s * lahde.fps)), f_viim + 1):
+            if not tulosta(f_out):
+                break
 
 
 # ---------------------------------------------------------------------------------------------------------------------
