@@ -3772,7 +3772,8 @@ def testaa_kopiojono_lukko():
     kop = yks.copy()
     kop[0, 0, 0] = 255
     s = types.SimpleNamespace(aika=collections.defaultdict(float), kopioita=0, yksilollisia=0, viim_f=None, syotetty_f=None, _fps_auto=False, merkit=None, paat={}, saapumiset=[], kaukoseurannat=[], lepohaut=[], heitot=[],
-                              toistettava=False, synkroninen=False, viive_b=0, _kopio=lambda r: int(r[0, 0, 0]) == 255, merkki_valmiit=lambda f: None, odota=lambda f=None: None, paivita_viivat=lambda h, f: None)
+                              toistettava=False, synkroninen=False, viive_b=0, _kopio=lambda r: int(r[0, 0, 0]) == 255, merkki_valmiit=lambda f: None, odota=lambda f=None: None, paivita_viivat=lambda h, f: None,
+                              _nopea_tahti=lambda f, r: None, odottajat={})
     ns.Analyysi.syota(s, 1, yks)
     ns.Analyysi.syota(s, 2, kop)
     ns.Analyysi.syota(s, 3, kop)
@@ -3809,9 +3810,13 @@ def testaa_kopiojono_lukko():
             def __init__(self):
                 self.aika, self.kopioita, self.yksilollisia, self.viim_f, self.syotetty_f = collections.defaultdict(float), 0, 0, None, None
                 self.paat, self.saapumiset, self.kaukoseurannat, self.lepohaut, self.heitot = {}, [], [], [], []
+                self.odottajat = {}
 
             def _kopio(self, ruutu):
                 return int(ruutu[0, 0, 0]) == 255
+
+            def _nopea_tahti(self, f, ruutu):
+                pass
 
             def syota(self, f, ruutu):
                 ns.Analyysi.syota(self, f, ruutu)
