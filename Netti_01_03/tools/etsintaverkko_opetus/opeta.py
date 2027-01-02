@@ -9,7 +9,9 @@ import argparse, json, mmap, multiprocessing as mp, os, pickle, queue, time
 from concurrent.futures import ThreadPoolExecutor
 import cv2, numpy as np
 
-A = 4                                                        # ulostulon askel (px), sama kuin etsintaverkko.ASKEL
+A = 4                                                        # verkon askel (px), sama kuin etsintaverkko.ASKEL
+HILA = int(os.environ.get("KIVIHAKU_HILA", "2"))             # ulostulossa jokainen askel on jaettu HILA x HILA ruutuun: kaksi kosketuksissa olevaa kiveä on radan suunnassa vain noin 5 px päässä toisistaan
+R = A // HILA                                                # ulostulon ruutu (px)
 KOOT = dict(pieni=(12, 24, 32, 32), keski=(16, 32, 48, 48, 48), iso=(24, 48, 64, 64, 64, 64)); LAAJ = (1, 2, 2, 1)
 KH, KW = 256, 192                                            # opetusikkuna (px)
 
@@ -68,7 +70,7 @@ def kivimaski(x, y, h, w, rx=9.5, ry=9.5):
 
 
 def nayte(D, i, r, lisaa=True):
-    """Yksi opetuskuva -> (kuva, tausta) uint8-liukuluvut, tavoite (KH/A, KW/A, 5): lämpö, dx, dy, väri, paino, paikka"""
+    """Yksi opetuskuva -> (kuva, tausta) uint8-liukuluvut, tavoite (KH/R, KW/R, 6): lämpö, dx, dy, väri, paino, paikka"""
     c = int(D.kuvat[i, 0]); im = D.kuva(i).copy(); t = D.tausta[c]; h, w = im.shape[:2]; # neljäs luku: paikan luotettavuus. Tarkka sovitus voi olla renkaiden päällä 5-10 cm pielessä (vähän kelvollisia pikseleitä), joten paikka opitaan luotettavista sovituksista ja liitetyistä kivistä
     kivet = [list(k[:3]) + [1.0 if k[4] >= 0.6 and k[6] >= 0.35 else 0.05] for k in D.kivet[i]]; ohi = [tuple(o) for o in D.ohi[i]]; sall = D.sall[c].copy()
     if lisaa and D.hyvat[c] and r.random() < 0.6:                                   # kiviä uusiin paikkoihin (samalle etäisyydelle kamerasta, jolloin koko on oikea)
@@ -109,14 +111,14 @@ def nayte(D, i, r, lisaa=True):
     im, t = W(im), W(t, M2); m = W(sall.astype(np.uint8), f=cv2.INTER_NEAREST, b=cv2.BORDER_CONSTANT)
     if lisaa and r.random() < 0.2:                                                  # valotus, sävy ja kohina lisätään näytönohjaimella (valotus)
         b = int(r.integers(2, 5)); im = cv2.blur(im, (b, 1) if r.random() < 0.7 else (1, b))
-    H, L = KH // A, KW // A; gy, gx = np.mgrid[0:H, 0:L]; Y = np.zeros((H, L, 6), np.float32); Y[..., 3] = -1; Y[..., 4] = cv2.erode(m, np.ones((5, 5), np.uint8))[A // 2::A, A // 2::A]; pa = lambda x, y: (M @ (x, y, 1) + 0.5) / A - 0.5
+    H, L = KH // R, KW // R; gy, gx = np.mgrid[0:H, 0:L]; Y = np.zeros((H, L, 6), np.float32); Y[..., 3] = -1; Y[..., 4] = cv2.erode(m, np.ones((5, 5), np.uint8))[R // 2::R, R // 2::R]; pa = lambda x, y: (M @ (x, y, 1) + 0.5) / R - 0.5
     for o in ohi:
-        x, y = pa(*o[:2]); Y[..., 4][np.hypot(gx - x, gy - y) < 3.2 * s] = 0
+        x, y = pa(*o[:2]); Y[..., 4][np.hypot(gx - x, gy - y) < 12.8 / R * s] = 0
     for k in kivet:
-        x, y = pa(k[0], k[1]); d = np.hypot(gx - x, gy - y); g = np.exp(-d ** 2 / (2 * (0.9 * s) ** 2)); g[g < 0.02] = 0; n = d < 1.05
+        x, y = pa(k[0], k[1]); d = np.hypot(gx - x, gy - y); g = np.exp(-d ** 2 / (2 * (1.6 / R * s) ** 2)); g[g < 0.02] = 0; n = d < 3.1 / R
         if not (-0.5 <= x < L - 0.5 and -0.5 <= y < H - 0.5):
-            Y[..., 4][d < 3] = 0; continue
-        Y[..., 4][d < 2.6 * s] = 1; Y[..., 0] = np.maximum(Y[..., 0], g); l = n & ((Y[..., 5] == 0) | (d < np.hypot(Y[..., 1], Y[..., 2]))); Y[l, 1], Y[l, 2], Y[l, 3], Y[l, 5] = (x - gx)[l], (y - gy)[l], k[2], 0.3 * k[3]
+            Y[..., 4][d < 12.0 / R] = 0; continue
+        Y[..., 4][d < 10.4 / R * s] = 1; Y[..., 0] = np.maximum(Y[..., 0], g); l = n & ((Y[..., 5] == 0) | (d < np.hypot(Y[..., 1], Y[..., 2]))); Y[l, 1], Y[l, 2], Y[l, 3], Y[l, 5] = (x - gx)[l], (y - gy)[l], k[2], 0.3 * k[3]
         i_, j_ = int(round(y)), int(round(x)); Y[i_, j_, 0] = 1; Y[i_, j_, 5] = k[3]
     return im, t, Y
 
@@ -134,7 +136,7 @@ def alusta(koko, siemen, tausta):
     r = np.random.default_rng(siemen); P, S, c = {}, {}, 6 if tausta else 3
     for n, k in enumerate(KOOT[koko]):
         P[f"c{n}/w"] = r.normal(0, np.sqrt(2 / (9 * c)), (3, 3, c, k)); P[f"c{n}/g"] = np.ones(k); P[f"c{n}/b"] = np.zeros(k); S[f"c{n}/m"] = np.zeros(k); S[f"c{n}/v"] = np.ones(k); c = k
-    P["u/w"] = r.normal(0, 0.01, (1, 1, c, 6)); P["u/b"] = np.array([-4.0, 0, 0, 0, 0, 0]); return [{k: v.astype(np.float32) for k, v in Q.items()} for Q in (P, S)]
+    P["u/w"] = r.normal(0, 0.01, (1, 1, c, 6 * HILA ** 2)); P["u/b"] = np.array([-4.0, 0, 0, 0, 0, 0] * HILA ** 2); return [{k: v.astype(np.float32) for k, v in Q.items()} for Q in (P, S)]
 
 
 def eteen(P, S, x, opetus=False):
@@ -147,7 +149,7 @@ def eteen(P, S, x, opetus=False):
         else:
             m, v = S[f"c{n}/m"], S[f"c{n}/v"]
         x = jax.nn.relu((x - m) / jnp.sqrt(v + 1e-3) * P[f"c{n}/g"] + P[f"c{n}/b"])
-    return con(x, P["u/w"], 1, 1) + P["u/b"], uusi
+    o = con(x, P["u/w"], 1, 1) + P["u/b"]; n, h, w, k = o.shape; q = int(round((k // 6) ** 0.5)); return o.reshape(n, h, w, q, q, 6).transpose(0, 1, 3, 2, 4, 5).reshape(n, h * q, w * q, 6), uusi
 
 
 def kanavat(P, im, t, xp=np):
@@ -163,32 +165,34 @@ def tappio(P, S, x, Y):
 
 
 def mittaa(D, ix, P, S, raja=0.3, kuvia=1500, et=3.5):
-    """Testikuvat kokonaisina: osuus kivistä, jotka löytyvät (et px:n päästä), ja väärät löydöt kuvaa kohden. Kivet jaetaan näkyvyyden mukaan."""
+    """Testikuvat kokonaisina: osuus kivistä, jotka löytyvät (et px:n päästä, jokainen löytö kelpaa vain yhdelle kivelle), ja väärät löydöt kuvaa kohden. Kivet jaetaan näkyvyyden mukaan; vierekkäinen = toinen kivi alle 9 px päässä."""
     import jax
-    f = jax.jit(lambda P, S, x: eteen(P, S, x)[0]); ix = ix[np.linspace(0, len(ix) - 1, min(kuvia, len(ix))).astype(int)]; R = {k: [0, 0] for k in ("selvä", "osin peitossa", "liikkuva")}; vaarat, E, vv = 0, [], [0, 0]; RA = {q: [0, 0, 0] for q in (0.15, 0.3, 0.5, 0.7)}; PE = {}
+    f = jax.jit(lambda P, S, x: eteen(P, S, x)[0]); ix = ix[np.linspace(0, len(ix) - 1, min(kuvia, len(ix))).astype(int)]; M = {k: [0, 0] for k in ("selvä", "osin peitossa", "liikkuva", "vierekkäinen")}; E, vv = [], [0, 0]; RA = {q: [0, 0, 0, 0] for q in (0.15, 0.3, 0.5, 0.7)}; PE = {}
     for i in ix:
-        c = int(D.kuvat[i, 0]); im, t = D.kuva(i).astype(np.float32), D.tausta[c].astype(np.float32); o = np.asarray(f(P, S, kanavat(P, im, t)[None]))[0]; p = 1 / (1 + np.exp(-o[..., 0])); H = (p >= cv2.dilate(p, np.ones((3, 3), np.uint8))) & (p >= 0.1); a, b = np.nonzero(H)
-        x, y = (b + 0.5 + o[a, b, 1]) * A - 0.5, (a + 0.5 + o[a, b, 2]) * A - 0.5; pp = p[a, b]; K, O = D.kivet[i], D.ohi[i]; sal = D.sall[c][np.clip(y.round().astype(int), 0, im.shape[0] - 1), np.clip(x.round().astype(int), 0, im.shape[1] - 1)]
+        c = int(D.kuvat[i, 0]); im, t = D.kuva(i).astype(np.float32), D.tausta[c].astype(np.float32); o = np.asarray(f(P, S, kanavat(P, im, t)[None]))[0]; ru = im.shape[0] / o.shape[0]; p = 1 / (1 + np.exp(-o[..., 0])); a, b = np.nonzero((p >= cv2.dilate(p, np.ones((3, 3), np.uint8))) & (p >= 0.1)); j = np.argsort(-p[a, b]); a, b = a[j], b[j]
+        x, y = (b + 0.5 + o[a, b, 1]) * ru - 0.5, (a + 0.5 + o[a, b, 2]) * ru - 0.5; j = [n for n in range(len(x)) if (np.hypot(x[:n] - x[n], y[:n] - y[n]) > 2.5).all()]; a, b, x, y = a[j], b[j], x[j], y[j]; pp = p[a, b]; K, O = D.kivet[i], D.ohi[i]; sal = D.sall[c][np.clip(y.round().astype(int), 0, im.shape[0] - 1), np.clip(x.round().astype(int), 0, im.shape[1] - 1)]
+        e = np.hypot(x[None] - K[:, :1], y[None] - K[:, 1:2]) if len(K) else np.zeros((0, len(x)))
         for q in RA:
-            s = pp >= q
-            for k in K:
-                e = np.hypot(x - k[0], y - k[1]); ok = bool((s & (e < et)).any()); RA[q][0] += ok; RA[q][1] += 1
-                if q == raja:
-                    g = PE.setdefault(D.pelit[c], [0, 0]); g[0] += ok; g[1] += 1
-                    for nimi in ["selvä" if k[4] >= 0.7 else "osin peitossa"] + (["liikkuva"] if k[3] else []):
-                        R[nimi][0] += ok; R[nimi][1] += 1
-                    if ok:
-                        j = int(np.argmin(np.where(s, e, 99))); E.append(e[j]); vv[0] += k[2] < 0 or int(np.argmax(o[a[j], b[j], 3:6])) == int(k[2]); vv[1] += 1
+            s = pp >= q; pari = {}; e2 = np.where(s[None], e, 99.0)
+            while e2.size and e2.min() < et:
+                k, j = np.unravel_index(np.argmin(e2), e2.shape); pari[int(k)] = int(j); e2[k], e2[:, j] = 99.0, 99.0
+            RA[q][0] += len(pari); RA[q][1] += len(K)
+            for k in range(len(K)) if q == raja else ():
+                ok = k in pari; g = PE.setdefault(D.pelit[c], [0, 0]); g[0] += ok; g[1] += 1
+                for nimi in ["selvä" if K[k][4] >= 0.7 else "osin peitossa"] + ["liikkuva"] * bool(K[k][3]) + ["vierekkäinen"] * bool((np.hypot(K[:, 0] - K[k][0], K[:, 1] - K[k][1]) < 9).sum() > 1):
+                    M[nimi][0] += ok; M[nimi][1] += 1
+                if ok:
+                    j = pari[k]; E.append(e[k, j]); vv[0] += K[k][2] < 0 or int(np.argmax(o[a[j], b[j], 3:6])) == int(K[k][2]); vv[1] += 1
             for j in np.nonzero(s & sal)[0]:
-                RA[q][2] += not any(np.hypot(x[j] - k[0], y[j] - k[1]) < 7 for k in K) and not any(np.hypot(x[j] - k[0], y[j] - k[1]) < 11 for k in O)
-    n = len(ix); return dict(kuvia=n, **{k: round(a / max(b, 1), 4) for k, (a, b) in R.items()}, maarat={k: b for k, (a, b) in R.items()}, peleittain={k: round(a / b, 4) for k, (a, b) in PE.items()}, virhe_px=round(float(np.median(E)), 2) if E else None, vari=round(vv[0] / max(vv[1], 1), 4), rajat={str(q): dict(loytyy=round(a / max(b, 1), 4), vaaria_kuvassa=round(v / n, 4)) for q, (a, b, v) in RA.items()})
+                d = e[:, j].min() if len(K) else 99; RA[q][2] += d >= 7 and not any(np.hypot(x[j] - k[0], y[j] - k[1]) < 11 for k in O); RA[q][3] += d < 7 and j not in pari.values()
+    n = len(ix); return dict(kuvia=n, **{k: round(a / max(b, 1), 4) for k, (a, b) in M.items()}, maarat={k: b for k, (a, b) in M.items()}, peleittain={k: round(a / b, 4) for k, (a, b) in PE.items()}, virhe_px=round(float(np.median(E)), 2) if E else None, vari=round(vv[0] / max(vv[1], 1), 4), rajat={str(q): dict(loytyy=round(a / max(b, 1), 4), vaaria_kuvassa=round(v / n, 4), ylimaaraisia_kuvassa=round(u / n, 4)) for q, (a, b, v, u) in RA.items()})
 
 
 class Valmistelija:
     """Opetuserät omissa prosesseissa ja yhteisessä muistissa: säikeillä Pythonin lukko jättäisi puolet prosessorista käyttämättä. Luodaan ennen JAXin käynnistystä (fork)"""
 
     def __init__(self, D, cdf, B, siemen, n=None, paikkoja=8):
-        self.n = n or max(2, os.cpu_count() or 2); paikkoja = max(paikkoja, self.n + 3); K = mp.get_context("fork"); self.koot = [((B, KH, KW, 3), np.uint8), ((B, KH, KW, 3), np.uint8), ((B, KH // A, KW // A, 6), np.float32)]; self.vapaat, self.valmiit = K.Queue(), K.Queue()
+        self.n = n or max(2, os.cpu_count() or 2); paikkoja = max(paikkoja, self.n + 3); K = mp.get_context("fork"); self.koot = [((B, KH, KW, 3), np.uint8), ((B, KH, KW, 3), np.uint8), ((B, KH // R, KW // R, 6), np.float32)]; self.vapaat, self.valmiit = K.Queue(), K.Queue()
         self.erat = [[np.frombuffer(mmap.mmap(-1, int(np.prod(m)) * np.dtype(t).itemsize), t).reshape(m) for m, t in self.koot] for _ in range(paikkoja)]; [self.vapaat.put(i) for i in range(paikkoja)]
         self.pr = [K.Process(target=self.tee, args=(D, cdf, B, siemen + 7919 * i), daemon=True) for i in range(self.n)]; [p.start() for p in self.pr]
 
@@ -222,7 +226,7 @@ def main():
     G("--testi", default="saarelainen"); G("--siemen", type=int, default=1); G("--tausta", type=int, default=0, help="1 = verkko näkee myös eron taustakuvaan"); G("--alku", default=""); G("--valein", type=float, default=5.0, help="tallennus ja mittaus (min)"); a = ap.parse_args(); os.makedirs(a.ulos, exist_ok=True)
     lokit = open(f"{a.ulos}/{a.nimi}_loki.txt", "a"); loki = lambda *x: (print(time.strftime("%H:%M:%S"), *x, flush=True), lokit.write(" ".join(map(str, x)) + "\n"), lokit.flush()); D = Aineisto(a.data.split(","), a.testi.split(","))
     w = np.array([{0: 1.0, 1: 0.7, 2: 0.4, 3: 1.0}[int(s)] * (1.0 if len(D.kivet[i]) else 0.5) for i, s in zip(D.opetus, D.kuvat[D.opetus, 2])]); cdf = np.cumsum(w / w.sum())
-    cv2.setNumThreads(1); tila = f"{a.ulos}/{a.nimi}_v2_tila.pkl"; t0 = time.time(); nm = D.varaa(D.opetus); jono = Valmistelija(D, cdf, a.B, a.siemen + 1000 + int(os.path.exists(tila)) * int(t0)); loki(f"kuvia muistiin {nm}, {time.time() - t0:.0f} s, valmistelijoita {jono.n}")
+    cv2.setNumThreads(1); tila = f"{a.ulos}/{a.nimi}_v3_tila.pkl"; t0 = time.time(); nm = D.varaa(D.opetus); jono = Valmistelija(D, cdf, a.B, a.siemen + 1000 + int(os.path.exists(tila)) * int(t0)); loki(f"kuvia muistiin {nm}, {time.time() - t0:.0f} s, valmistelijoita {jono.n}")
     import jax, jax.numpy as jnp
     loki("laite", jax.devices()[0].device_kind, "| opetuskuvia", len(D.opetus), "testikuvia", len(D.testi), "| kiviä", sum(len(k) for k in D.kivet), "| pelit", sorted(set(D.pelit)), "testi", a.testi, "| taustakuva", a.tausta); P, S = alusta(a.koko, a.siemen, a.tausta); k0, kaytetty, hist = 0, 0.0, []
     if a.alku:

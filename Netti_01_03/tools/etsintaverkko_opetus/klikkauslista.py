@@ -115,7 +115,7 @@ def lue(a):
     avain, V, out = json.load(open(a.tiedostot[0])), json.load(open(a.tiedostot[1])), []
     for nimi, v in sorted(V.items()):
         c = avain.get(nimi)
-        if c is None or v.get("t") not in ("kivi", "ei"):
+        if c is None or v.get("t") not in ("kivi", "ei", "ehka"):
             continue
         k = (c["peli"], c["puoli"], c["f"]); x, y = c["x"], c["y"]
         if v["t"] == "kivi":
@@ -123,8 +123,8 @@ def lue(a):
             if np.hypot(x2 - x, y2 - y) <= SAMA:                               # ehdotus oli oikea: verkon paikka on tarkempi kuin napautus
                 out.append([*k, x, y, "kivi"]); continue
             out.append([*k, round(x2, 2), round(y2, 2), "kivi"])               # lähin kivi on muualla: ehdotuksen kohdassa ei ole kiveä
-        out.append([*k, x, y, "ei"])
-    json.dump(out, open(a.ulos, "w"), indent=0); print({t: sum(q[5] == t for q in out) for t in ("kivi", "ei")})
+        out.append([*k, x, y, "auki" if v["t"] == "ehka" else "ei"])           # jos ihminenkään ei osaa sanoa, kohta ei vaikuta opetukseen
+    json.dump(out, open(a.ulos, "w"), indent=0); print({t: sum(q[5] == t for q in out) for t in ("kivi", "ei", "auki")})
 
 
 if __name__ == "__main__":
