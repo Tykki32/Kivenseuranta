@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="fi"><head><meta charset="utf-8">
+<title>Onko kuvassa kivi?</title>
+<meta name="claude:search" content="Klikkauslista curlingkivien tunnistukseen. Sivu näyttää yhden kuvapalan kerrallaan, ja katsoja napauttaa kiven kohtaa tai valitsee, ettei kuvassa ole kiveä. Vastaukset tallentuvat, ja neuroverkko opetetaan niillä. Kuvien merkintätyökalu, annotointi.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sofia+Sans+Condensed:wght@700;800&family=Instrument+Sans:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1320);--ink:light-dark(#0e1a2e,#eef3fb);--sub:light-dark(#4a5870,#a9b6cc);--blue:light-dark(#0b4fa3,#5b9df0);--red:#d8232f;--line:light-dark(#cdd6e4,#2b3a54);--btn:light-dark(#eef2f8,#1a2740)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+main{max-width:1080px;margin:0 auto;padding:14px 16px 28px;display:grid;gap:14px 36px;grid-template-columns:minmax(0,1fr)}
+h1{font:800 34px/1.05 "Sofia Sans Condensed","Arial Narrow",sans-serif;margin:0}
+p{margin:0;color:var(--sub);max-width:60ch}
+#edist{height:10px;background:var(--btn);border-radius:5px;overflow:hidden}
+#edist i{display:block;height:100%;width:0;background:var(--blue)}
+#rivi{display:flex;justify-content:space-between;gap:12px;font-weight:600;font-variant-numeric:tabular-nums}
+#kuva{position:relative;width:min(100%,58vh,620px);min-width:260px;aspect-ratio:1;margin:0 auto;cursor:crosshair;background:var(--btn);background-repeat:no-repeat;border:0;padding:0;display:block;border-radius:6px;touch-action:manipulation;overflow:hidden}
+#kuva:focus-visible,button:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+#kulmat{position:absolute;left:34%;top:34%;width:32%;height:32%;pointer-events:none;--c:#fff;--b:2px;background:linear-gradient(var(--c),var(--c)) 0 0/22% var(--b),linear-gradient(var(--c),var(--c)) 0 0/var(--b) 22%,linear-gradient(var(--c),var(--c)) 100% 0/22% var(--b),linear-gradient(var(--c),var(--c)) 100% 0/var(--b) 22%,linear-gradient(var(--c),var(--c)) 0 100%/22% var(--b),linear-gradient(var(--c),var(--c)) 0 100%/var(--b) 22%,linear-gradient(var(--c),var(--c)) 100% 100%/22% var(--b),linear-gradient(var(--c),var(--c)) 100% 100%/var(--b) 22%;background-repeat:no-repeat;filter:drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000)}
+#piste{position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;border:3px solid #fff;border-radius:50%;box-shadow:0 0 0 2px var(--red),inset 0 0 0 2px var(--red);pointer-events:none;display:none}
+#napit{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+button{font-family:inherit;font-size:18px;font-weight:600;line-height:1.2;color:var(--ink);background:var(--btn);border:1px solid var(--line);border-radius:8px;min-height:54px;padding:8px 12px;cursor:pointer}
+button[aria-pressed=true]{background:var(--blue);color:light-dark(#fff,#08101d);border-color:var(--blue)}
+#ei{background:var(--red);border-color:var(--red);color:#fff}#ei[aria-pressed=true]{outline:3px solid var(--ink);outline-offset:2px;background:var(--red);color:#fff}
+#selaa{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}#selaa button{min-height:46px;background:none}
+button:disabled{opacity:.4;cursor:default}
+#tila{min-height:1.5em;font-size:15px}#tila.v{color:var(--red);font-weight:600}
+.app #kuva:not([hidden]){display:block}#loppu{display:none}.valmis #kuva,.valmis #napit{display:none!important}.valmis #loppu{display:grid;gap:10px;align-content:center;min-height:260px}
+#loppu b{font:800 44px/1.05 "Sofia Sans Condensed","Arial Narrow",sans-serif}
+kbd{font-family:inherit;font-size:14px;font-weight:600;border:1px solid var(--line);border-radius:4px;padding:2px 6px}
+.nappaimet{display:none}
+@media(min-width:860px),(orientation:landscape) and (min-width:600px){main{grid-template-columns:minmax(0,auto) minmax(0,1fr);grid-template-rows:auto 1fr;justify-content:center}#vasen{grid-row:1/3;width:min(56vw,620px,calc(100vh - 28px))}#kuva{width:100%}}
+@media(min-width:860px) and (min-height:560px){main{padding-top:28px}h1{font-size:46px}.nappaimet{display:block}}
+@media(max-height:480px){h1{font-size:26px}p{font-size:14px;line-height:1.35}main{padding-top:10px}button{min-height:48px}}
+#oikea,#yla{display:grid;gap:12px;align-content:start}
+</style></head><body><main>
+<section id="yla"><h1>Onko kuvassa kivi?</h1>
+<p>Napauta kiveä suunnilleen sen keskeltä, vaikka siitä näkyisi vain osa. Jos kiviä on monta, napauta sitä, joka on lähinnä valkoisia kulmia. Jos kuvassa ei ole kiveä, paina Ei kiveä.</p></section>
+<section id="vasen"><button id="kuva" aria-label="Kuvapala: napauta kiven kohtaa"><span id="kulmat"></span><span id="piste"></span></button>
+<div id="loppu"><b>Kaikki katsottu</b><p>Vastaukset ovat tallessa, ja Claude käyttää ne seuraavassa opetuksessa. Voit vielä korjata vastauksia Edellinen-painikkeella.</p></div></section>
+<section id="oikea">
+<div id="napit"><button id="ei">Ei kiveä</button><button id="ehka">En osaa sanoa</button></div>
+<div id="selaa"><button id="ed">Edellinen</button><button id="seur">Seuraava</button></div>
+<div><div id="rivi"><span id="n">Ladataan kuvia</span><span id="k"></span></div><div id="edist"><i></i></div></div>
+<p id="tila" role="status"></p>
+<p class="nappaimet"><kbd>E</kbd> ei kiveä, <kbd>O</kbd> en osaa sanoa, <kbd>←</kbd> <kbd>→</kbd> selaa kuvia</p>
+</section></main>
+<script>{
+const $=i=>document.getElementById(i),T={},jono=new Set;let K=[],nyt=0,db=null,lukko=0,ruudut=6,kesken=false,ladattu=false;
+const tila=(t,v)=>{$('tila').textContent=t;$('tila').className=v?'v':''};
+const oma={lue(){try{return JSON.parse(localStorage.getItem('kivivastaukset')||'{}')}catch{return{}}},kirjoita(){try{localStorage.setItem('kivivastaukset',JSON.stringify(Object.fromEntries([...jono].map(i=>[i,T[i]]))))}catch{}}};
+function nayta(){
+  const loppu=nyt>=K.length;document.body.classList.toggle('valmis',loppu&&K.length>0);
+  const n=K.filter(k=>T[k.id]).length;$('n').textContent=K.length?(loppu?'':`Kuva ${nyt+1} / ${K.length}`):'Ladataan kuvia';$('k').textContent=K.length?`vastattu ${n}`:'';$('edist').firstElementChild.style.width=(K.length?100*n/K.length:0)+'%';
+  $('ed').disabled=nyt<=0;$('seur').disabled=loppu;if(loppu)return;
+  const k=K[nyt],v=T[k.id],q=100/(ruudut-1);$('kuva').style.backgroundImage=`url(kuvat/s${String(k.s).padStart(2,'0')}.jpg)`;$('kuva').style.backgroundSize=ruudut*100+'% '+ruudut*100+'%';$('kuva').style.backgroundPosition=`${k.i%ruudut*q}% ${Math.floor(k.i/ruudut)*q}%`;
+  $('piste').style.display=v?.t==='kivi'?'block':'none';if(v?.t==='kivi'){$('piste').style.left=100*v.x+'%';$('piste').style.top=100*v.y+'%'}
+  $('ei').setAttribute('aria-pressed',v?.t==='ei');$('ehka').setAttribute('aria-pressed',v?.t==='ehka');
+  const s=K[Math.min(nyt+ruudut,K.length-1)]?.s;if(s!==k.s)new Image().src=`kuvat/s${String(s).padStart(2,'0')}.jpg`;
+}
+async function tallenna(){
+  if(!db||kesken)return;kesken=true;
+  while(jono.size){const id=jono.values().next().value,v=T[id];
+    try{await db.doc('vastaukset/'+id).set(v);if(T[id]===v){jono.delete(id);oma.kirjoita()}tila(jono.size?`Tallennetaan, ${jono.size} jäljellä`:'Tallennettu')}
+    catch(e){tila(e?.code==='invalid_argument'?'Tallennus ei onnistu: sinulla ei ole muokkausoikeutta tähän sivuun.':'Tallennus ei onnistunut. Yritän uudelleen hetken päästä.',1);setTimeout(tallenna,6000);break}}
+  kesken=false}
+function vastaa(v){
+  if(lukko||nyt>=K.length)return;const id=K[nyt].id;T[id]={...v,at:new Date().toISOString()};jono.add(id);oma.kirjoita();nayta();if(!db)tila('Tallennus odottaa yhteyttä');tallenna();
+  lukko=1;setTimeout(()=>{lukko=0;nyt++;nayta()},v.t==='kivi'?420:220)}
+const selaa=d=>{if(lukko)return;nyt=Math.max(0,Math.min(K.length,nyt+d));nayta()};
+$('kuva').addEventListener('click',e=>{if(!e.detail)return;const r=$('kuva').getBoundingClientRect();vastaa({t:'kivi',x:+((e.clientX-r.left)/r.width).toFixed(4),y:+((e.clientY-r.top)/r.height).toFixed(4)})});
+$('ei').onclick=()=>vastaa({t:'ei'});$('ehka').onclick=()=>vastaa({t:'ehka'});$('ed').onclick=()=>selaa(-1);$('seur').onclick=()=>selaa(1);
+addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;const k=e.key.toLowerCase();if(k==='e')vastaa({t:'ei'});else if(k==='o')vastaa({t:'ehka'});else if(k==='arrowleft')selaa(-1);else if(k==='arrowright')selaa(1);else return;e.preventDefault()});
+const alkuun=()=>{const i=K.findIndex(k=>!T[k.id]);nyt=i<0?K.length:i;nayta()};
+(async()=>{
+  try{const r=await fetch('kuvat.json');K=await r.json()}catch{tila('Kuvien lataus ei onnistunut. Lataa sivu uudelleen.',1);return}
+  for(const[i,v]of Object.entries(oma.lue()))if(K.some(k=>k.id===i)){T[i]=v;jono.add(i)}
+  alkuun();
+  db=await window.claude?.use?.('db')??null;
+  if(!db){tila('Vastaukset eivät tallennu tässä näkymässä. Avaa sivu kirjautuneena claude.ai:ssa.',1);return}
+  const ajastin=setTimeout(()=>tila('Tallennettuja vastauksia ei ole vielä saatu. Voit silti jatkaa.',1),10000);
+  db.collection('vastaukset').onSnapshot(s=>{for(const d of s.docs)if(!jono.has(d.id))T[d.id]=d.data();if(!s.metadata.fromCache){clearTimeout(ajastin);if($('tila').className)tila('')}if(!ladattu){if(!s.metadata.fromCache)ladattu=true;if(!jono.size&&!lukko)alkuun()}else nayta()},()=>{clearTimeout(ajastin);tila('Yhteys tallennukseen katkesi. Lataa sivu uudelleen.',1)});
+  tallenna();
+})()
+}</script></body></html>

@@ -6,12 +6,21 @@ Pois päältä: `NETTI_ETSINTAVERKKO=0`.
 ## Mitä verkko tekee
 
 Verkko katsoo yhtä kuvaa (oikaistu, joka kolmas pikseli) ja kertoo, missä kohdissa on kivi, kuinka varmasti ja minkä värinen kahva on. Taustakuvaa tai edellisiä kuvia se ei tarvitse.
+
+Verkkoja on kaksi:
+
+- **Iso verkko** (`etsintaverkko.onnx`) käy läpi koko hakualueen ja ehdottaa kiviä.
+- **Pieni verkko** (`kivitarkistus.onnx` tai `NETTI_TARKISTUSVERKKO_PAINOT`) katsoo ehdotuksen kohdalta täystarkkaa 72 x 72 pikselin ikkunaa: onko siinä kivi, ja missä kohdassa. Se on vapaaehtoinen, ja iso verkko toimii ilmankin.
+
 Kiven lopullinen paikka lasketaan edelleen tarkalla sovituksella (B). Jos graniitti ei näy tarpeeksi sovitukseen (varjo, harjaajat, pesän värilliset renkaat), paikaksi kelpaa verkon oma paikka.
 
-Verkkoa käytetään toisessa päässä kahdessa kohdassa:
+Verkkoja käytetään toisessa päässä kolmessa kohdassa:
 
 1. **Saapuminen:** kolmas hakukanava kahvan värin ja graniitin rinnalla. Rata hyväksytään, kun se kulkee tasaisesti kohti pesää ja joko tarkka sovitus tai erillinen "kivi / ei kivi" -verkko on samaa mieltä.
-2. **Seuranta:** kun tarkkaa paikkaa ei ole saatu kuuteen ruutuun, kivi etsitään verkolla ennusteen ympäriltä.
+2. **Seuranta:** kun tarkkaa paikkaa ei ole saatu 15 ruutuun, kivi etsitään verkolla ennusteen ympäriltä.
+3. **Pysähtyminen:** kun tarkka sovitus on epävarma ja pieni verkko varma, käytetään pienen verkon paikkaa. Sovitus voi punaisella tai sinisellä renkaalla osua 5–10 cm viereen.
+
+Kaksi sääntöä estää hyppäämisen väärään kiveen: ohjelma muistaa, missä kiviä oli ennen heittoa, eikä kelpuuta niiden kohtia heitetyn kiven paikaksi, ja kivi ei voi olla kauempana kuin se on voinut edellisen varman havainnon jälkeen liukua.
 
 ## Opetus
 
@@ -24,5 +33,7 @@ Verkkoa käytetään toisessa päässä kahdessa kohdassa:
 | Ison verkon opetus (Colab: `colab/kivihaku1.ipynb`) | `opeta.py` |
 | Pienen tarkistus- ja paikannusverkon opetus | `opeta_pieni.py` |
 | Painot ohjelman käyttämään muotoon | `vie.py` |
+| Klikkauslista: kuvat, joista verkko on epävarma, ihmisen katsottavaksi | `klikkauslista.py`, sivu `klikkaussivu/` |
+| Silmin katsotut korjaukset valmiiseen opetuspakettiin | `korjaa.py` |
 
 Merkinnöissä on kolme lajia: kivi, ei kiveä ja "ei tiedetä". Viimeiset eivät vaikuta opetukseen. Verkon ehdotus, jota säännöt eivät ratkaise, on "ei tiedetä", kunnes joku on katsonut sen kuvasta: Hyvinkään pelien katsotut ehdotukset (kivi, ei kiveä, epäselvä) ovat tiedostossa `kasin_hyvinkaa.json`. Kiven paikka opitaan vain sovituksista, joissa on tarpeeksi kelvollisia pikseleitä: renkaiden päällä sovitus voi olla 5–10 cm pielessä.
