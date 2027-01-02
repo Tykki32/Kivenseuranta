@@ -127,6 +127,11 @@ def testaa_yhdista():
             tarkista(f"epävarma kaukopää, {nimi_}: ei lukitusta ({suunta:+.0f})", r6["lahde"] == "heittopaa" and r6["p_lukitus"] is None and abs(r6["N"] - yksin_["N"]) < 1e-9 and r6["N_sigma"] == yksin_["N_sigma"])
         r7 = kvk.yhdista_laki(a_[:3] + (False,), b_, 10.0, 24.0, 2.1, 0.9, kulmat=kul_(0.0))
         tarkista(f"epävarma heittopää: ei lukitusta ({suunta:+.0f})", r7["lahde"] == "kaukopaa" and r7["p_lukitus"] is None)
+    # oikeat heitot, jotka on tarkistettu videolta (Kalmari, THeEAsTpjXo): 13 = kivi pyöri kaukopäässä nopeammin kuin heittopäässä (joku koski siihen), 17 = tavallinen hidas kierre
+    a_ = lambda t_, w_: (t_, np.radians(w_), np.radians(4.0), True)
+    r13 = kvk.yhdista_laki(a_(0.02, 47.11), a_(17.93, 76.12), 0.0, 16.575, 2.04, kulmat=(156.0, 33.0)); r17 = kvk.yhdista_laki(a_(0.03, -35.72), a_(11.57, -15.64), 0.0, 10.406, 2.523, kulmat=(117.0, 0.0))
+    tarkista("oikea heitto 13: kierre kasvoi matkalla -> ristiriita, ei lukitusta", r13["ristiriita"] and r13["p_lukitus"] is None, f"N {r13['N']:.2f} +- {r13['N_sigma']:.2f}, chi2 {r13['chi2']:.0f}")
+    tarkista("oikea heitto 17: kierrosmäärä lukittuu kulmiin kuten ennen", r17["lahde"] == "kulmista" and abs(r17["N"] + 0.755) < 0.02, f"N {r17['N']:.3f}, chi2 {r17['chi2']:.1f}")
     # hidastumislaki: suljettu muoto ja koko radan kierrokset vastaavat askel askeleelta laskettua d omega / dt = -(A + B omega) / v^Q
     A_, B_, Q_ = kvk.HIDASTUMINEN_A, kvk.HIDASTUMINEN_B, kvk.HIDASTUMINEN_Q
     def askeltaen(om_, v_, T_, n_=40000):
