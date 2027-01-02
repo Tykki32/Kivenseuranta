@@ -125,3 +125,28 @@ docker run --rm --user 99:100 --entrypoint python -v /mnt/user/kivenseuranta/ulo
 Uudessa tiedostossa `hog_hog_s` on korjattu. Lopussa ovat sarakkeet `hog_hog_alkup_s` (aika ennen korjausta) ja `kameroiden_aikaero_s`. Muut sarakkeet ovat ennallaan: `hog1_s`, `hog2_s` ja `pysahtyi_s` ovat videon aikoja, eikä kierteen tai miettimisajan lukuihin tehdä korjausta.
 
 Jos skripti `etsi_hidas_kello.py` merkitsee pelin epäilyttäväksi ja poikkeavat heitot ovat kaikki samasta päästä, kyse voi olla aikaerosta eikä kellosta. Tarkista se tällä skriptillä ennen uusinta-ajoa.
+
+## 7. Matkan tarkistus: väärä kivi, kello, kalibrointi tai aikaero
+
+Hog-viivojen väli on aina 21,82 m. Skripti laskee saman matkan heiton nopeuksista ja hog–hog-ajasta ja kertoo, mitkä heitot ja pelit eivät täsmää. Se ei kirjoita mitään:
+
+```bash
+docker run --rm --entrypoint python -v /mnt/user/kivenseuranta/ulos:/ulos:ro \
+  kivenseuranta:01_03 /app/tools/matkan_tarkistus.py /ulos --heitot
+```
+
+| Pelin tila | Merkitys |
+|---|---|
+| `KENTÄNPÄÄ` | Toisen tai molempien päiden kaikki matkat ovat yli 3 % väärin, tai päät eroavat toisistaan yli 3 %. Syy on kello (kohdat 1–5), kameroiden aikaero (kohta 6) tai kalibrointi |
+| `RISTIRIITA` | Vain yksittäiset heitot poikkeavat. Peliä ei tarvitse ajaa uudelleen |
+| `ei arviota` | Kummastakaan päästä ei ole kahdeksaa tarkistettua heittoa |
+| `ok` | Kaikki tarkistetut heitot täsmäävät |
+
+| Heiton tila | Merkitys |
+|---|---|
+| `SAMA KIVI` | Heitolle on kirjattu sama kaukopään ylitys kuin toiselle heitolle. Hog–hog-aika, kierre ja lepopaikka voivat olla toisen kiven |
+| `RISTIRIITA` | Matka on yli 12 % väärin. Jos se on liian pitkä, kaukopäässä on voitu mitata väärä kivi. Jos se on liian lyhyt, ylitysaika tai nopeus kauemmalla hog-viivalla on väärin |
+
+Lisää `--tallenna /ulos` ja vaihda kansion liitoksesta pois `:ro`, niin jokaisesta pelistä syntyy uusi tiedosto `<nimi>_matka.csv`. Sen lopussa ovat sarakkeet `matka_ero_pros` ja `matka_tila`. Alkuperäinen CSV ei muutu, eikä olemassa olevaa tiedostoa korvata.
+
+Tarkistus ei näe virhettä, joka ei muuta matkaa, kuten väärää lepopaikkaa.
