@@ -4,7 +4,7 @@ Sama rajapinta kuin netti_kierre.arvioi_posteriori / arvioi_posteriori_kauko: ha
 tai dict(virhe=...). Käyttöön: NETTI_KIERRE_VERKKO=1 (netti_seuranta.kierto_laske). Verkko (kierreverkko_paino.npz, 0,48 M parametria) saa yhden top-down-leikkeen kivestä ja antaa kahvan kulman
 jakauman (60 lokeroa, jakso 180 astetta); ruudut yhdistetään kiertoradaksi, joka noudattaa hidastumislakia
 
-    d |omega| / dt = -(A + B |omega|) / v        (omega astetta/s, v = kiven vauhti m/s, A = HIDASTUMINEN_A, B = HIDASTUMINEN_B)
+    d |omega| / dt = -(A + B |omega|) / v^Q      (omega astetta/s, v = kiven vauhti m/s, A, B, Q = HIDASTUMINEN_A, HIDASTUMINEN_B, HIDASTUMINEN_Q)
 
 eli kierre hidastuu sitä nopeammin, mitä hitaammin kivi kulkee, ja hidas kierre suhteessa nopeammin kuin nopea."""
 import os
@@ -15,7 +15,7 @@ import numpy as np
 import kivi_netti as kv
 import kulmaverkko as ku
 
-HIDASTUMINEN_A, HIDASTUMINEN_B = 0.57, 0.0157   # (astetta/s) m/s^2 ja m/s^2; 1056 heittoa, 12 peliä, suuntaneutraali sovitus (README_kierreverkko.md)
+HIDASTUMINEN_A, HIDASTUMINEN_B, HIDASTUMINEN_Q = 0.64, 0.0128, 0.9   # 2056 heittoa (39 peliä), joiden kiertymä päästä päähän on luettu kahvan kulmista, ja 2131 kaukopään sarjaa (README_kierreverkko.md)
 KOKO, PX_CM, Z_CM = 56, 1.75, 20.0          # verkon syöte: 56 x 56 px, 1,75 px / cm, kahvan palkin taso z = 20 cm
 KANSI_RIVI, KANSI_SARAKE = 45.0, 27.5       # matalan kameran halli (kivi_asetus kahva_tumma: Turku): kahvan kannen yläosa tuodaan tähän kohtaan leikettä, koska seurannan paikka heiluu +-8 cm
 MAX_RUUTUJA = 90
@@ -155,16 +155,16 @@ def vauhti(t, Y, vmin=0.08):
 
 
 def kierreradat(t, v, ref, om, A=None, B=None):
-    """Kulmat th[k, i] = kiertorata hetkinä t[i], kun kierre hetkellä ref on om[k] (astetta/s) ja d |omega| / dt = -(A + B |omega|) / v. th = 0 hetkellä ref; kierre ei vaihda suuntaa."""
+    """Kulmat th[k, i] = kiertorata hetkinä t[i], kun kierre hetkellä ref on om[k] (astetta/s) ja d |omega| / dt = -(A + B |omega|) / v^Q. th = 0 hetkellä ref; kierre ei vaihda suuntaa."""
     A = HIDASTUMINEN_A if A is None else A; B = HIDASTUMINEN_B if B is None else B; r = A / B
-    k = B / v; dt = np.diff(t); K = np.r_[0.0, np.cumsum((k[1:] + k[:-1]) / 2 * dt)]; E = np.exp(-(K - np.interp(ref, t, K)))
+    k = B / np.asarray(v, float) ** HIDASTUMINEN_Q; dt = np.diff(t); K = np.r_[0.0, np.cumsum((k[1:] + k[:-1]) / 2 * dt)]; E = np.exp(-(K - np.interp(ref, t, K)))
     om = np.asarray(om, float); W = np.maximum((np.abs(om)[:, None] + r) * E[None] - r, 0.0); th = np.concatenate([np.zeros((len(om), 1)), np.cumsum((W[:, 1:] + W[:, :-1]) / 2 * dt[None], axis=1)], axis=1)
     j = int(np.clip(np.searchsorted(t, ref) - 1, 0, len(t) - 2)); q = (ref - t[j]) / max(t[j + 1] - t[j], 1e-9); th -= ((1 - q) * th[:, j] + q * th[:, j + 1])[:, None]
     return th * np.where(om < 0, -1.0, 1.0)[:, None]
 
 
 def kierre_myohemmin(om, phi, k=1.0):
-    """|omega| lain mukaan, kun int dt / v on kasvanut määrällä phi (k = heittokohtainen kerroin lakiin)."""
+    """|omega| lain mukaan, kun int dt / v^Q on kasvanut määrällä phi (k = heittokohtainen kerroin lakiin)."""
     r = HIDASTUMINEN_A / HIDASTUMINEN_B
     return np.maximum((np.abs(om) + r) * np.exp(-HIDASTUMINEN_B * k * np.asarray(phi)) - r, 0.0)
 
@@ -326,7 +326,7 @@ def _mittaa(t, f, Y, i, p, matala, kauko, omega_ennakko):
         om = np.arange(-raja, raja + d, d)
         J = _pinta(P, rata(om)) * kerroin + _ennakko(om)[:, None]
         if omega_ennakko is not None and abs(float(omega_ennakko[0])) > 1:                         # heittopään varma mittaus: heikko ennakko (sama suunta, suuruus hidastumislaista)
-            dt = ref - float(omega_ennakko[1]); vm = max(float(np.interp(ref, t, v)), 0.3); mu = np.log(max(float(kierre_myohemmin(float(omega_ennakko[0]), dt / max((vm + 2.0) / 2, 0.5))), 2.0))
+            dt = ref - float(omega_ennakko[1]); vm = max(float(np.interp(ref, t, v)), 0.3); mu = np.log(max(float(kierre_myohemmin(float(omega_ennakko[0]), dt / max((vm + 2.0) / 2, 0.5) ** HIDASTUMINEN_Q)), 2.0))
             J = J + np.minimum(0.5 * ((np.log(np.maximum(np.abs(om), 1.0)) - mu) / 0.3) ** 2 + np.where(om * float(omega_ennakko[0]) < 0, 4.0, 0.0), 6.0)[:, None]
         o2 = np.unique(np.round(np.concatenate([om[k] + np.linspace(-d, d, 17) for k in np.argsort(J.min(axis=1))[:40]]), 3))                     # tarkennus huippujen ympäriltä
         lw = -J; lw -= lw.max(); w = np.exp(lw); w /= w.sum(); po = w.sum(axis=1)
@@ -363,7 +363,7 @@ def paiden_kulmat(kn, kf):
 
 
 def yhdista_laki(mn, mf, t1, t2, v1, v2=None, matka_m=21.945, sigma_suht=0.30, kulmat=None):
-    """Kierrosmäärä hog-hog-välillä [t1, t2] hidastumislailla d |omega| / dt = -k (A + B |omega|) / v: mn, mf kuten netti_kierre.yhdista (t, omega rad/s, sigma, varma), v1, v2 = vauhti hog-viivoilla (v2 matkasta, ellei annettu).
+    """Kierrosmäärä hog-hog-välillä [t1, t2] hidastumislailla d |omega| / dt = -k (A + B |omega|) / v^Q: mn, mf kuten netti_kierre.yhdista (t, omega rad/s, sigma, varma), v1, v2 = vauhti hog-viivoilla (v2 matkasta, ellei annettu).
     k sovitetaan heittokohtaisesti (ennakko 1, hajonta sigma_suht). Palauttaa dict(N, N_sigma, kerroin, k (keskimääräinen 1/s), omega1, omega2, lahde, ristiriita).
     kulmat = (kulma heittopäässä, kulma kaukopäässä) täysinä kulmina (kulma360_deg) hetkinä mn[0] ja mf[0], kun kahvan suunta on varma molemmissa: kiertymä päästä päähän tiedetään silloin täysiä kierroksia vaille.
     Kaukopään kamera katsoo vastakkaiseen suuntaan, joten ilman kierrettä kulma olisi siellä 180 astetta suurempi. Jos nopeuksista laskettu kiertymä ratkaisee kierrosluvun (todennäköisyys >= LUKITUS_P), tulos lukitaan kulmiin: lahde 'kulmista', p_lukitus."""
@@ -372,7 +372,8 @@ def yhdista_laki(mn, mf, t1, t2, v1, v2=None, matka_m=21.945, sigma_suht=0.30, k
         return None
     v2 = 2.0 * matka_m / T - v1 if v2 is None else v2
     v1, v2 = max(float(v1), 0.3), max(float(v2), 0.15); a = (v1 - v2) / T
-    phi = lambda t: ((t - t1) / v1 if abs(a) < 1e-3 else -np.log(np.maximum(1.0 - a * (t - t1) / v1, 0.08 / v1)) / a)                 # int dt / v hetkestä t1
+    q_ = 1.0 - HIDASTUMINEN_Q
+    phi = lambda t: ((t - t1) / v1 ** HIDASTUMINEN_Q if abs(a) < 1e-3 else (v1 ** q_ - np.maximum(v1 - a * (t - t1), 0.08) ** q_) / (a * q_))      # int dt / v^Q hetkestä t1 (vauhti muuttuu tasaisesti)
     if len(mit) == 2 and bool(mn[3]) != bool(mf[3]):                         # vain toinen pää varma: käytetään sitä (epävarma kaukopää on usein väärä kohde: Turun pelissä 26 / 92, joista yksikään ei ollut varma)
         mit = [mn if mn[3] else mf]
     ristiriita = len(mit) == 2 and np.sign(mn[1]) != np.sign(mf[1])
@@ -406,6 +407,19 @@ def yhdista_laki(mn, mf, t1, t2, v1, v2=None, matka_m=21.945, sigma_suht=0.30, k
         ristiriita = True
     tt = np.linspace(t1, t2, 200); om = lambda x: kierre_myohemmin(x[0], phi(tt), x[1]); N = lambda x: s * np.trapezoid(om(x), tt) / 360.0
     J = np.array([N(x + [0.05, 0]) - N(x - [0.05, 0]), (N(x + [0, 0.01]) - N(x - [0, 0.01])) * 5.0]) * [10.0, 10.0]
-    o1, o2 = float(x[0]), float(kierre_myohemmin(x[0], phi(t2), x[1]))
+    o1, o2 = float(x[0]), float(kierre_myohemmin(x[0], phi(t2), x[1])); g2 = np.array([(kierre_myohemmin(x[0] + 0.05, phi(t2), x[1]) - kierre_myohemmin(x[0] - 0.05, phi(t2), x[1])) * 10.0, (kierre_myohemmin(x[0], phi(t2), x[1] + 0.01) - kierre_myohemmin(x[0], phi(t2), x[1] - 0.01)) * 50.0])
     return dict(N=float(N(x)), N_sigma=float(np.sqrt(max(J @ H @ J, 0.0))) * (2.0 if ristiriita else 1.0), kerroin=float(x[1]), k=float(np.log(o1 / max(o2, 0.05 * o1)) / T), omega1=float(np.radians(s * o1)), omega2=float(np.radians(s * o2)),
-                lahde="ristiriita" if ristiriita else "kulmista" if lukittu else ("kaksi mittausta" if len(mit) == 2 else ("heittopaa" if mit[0] is mn else "kaukopaa")), ristiriita=bool(ristiriita), t_ref=float(t1), chi2=chi2, p_lukitus=p_lukitus if lukittu else None)
+                lahde="ristiriita" if ristiriita else "kulmista" if lukittu else ("kaksi mittausta" if len(mit) == 2 else ("heittopaa" if mit[0] is mn else "kaukopaa")), ristiriita=bool(ristiriita), t_ref=float(t1), chi2=chi2, p_lukitus=p_lukitus if lukittu else None,
+                v1=v1, v2=v2, omega1_sd=float(np.sqrt(max(H[0, 0], 0.0))), omega2_sd=float(np.sqrt(max(g2 @ H @ g2, 0.0))))
+
+
+def koko_rata(r, t_irti, t1, t2, t_pys, v_irti=None):
+    """Kierrosmäärä irrotuksesta pysähtymiseen: hog-hog-tulos r (yhdista_laki) + alku (irrotus -> heittopään hog) + loppu (kaukopään hog -> pysähtyminen) samalla hidastumislailla. Alussa vauhti muuttuu tasaisesti,
+    lopussa se hiipuu nollaan kuten kivellä jäällä (dv/dt ~ v^-0,25 eli v^1,25 laskee tasaisesti). Palauttaa (N, N_sigma)."""
+    s = 1.0 if r["omega1"] >= 0 else -1.0; o1, o2 = abs(np.degrees(r["omega1"])), abs(np.degrees(r["omega2"])); k = r["kerroin"]; u = np.linspace(0.0, 1.0, 101)
+    kert = lambda x: np.r_[0.0, np.cumsum((x[1:] + x[:-1]) / 2)] / (len(u) - 1)
+    Ta, Tl = max(float(t1 - t_irti), 0.0), max(float(t_pys - t2), 0.0); va = r["v1"] if not v_irti else max(float(v_irti), r["v1"])
+    alku = np.trapezoid(kierre_myohemmin(o1, -Ta * kert((r["v1"] + (va - r["v1"]) * u) ** -HIDASTUMINEN_Q), k), u) * Ta / 360.0
+    p = 1.0 - 0.8 * HIDASTUMINEN_Q; loppu = np.trapezoid(kierre_myohemmin(o2, Tl * r["v2"] ** -HIDASTUMINEN_Q * (1.0 - (1.0 - u) ** p) / p, k), u) * Tl / 360.0      # int dt / v^Q suljetussa muodossa
+    suht = lambda o, sd: np.hypot(sd / max(o, 1.0), 0.05)
+    return float(r["N"] + s * (alku + loppu)), float(np.sqrt(r["N_sigma"] ** 2 + (alku * suht(o1, r["omega1_sd"])) ** 2 + (loppu * suht(o2, r["omega2_sd"])) ** 2))

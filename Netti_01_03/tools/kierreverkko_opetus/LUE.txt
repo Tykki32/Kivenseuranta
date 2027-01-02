@@ -5,3 +5,10 @@ NYKYINEN KETJU (31.12.2026, ei halli2_bLgm:ää missään vaiheessa): palvelimel
 KÄYTÖSSÄ OLEVA VERKKO (2.1.2027, iso7): kansio colab/ – kivikoulutus7.ipynb (Google Colab) ajaa kouluta.py:n; merkinnat.py tekee opetusmerkinnät ja laki.py hidastumiskäyrän. Kuvapaketit (kuvat_01–03.zip) ja lähtöpainot ovat käyttäjän Google Drivessa kansiossa kivikoulutus.
 
 KAHVAN SUUNTA (2.1.2027): kansio suunta/ – suunta1.py (verkon lukemat opetuskuville), suunta2.py (suuntien merkinnät: merkinnat.suunnat; uuden osan opetus, prosessorilla noin 8 min), suunta3.py (testi ei-nähdyillä peleillä).
+
+hidastuminen/ : hidastumislain sovitus 2.1.2027 (ei tarvita ohjelman käytössä)
+  laki20a, kasi9_kaikki, laki20b  heittotaulukko: kummankin pään kierre ja täysi kulma
+  laki20, laki21                  lakien vertailu päästä päähän -aineistolla, pelit ristiin
+  laki25, laki27                  jäiden väliset erot, ryhmät, heittopään mittausvirhe
+  laki30, laki31, laki33, laki35  kaukopään sarjat mukana, vauhdin eksponentti
+  laki36, laki37                  kierrokset pysähtymiseen asti, lukituksen tarkistus

@@ -111,6 +111,19 @@ def testaa_yhdista():
             tarkista(f"kulmiin lukittu kierrosmäärä ({suunta:+.0f}, poikkeama {poikkeama:+.0f} astetta)", r1["lahde"] == "kulmista" and abs(r1["N"] * 360.0 - kiertyma) < 3.0 and r1["N_sigma"] < 0.02 and r1["p_lukitus"] > 0.95, f"{r1['N'] * 360.0:.1f} / {kiertyma:.1f}, p {r1['p_lukitus']:.3f}")
         r2 = kvk.yhdista_laki(a_, b_, 10.0, 24.0, 2.1, 0.9, kulmat=(37.0, (37.0 + r0["N"] * 360.0) % 360.0))
         tarkista("puoli kierrosta pielessä olevaan kulmaan ei lukita", r2["lahde"] == "kaksi mittausta" and r2["p_lukitus"] is None and abs(r2["N"] - r0["N"]) < 1e-9)
+    # hidastumislaki: suljettu muoto ja koko radan kierrokset vastaavat askel askeleelta laskettua d omega / dt = -(A + B omega) / v^Q
+    A_, B_, Q_ = kvk.HIDASTUMINEN_A, kvk.HIDASTUMINEN_B, kvk.HIDASTUMINEN_Q
+    def askeltaen(om_, v_, T_, n_=40000):
+        u_ = (np.arange(n_) + 0.5) / n_; kiertyma_ = 0.0; vv_ = np.maximum(v_(u_), 1e-4) ** Q_; h_ = T_ / n_
+        for x_ in vv_:
+            om_ = max(om_ - h_ * (A_ + B_ * om_) / x_, 0.0); kiertyma_ += om_ * h_
+        return om_, kiertyma_ / 360.0
+    for s_ in (1.0, -1.0):
+        r_ = kvk.yhdista_laki((10.0, s_ * np.radians(80.0), np.radians(2.5), True), None, 10.0, 24.0, 2.1, 0.9); o_, n_h = askeltaen(80.0, lambda u_: 2.1 - 1.2 * u_, 14.0)
+        tarkista(f"hidastumislaki hog-hog = askeltaen laskettu ({s_:+.0f})", abs(np.degrees(r_["omega2"]) - s_ * o_) < 0.05 and abs(r_["N"] - s_ * n_h) < 0.003, f"{np.degrees(r_['omega2']):.2f} / {s_ * o_:.2f}, N {r_['N']:.3f} / {s_ * n_h:.3f}")
+        N_, sN_ = kvk.koko_rata(r_, 9.0, 10.0, 24.0, 32.0, 2.1); _, n_l = askeltaen(o_, lambda u_: 0.9 * (1.0 - u_) ** 0.8, 8.0)
+        tarkista(f"koko radan kierrokset: loppu pysähtymiseen samalla lailla ({s_:+.0f})", abs(N_ - r_["N"] - s_ * (n_l + 80.0 / 360.0)) < 0.01 and sN_ >= r_["N_sigma"], f"{N_:.3f} / {r_['N'] + s_ * (n_l + 80.0 / 360.0):.3f}")
+    tarkista("koko radan kierrokset: ei alkua eikä loppua -> sama kuin hog-hog", abs(kvk.koko_rata(r_, 10.0, 10.0, 24.0, 24.0)[0] - r_["N"]) < 1e-9)
     hyva = dict(kulma360_deg=10.0, suunta360=4.0, suunta360_osuus=1.0)
     tarkista("kahvan suunta: epävarma pää estää lukituksen", kvk.paiden_kulmat(hyva, hyva) == (10.0, 10.0) and kvk.paiden_kulmat(hyva, dict(hyva, suunta360=0.5)) is None and kvk.paiden_kulmat(hyva, dict(virhe="x")) is None and kvk.paiden_kulmat(None, hyva) is None)
     m_ = kvk.verkko(); kuvat_ = np.random.default_rng(0).integers(0, 255, (4, 56, 56, 3), np.uint8); l1, l2 = kvk.ku.suuntaluku(m_, kuvat_, [20.0] * 4), kvk.ku.suuntaluku(m_, kuvat_, [200.0] * 4)

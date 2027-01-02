@@ -16,18 +16,25 @@ Jos verkko ei saa tulosta (liian vähän ruutuja, virhe), ohjelma käyttää nyk
 
 ## Hidastumislaki
 
-    d |omega| / dt = -(A + B |omega|) / v,   A = 0,57,   B = 0,0157      (omega astetta/s, v = kiven vauhti m/s)
+    d |omega| / dt = -(A + B |omega|) / v^Q,   A = 0,64,   B = 0,0128,   Q = 0,9      (omega astetta/s, v = kiven vauhti m/s)
 
-Vauhdilla 1 m/s kierre hidastuu 2,2 % sekunnissa, kun kierre on 90 astetta/s, ja 3,5 % sekunnissa, kun se on 30 astetta/s; vauhdilla 2 m/s puolet näistä. Alkuperäinen oletus oli vakio 2,1 %/s.
+Vauhdilla 1 m/s kierre hidastuu 2,0 % sekunnissa, kun kierre on 90 astetta/s, ja 3,4 % sekunnissa, kun se on 30 astetta/s; vauhdilla 2 m/s noin puolet näistä.
 
-* **Sovitus** (`laki12.py`): 1056 heittoa 12 Hyvinkään pelistä, joita mittaava verkko ei ollut nähnyt. Tosi alkukierre on tuntematon ja integroidaan pois, molemmissa päissä on mittausvirhe ja laki saa vaihdella heitoittain (hajonta 25 %),
-  joten tulos ei riipu siitä, kumpaan suuntaan päitä verrataan.
-* **Testi pelillä, joka ei ollut sovituksessa** (yksi peli kerrallaan sivussa, log-uskottavuus / heitto): vakio %/s -8,396, vain B (hidastuminen verrannollinen kierteeseen) -8,285, vain A -8,341, A + B -8,223. A + B on parempi kuin vain B
-  yhteensä 66 yksikköä (90 %:n väli pelit arpoen 18-118), 8 pelissä 12:sta.
-* **Käytännössä ero vain B -malliin (B = 0,0246) on pieni:** korrelaatio lasketun ja mitatun kaukopään kierteen välillä on 0,86 molemmilla (vakio 2,1 %/s 0,85; ilman 12 poikkeavaa heittoa 0,95) ja tyypillinen ero 4,2 ja 4,4 astetta/s.
-* **Korjaus:** 30.12. illan versio (A = 0,87, B = 0,0102) yliarvioi hitaiden kierteiden hidastumisen, koska sovitus vastasi laskentaa kaukopäästä heittopäähän. Sen "15 % yli 25 % pielessä" päti vain siihen suuntaan; toiseen suuntaan luku oli 21 %.
-* **Pelkästä kaukopäästä** (980 sarjaa, ei heittopäätä) näkyy sama ilmiö: suhteellinen hidastuminen vauhdilla 1 m/s on 3,5 %/s kierteellä 15-25 astetta/s ja 1,6 %/s yli 70 astetta/s.
+**Sovitus 2.1.2027** (`tools/kierreverkko_opetus/hidastuminen/`): 2056 heittoa 39 pelistä (Hyvinkää ja Turku), joissa kahvan täysi kulma tunnetaan kummassakin päässä. Kiertymä päästä päähän on silloin luettu kulmista, ja mallin pitää osua sekä siihen että
+kaukopään kierteeseen. Lisäksi 2131 kaukopään sarjan kulmat kuva kuvalta, koska niissä kivi hidastuu lähes pysähdyksiin. Jokainen malli testattiin peleillä, jotka eivät olleet sovituksessa.
+
+* **Muoto pysyi.** Pelkästä päästä päähän -aineistosta A + B on selvästi parempi kuin pelkkä B (hidastuminen verrannollinen kierteeseen; ero 287 log-yksikköä), neliöjuurimalli (98) ja vakio %/s (1004). Vapaat eksponentit, kivikohtainen kitka tai kierteen neliö eivät paranna.
+* **Vauhdin eksponentti 1 -> 0,9.** Hitaassa vauhdissa (alle 0,6 m/s) vanha laki jarrutti liikaa. Kaukopään sarjat yksinään pitävät parhaana noin 0,85:tä, päästä päähän -aineisto noin arvoa 1; 0,9 säilyttää jälkimmäisen tarkkuuden (-16232, vanha -16234) ja parantaa edellistä 459 yksikköä.
+* **Kierrosmäärä hog-hog ei tarkentunut:** ennusteen hajonta ilman lukitusta 26 astetta vanhalla ja uudella. Suurin virhe on heittopään kierteen mittaus: kiertymästä taaksepäin laskettuun verrattuna hajonta on 2,8 astetta/s (ohjelman ilmoittama 2,5).
+* **Heittojen välinen vaihtelu** hidastumisessa on noin 13 %. Suunta, väri, halli ja pelin vaihe eivät vaikuta havaittavasti (alle 3 %).
+* **Jäiden välinen ero on todellinen mutta pieni:** hidastuminen 0,86-1,15-kertainen (hajonta noin 8 %); pelin toisesta puolikkaasta laskettu kerroin parantaa toista puolikasta 44 yksikköä. Ohjelma käyttää yhtä lakia kaikille.
+* **Lukitus kulmiin** uudella lailla: 2017 / 2056 heittoa, todennäköisyys keskimäärin 0,995. Valtaosa heitoista on opetuspeleistä, joten luku on hieman toiveikas; lukituksen vakiot osuivat uudelleen sovitettuina lähes samoihin arvoihin.
+
+**Kierrokset koko radalla (`koko_rata`, sarake `kierre_koko_rata`):** irrotus -> hog ja hog -> pysähtyminen lasketaan nyt samalla lailla. Aiemmin ne laskettiin eksponentiaalisella vaimenemisella, joka ei tiedä kiven pysähtyvän. 296 heitossa, joissa kivi näkyy lähes pysähtymiseen asti,
+eksponentiaalinen antoi loppuosaan tyypillisesti 29 astetta liikaa ja laki 6 astetta (vertailukohta on viimeinen luettu kulma, jonka jälkeen kivi vielä liikkuu noin 0,5 s). Alkuosaa irrotuksesta hogiin ei ole tarkistettu erikseen.
+
 * `yhdista_laki` sovittaa kertoimen heittokohtaisesti (hajonta 30 %), kun kumpikin pää on mitattu. Jos vain toinen pää on varma, käytetään vain sitä (epävarma kaukopää on Turussa usein väärä kohde).
+* Aiempi sovitus (30.12.2026: A = 0,57, B = 0,0157, Q = 1; 1056 heittoa 12 pelistä) käytti vain päiden kierteitä, ei kiertymää.
 
 ## Verkko ja opetus
 

@@ -1,0 +1,2 @@
+import sys,pickle,json,numpy as np
+X=np.load('colab/paketti3/data/indeksi.npz'); M0=json.loads(bytes(X['meta']).decode()); q=np.load('/tmp/ope_i7.npz'); ix=q['ix']; EI={'09','09_b','Turku_THeE','Turku_THeE_b','02','06','Turku_jwS','Turku_v2_Nru4oxJjcR4','Turku_v2_mlPgS6GWABg','Turku_v2_jwE8dAViw2s'}; meta=[m for m in M0 if m['peli'] not in EI]; assert sum(m['n'] for m in meta)==len(ix); pickle.dump((meta,X['t'][ix],X['Y'][ix],X['v'][ix],{'i7':(q['p'].astype(np.float32),None,None)}),open('/tmp/ope7.pkl','wb')); print(len(meta))
