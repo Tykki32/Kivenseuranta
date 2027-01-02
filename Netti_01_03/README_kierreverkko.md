@@ -136,7 +136,7 @@ Ristiriitaiset heitot katsottiin videolta. Väärää kiveä ei löytynyt yhdest
 | Heitto | Kierre heittopäässä -> kaukopäässä (astetta/s) | Mitä videolla näkyy | Vanha -> uusi kierrosmäärä |
 |---|---|---|---|
 | Kierot 98 | 104 -> 7 | Pelaaja työntää kiveä harjalla kaukopäässä. Vanha lukitus oli perusteeton. | 2,57 ± 0,02 -> 4,07 ± 0,34, ristiriita |
-| Kalmari 13 | 47 -> 76 | Kierre kasvoi matkalla, joten kiveen on koskettu kuvan ulkopuolella. Vanhan lukituksen kierrosluku ei ole varma. | 2,77 ± 0,02 -> 1,9 ± 0,4, ristiriita |
+| Kalmari 13 | 47 -> 76 | Kierre kasvoi matkalla, joten kiveen on todennäköisesti koskettu kuvan ulkopuolella (kosketusta ei näy). Vanhan lukituksen kierrosluku ei ole varma. | 2,77 ± 0,02 -> 1,9 ± 0,4, ristiriita |
 | Kalmari 53 | 50 -> 10 ja pian lähes 0 | Kierre pysähtyi melkein kokonaan ennen kiven pysähtymistä. Vanha lukitus oli todennäköisesti oikein. | 1,39 ± 0,02 -> 1,8 ± 0,3, ristiriita |
 
 Tarkistus siis merkitsee epävarmaksi myös joitakin oikeita lukituksia, kun kierre on hidastunut poikkeuksellisen nopeasti.
