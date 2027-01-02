@@ -1,0 +1,98 @@
+# Liian pienten nopeuksien etsiminen ja pelien ajaminen uudelleen
+
+Osassa Turun pelejä heittopään nopeudet jäivät 10–20 % liian pieniksi, koska tallenne alkoi pysäytyskuvalla (korjattu 1.1.2027, ks. [`README_kierreverkko.md`](README_kierreverkko.md), "Aikaperustan (kellon) korjaus").
+Tässä ohjeessa etsitään nämä pelit ja ajetaan ne uudelleen **omaan kansioon `uusinta`**. Vanhoja tuloksia ei poisteta eikä korvata.
+
+Polut ja nimet ovat kuten [`README_unraid.md`](README_unraid.md):ssä (`/mnt/user/kivenseuranta`, kuva `kivenseuranta:01_03`). Komennot ajetaan Unraidin terminaalissa.
+
+## Mitä versioita virhe koskee
+
+| Versio | Turun pelit |
+|---|---|
+| `Netti_01_03`, jossa korjaus on | kunnossa |
+| `Netti_01_03` ennen korjausta | väärin, jos tallenne alkoi pysäytyskuvalla |
+| `Netti_01_02`, koodi 25.12.2026 tai uudempi | **sama virhe**, väärin, jos tallenne alkoi pysäytyskuvalla. Ei korjattu |
+| `Netti_01_02` ja `Netti_01_01`, vanhempi koodi | nopeudet tyypillisesti 15–25 % liian pieniä kaikissa Turun peleissä (seinäkelloa ei vielä käytetty) |
+
+Väärin ovat heittopään radasta lasketut nopeudet (`nopeus_hog1_m_s`, `nopeus_ennen_m_s`, `nopeus_jalkeen_m_s`) ja niistä johdetut luvut, kuten hidastuvuudet ja kiven vakiot. Ylitysten hetket `hog1_s` ja `hog2_s` sekä nopeus kaukopään hog-viivalla luetaan suoraan ruutunumeroista, joten ne ovat oikein.
+
+## 1. Rakenna korjattu kuva
+
+Kopioi kansio `Netti_01_03` palvelimelle ja rakenna se uudella nimellä, niin käytössä oleva kuva säilyy:
+
+```bash
+cd /mnt/user/kivenseuranta/Netti_01_03
+docker build -t kivenseuranta:01_03_kello .
+docker run --rm --entrypoint grep kivenseuranta:01_03_kello -c KOPIO_OSUUS_LIIKE /app/netti_seuranta.py
+```
+
+Viimeisen komennon pitää tulostaa suurempi luku kuin 0. Jos se tulostaa 0, kuvassa ei ole korjausta.
+
+## 2. Etsi epäilyttävät pelit
+
+Kansio liitetään vain luettavaksi (`:ro`), joten skripti ei voi muuttaa mitään:
+
+```bash
+docker run --rm --entrypoint python -v /mnt/user/kivenseuranta/ulos:/ulos:ro \
+  kivenseuranta:01_03_kello /app/tools/etsi_hidas_kello.py /ulos --heitot
+```
+
+Skripti toimii myös ilman Dockeria millä tahansa koneella, jossa on Python: `python etsi_hidas_kello.py KANSIO`.
+
+| Tila | Merkitys |
+|---|---|
+| `EPÄILYTTÄVÄ` | Vähintään 2 heittoa ja 10 % heitoista poikkeaa yli 8 %. Aja uudelleen |
+| `TARKISTA` | Yksi poikkeava heitto, tai koko pelin mediaani on yli 4 %. Katso tulosteesta, onko kyse yhdestä mittausvirheestä |
+| `ei arviota` | Alle 5 heittoa, joissa molempien hog-viivojen ylitys ja nopeus on mitattu |
+| `ok` | Poikkeamaa ei näy |
+
+Poikkeama on hog–hog-ajasta laskettu keskinopeus verrattuna nopeuksien `nopeus_hog1_m_s` ja `nopeus_hog2_cm_s` keskiarvoon. Jos sarakkeessa `vastakk.` on yhtä paljon heittoja kuin poikkeavia, syy on luultavasti mittauksen hajonta eikä kello.
+Skripti ei tunnista hallia, vaan käy läpi kaikki heitto-CSV:t. Peli, jossa vain muutama heitto on lievästi väärin, voi jäädä huomaamatta.
+
+## 3. Tee uusinnalle oma kansio ja linkkilista
+
+```bash
+mkdir -p /mnt/user/kivenseuranta/uusinta
+docker run --rm --entrypoint python -v /mnt/user/kivenseuranta/ulos:/ulos:ro \
+  kivenseuranta:01_03_kello /app/tools/etsi_hidas_kello.py /ulos --linkit > /mnt/user/kivenseuranta/uusinta/youtube.txt
+cat /mnt/user/kivenseuranta/uusinta/youtube.txt
+```
+
+Tarkista lista ja poista rivit, joita et halua ajaa. Lisää halutessasi `TARKISTA`-pelejä. Jos sama peli on ajettu monta kertaa, uusin arvioitu ajo ratkaisee. Jos `youtube.txt` on jo olemassa kansiossa `uusinta`, komento korvaa sen.
+
+* **Omat videotiedostot:** kopioi alkuperäiset tallenteet kansioon `/mnt/user/kivenseuranta/uusinta/video`. Skripti ilmoittaa epäilyttävät CSV:t, joiden nimessä ei ole YouTube-tunnusta.
+* **Ohjelman omat tallenteet** (`ulos/kivenseuranta_*.mp4`) eivät kelpaa lähteeksi, koska niihin on piirretty päälle. Jos video on poistettu YouTubesta eikä alkuperäistä ole, peliä ei voi ajaa uudelleen.
+* **Kirjautumista vaativat videot:** kopioi `cookies.txt` kansioon `uusinta` ja lisää seuraavaan komentoon `-e YTDLP_KEKSIT=/data/cookies.txt`.
+
+## 4. Aja pelit
+
+```bash
+docker run -d --name kivenseuranta_uusinta --stop-timeout 90 \
+  -p 63885:63884 -v /mnt/user/kivenseuranta/uusinta:/data \
+  -e PUID=99 -e PGID=100 -e TZ=Europe/Helsinki \
+  kivenseuranta:01_03_kello
+docker logs -f kivenseuranta_uusinta
+```
+
+Kontti näkee vain kansion `uusinta`, joten vanhat tulokset, kalibroinnit ja `kasitellyt.json` eivät voi muuttua. Lisää samat asetukset kuin tavallisessa kontissasi, esim. `-e NETTI_KIERRE_VERKKO=1` (muuten kierre mitataan vanhalla tavalla) tai `--device=/dev/dri`.
+Jos tarvitset vain CSV:t, `-e NETTI_VIDEO=0` jättää mp4:n pois. Selainnäkymä on portissa 63885.
+
+Pelit ajetaan yksi kerrallaan. Tavallinen kontti kannattaa pysäyttää siksi aikaa, jos palvelin ei jaksa kahta analyysia. Kun lokissa ei ole enää ajettavaa:
+
+```bash
+docker stop kivenseuranta_uusinta && docker rm kivenseuranta_uusinta
+```
+
+Tulokset jäävät kansioon `uusinta/ulos`.
+
+## 5. Tarkista tulos
+
+```bash
+docker run --rm --entrypoint python -v /mnt/user/kivenseuranta:/d:ro \
+  kivenseuranta:01_03_kello /app/tools/etsi_hidas_kello.py /d/ulos /d/uusinta/ulos
+```
+
+Uudelleen ajetun pelin pitää olla `ok`. Jos se on yhä `EPÄILYTTÄVÄ`, syy on jokin muu kuin tämä virhe.
+Livenä analysoidun pelin ajat (`alku_s`) ja heittojen numerot voivat erota uudesta ajosta, koska tallenne alkaa eri kohdasta.
+
+Pelaajatilastoa varten kopioi uudet CSV:t kansioon `ulos`. Nimessä on ajon aika, joten ne eivät korvaa vanhoja.
