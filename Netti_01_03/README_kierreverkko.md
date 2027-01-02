@@ -104,6 +104,8 @@ jäivät 10–20 % liian pieniksi. Nyt kopioruutujen osuus lasketaan vain ruudui
 | `5hqF4JGuYEo` 0–15 min (aito 25 r/s) | CSV täsmälleen sama (25 heittoa) |
 | Hyvinkää 06 ja 07, 0–13 min | CSV täsmälleen sama (13 ja 9 heittoa) |
 
+Epäilyttävien pelien haku (`tools/etsi_hidas_kello.py`) ja uusinta-ajo vanhoja tuloksia korvaamatta: [`UUSINTA_AJO.md`](UUSINTA_AJO.md).
+
 Aiemmin analysoidut Turun pelit voi ajaa uudelleen; virheen tunnistaa siitä, että 21,945 m / `hog_hog_s` on selvästi suurempi kuin nopeuksien `nopeus_hog1_m_s` ja `nopeus_hog2_m_s` keskiarvo.
 
 ## Kahvan suunta ja tarkka kierrosmäärä (2.1.2027)
