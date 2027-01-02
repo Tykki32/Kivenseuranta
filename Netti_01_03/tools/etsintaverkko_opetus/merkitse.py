@@ -5,7 +5,7 @@
 
 Kivi merkitään, kun todisteet riittävät: tarkka sovitus löytää graniittirungon, ja lisäksi kiven väri, "kivi / ei kivi" -verkko tai rata ovat samaa mieltä. Paikallaan olevat kivet tunnistetaan siitä,
 että sama kohta toistuu kuvissa. Epävarmat kohdat (esimerkiksi kokonaan harjaajan takana oleva kivi) jätetään opetuksessa huomiotta: niistä ei palkita eikä rangaista."""
-import argparse, collections, os, pickle, sys, zipfile
+import argparse, collections, json, os, pickle, sys, zipfile
 APP = os.environ.get("KIVI_APP", os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))); sys.path.insert(0, APP)
 import cv2, numpy as np
 import etsintaverkko as ev, netti_seuranta as ns
@@ -53,8 +53,9 @@ def ero(a, b):
     return float((np.abs(a - b - np.median(a - b, (0, 1))) * YMP).sum() / (3 * YMP.sum()))
 
 
-def merkitse(D, al, T=None):
-    """[(näyte, kivet [(X, Y, väri | -1, liikkuu, peitto, z, kelvolliset)], ohita [(X, Y)])]: yhden tiedoston merkinnät."""
+def merkitse(D, al, T=None, kasin=None):
+    """[(näyte, kivet [(X, Y, väri | -1, liikkuu, peitto, z, kelvolliset)], ohita [(X, Y)])]: yhden tiedoston merkinnät. kasin: {(kuva, X, Y): "kivi" | "ohi" | "ei"} silmin katsotut ehdotukset."""
+    kasin = kasin or {}
     fps = D["fps"]; R = {p: [Rata(h["rata"], h["vari"], False) for h in D["H"] if h["puoli"] == p] + [Rata(k["rata"], k["vari"], True) for k in D["K"] if k["puoli"] == p] for p in ("vasen", "oikea")}; out, ehka = [], {}
     for p in R:                                                               # radan "kivi / ei kivi": mediaani kuvista, joissa radan kohdalla on ehdokas
         for r in R[p]:
@@ -92,16 +93,24 @@ def merkitse(D, al, T=None):
             X, Y, z = c["X"], c["Y"], c["z"]; runko = c["B"] is not None and c["peitto"] >= 0.7 and c["rms"] <= 0.3 and np.hypot(X - c["B"][0], Y - c["B"][1]) <= 12.0
             if any(np.hypot(X - q[0], Y - q[1]) < 16.0 for q in kivet):
                 continue
-            if c["p"] >= 0.4 and z >= 7.5 or c["p"] >= 0.35 and runko:
+            q = kasin.get((i, round(X, 1), round(Y, 1)))
+            if q:                                                             # silmin katsottu kuvapala ratkaisee
+                if q == "kivi":
+                    kivet.append((X, Y, ev.VARIT.index(c["vari"]), False, 0.6, max(z, 0.0), 0.0))
+                elif q == "ohi":
+                    ohi.append((X, Y))
+                ehka.setdefault(s["puoli"], []).append((i, X, Y, ev.VARIT.index(c["vari"]), c["peitto"], z, q)); continue
+            if c["p"] >= 0.4 and z >= 7.5 or c["p"] >= 0.35 and runko and z > 0.0:      # pään ääriviiva voi sopia rungoksi, mutta silloin z on negatiivinen
                 kivet.append((*(c["B"] if runko else (X, Y)), ev.VARIT.index(c["vari"]), False, max(c["peitto"], 0.6), max(z, 0.0), c["kelv"] if runko else 0.0))
-            elif z >= -1.0 or c["peitto"] >= 0.5:
-                ohi.append((X, Y)); ehka.setdefault(s["puoli"], []).append((i, X, Y, ev.VARIT.index(c["vari"]), c["peitto"], z))
+            else:                                                             # ei päätetä: säännöllä "pieni z ja peitto = ei kivi" joka kymmenes oli oikea kivi
+                ohi.append((X, Y)); ehka.setdefault(s["puoli"], []).append((i, X, Y, ev.VARIT.index(c["vari"]), c["peitto"], z, None))
         out.append([s, kivet, ohi])
     for p, L in ehka.items():                                                 # epävarma ehdotus, joka pysyy pitkään täsmälleen samassa paikassa, on kivi (ihminen liikkuu)
         while L:
             r = [q for q in L if np.hypot(q[1] - L[0][1], q[2] - L[0][2]) <= 5.0]; L = [q for q in L if q not in r]; f = [D["S"][q[0]]["f"] for q in r]
-            if len(r) >= 8 and max(f) - min(f) >= 40 * fps:
-                for i, X, Y, v, pt, z in r:
+            H = [q for q in r if q[6]]; pysyy = len(r) >= 8 and max(f) - min(f) >= 40 * fps and sum(1 for q in H if q[6] == "kivi") >= 0.5 * len(H)
+            for i, X, Y, v, pt, z, q in r:                                    # silmin todettu kivi on samassa paikassa myös lähikuvissa (20 s)
+                if q is None and (pysyy or any(h[6] == "kivi" and abs(D["S"][h[0]]["f"] - D["S"][i]["f"]) <= 20 * fps for h in H)):
                     if not any(np.hypot(X - k[0], Y - k[1]) < 16.0 for k in out[i][1]):
                         out[i][1].append((X, Y, v, False, 0.6, max(z, 0.0), 0.0))
     for p in ("vasen", "oikea"):                                              # paikallaan olevat kivet: sama kohta eri kuvissa
@@ -153,7 +162,7 @@ def merkitse(D, al, T=None):
 
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("tiedostot", nargs="+"); ap.add_argument("--ulos", required=True); ap.add_argument("--zip", help="tee myös jaettavat zip-tiedostot: polun alku, esim. kivihaku_hyvinkaa"); ap.add_argument("--harvenna", type=float, default=1.0, help="hackin puolen kuvista mukaan näin suuri osa"); ap.add_argument("--testi", default="", help="testipelit pilkulla erotettuna: näistä mukaan enintään --testikuvia"); ap.add_argument("--testikuvia", type=int, default=1500); a = ap.parse_args(); os.makedirs(a.ulos, exist_ok=True)
+    ap = argparse.ArgumentParser(); ap.add_argument("tiedostot", nargs="+"); ap.add_argument("--kasin", help="silmin katsotut ehdotukset (json: {tiedosto: [[kuva, X, Y, kivi | ohi | ei], ...]})"); ap.add_argument("--ulos", required=True); ap.add_argument("--zip", help="tee myös jaettavat zip-tiedostot: polun alku, esim. kivihaku_hyvinkaa"); ap.add_argument("--harvenna", type=float, default=1.0, help="hackin puolen kuvista mukaan näin suuri osa"); ap.add_argument("--testi", default="", help="testipelit pilkulla erotettuna: näistä mukaan enintään --testikuvia"); ap.add_argument("--testikuvia", type=int, default=1500); a = ap.parse_args(); os.makedirs(a.ulos, exist_ok=True); KASIN = json.load(open(a.kasin)) if a.kasin else {}
     A, kam, I, KI, OH, pit, alku = {}, {}, [], [], [], 0, [0]; PA, PK, PO, pala_alku = [], [], [], [0]; g2 = open(os.path.join(a.ulos, "palat.bin"), "wb"); r = np.random.default_rng(5); testi = [t for t in a.testi.split(",") if t]; tt = [t for t in a.tiedostot if os.path.basename(t).rsplit("_", 1)[0] in testi and not t.endswith((".verkko.pkl", ".palat.pkl"))]; tosuus = min(1.0, a.testikuvia / max(880 * len(tt), 1))
     with open(os.path.join(a.ulos, "kuvat.bin"), "wb") as g:
         for t in sorted(t for t in a.tiedostot if not t.endswith((".verkko.pkl", ".palat.pkl"))):
@@ -163,12 +172,13 @@ def main():
                 if av not in A:
                     al = ev.Alue(ns.Mittari(D["kansio"], p, runko=False)) if os.path.isdir(D["kansio"]) else None; A[av] = (al, len(kam)); kam[av] = (al.tausta, al.sallittu())
                 kid[p] = A[av]
-            R = merkitse(D, {p: kid[p][0] for p in kid}, T); tp = t[:-4] + ".palat.pkl"
-            for s, kivet, ohi in R:
+            R = merkitse(D, {p: kid[p][0] for p in kid}, T, {tuple(q[:3]): q[3] for q in KASIN.get(os.path.basename(t)[:-4], ())}); tp = t[:-4] + ".palat.pkl"
+            katsottu = {q[0] for q in KASIN.get(os.path.basename(t)[:-4], ())}
+            for nro, (s, kivet, ohi) in enumerate(R):
                 if D["nimi"] in testi:
                     if r.random() > tosuus:
                         continue
-                elif s["syy"] in ("liike", "lepo") and r.random() > a.harvenna:
+                elif s["syy"] in ("liike", "lepo") and nro not in katsottu and r.random() > a.harvenna:
                     continue
                 al, n = kid[s["puoli"]]; i = len(I); I.append((n, s["f"], ("kauko", "liike", "lepo", "muu").index(s["syy"]))); pit += g.write(s["jpg"]); alku.append(pit)
                 for L, M in ((kivet, KI), (ohi, OH)):

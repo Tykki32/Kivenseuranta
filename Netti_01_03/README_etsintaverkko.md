@@ -25,4 +25,4 @@ Verkkoa käytetään toisessa päässä kahdessa kohdassa:
 | Pienen tarkistus- ja paikannusverkon opetus | `opeta_pieni.py` |
 | Painot ohjelman käyttämään muotoon | `vie.py` |
 
-Merkinnöissä on kolme lajia: kivi, ei kiveä ja "ei tiedetä". Viimeiset eivät vaikuta opetukseen. Kiven paikka opitaan vain sovituksista, joissa on tarpeeksi kelvollisia pikseleitä: renkaiden päällä sovitus voi olla 5–10 cm pielessä.
+Merkinnöissä on kolme lajia: kivi, ei kiveä ja "ei tiedetä". Viimeiset eivät vaikuta opetukseen. Verkon ehdotus, jota säännöt eivät ratkaise, on "ei tiedetä", kunnes joku on katsonut sen kuvasta: Hyvinkään pelien katsotut ehdotukset (kivi, ei kiveä, epäselvä) ovat tiedostossa `kasin_hyvinkaa.json`. Kiven paikka opitaan vain sovituksista, joissa on tarpeeksi kelvollisia pikseleitä: renkaiden päällä sovitus voi olla 5–10 cm pielessä.
