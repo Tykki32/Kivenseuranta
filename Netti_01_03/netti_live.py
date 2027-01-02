@@ -1431,7 +1431,7 @@ class Kirjaaja:
                # lepopaikan varmuus (netti_seuranta.lepo_varmuus): vahvistettu (seuranta ja pesan kartta samassa paikassa) | ristiriita (eri paikassa: toinen on vaara, irroituksen tarkistus pysahtymismatkasta tyhja) |
                # vahvistamaton (paikka vain toisesta) | tarkistamatta (karttaa ei tutkittu) | tyhja = lepopaikkaa ei ole
                "lepo_varmuus",
-               # 1 = irroituksen kohtaa ei mitattu: tulos jai hakualueen ylareunalle, koska nopeuden tai suunnan muutosta ei loytynyt tai kivea tyonnettiin viela radan lopussa. Hog-viivan jalkeen irroitettu kivi
+               # 1 = irroituksen kohtaa ei mitattu: tulos jai hakualueen reunalle, koska nopeuden tai suunnan muutosta ei loytynyt tai kivea tyonnettiin viela radan lopussa. Hog-viivan jalkeen irroitettu kivi
                # mitataan kuten muutkin: irroitus_ennen_hogia_m on silloin negatiivinen
                "irroitus_rajalla",
                # kameran kalibrointi (kalibrointi_valinta.laatu): kansio ja laatu hyva | heikko (hog-viiva tai keskiviiva ei nakynyt) | vara (kalibrointi epaonnistui, kaytossa vanha kansio, jonka ei tiedeta

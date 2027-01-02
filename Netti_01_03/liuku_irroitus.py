@@ -446,7 +446,8 @@ def irroitus_muutos(t, X, Y, Y_r_min=None, Y_r_max=None, min_jalkeen=None, Y_r_j
     uudelleen alueelta, joka jatkuu hog-viivan yli paikkaan Y_r_jatko (None: ei jatketa) tai radan loppuun - min_jalkeen. Muihin heittoihin jatko ei vaikuta. Viivan jalkeinen irroitus hyvaksytaan vain,
     kun tyonnon paattyminen erottuu (_tyonnon_paatos) tai tyonto jatkuu radan loppuun: kinkkitilaston merkitseva muutos ei riita, koska hog-viivan harha ja kohina antavat niita viivan lahella (Ahrenberg,
     heitot 874 s ja 4636 s: kasi irtosi videolla 460 ja 550 cm:n kohdalla, kinkkitilasto antoi 844 ja 656 cm). Lisaa tulokseen kentat jatkettu (irroitus haettiin myos hog-viivan jalkeen),
-    rajalla (tulos on hakualueen ylareunalla: irroituksen kohtaa ei mitattu) ja myohemmin (kivea tyonnettiin viela rajalla: irroitus on siina tai myohemmin)."""
+    rajalla (tulos on hakualueen reunalla: irroituksen kohtaa ei mitattu; alareunalle, noin 250 cm, jaavat heitot, joissa kasi irtoaa muuttamatta nopeutta tai suuntaa: kolmella Ahrenbergin heitolla
+    kasi irtosi videolla 540-560 cm:n kohdalla) ja myohemmin (kivea tyonnettiin viela rajalla: irroitus on siina tai myohemmin)."""
     def myohassa(r):
         return r["Y_r"] >= Y_r_max - MUUTOS_JATKO_CM or (r["tyonto_loppu"] is not None and r["tyonto_loppu"] > Y_r_max + MUUTOS_ASKEL_CM)
     ir = _irroitus_alueelta(t, X, Y, Y_r_min, Y_r_max, min_jalkeen)
@@ -470,8 +471,9 @@ def irroitus_muutos(t, X, Y, Y_r_min=None, Y_r_max=None, min_jalkeen=None, Y_r_j
                           merkitseva=bool(ir2["merkitseva"] or r["Y_max"] < ir2["Y_raja"] - MUUTOS_ASKEL_CM))
             elif ir2["tyonto_jatkuu"]:
                 ir = dict(ir2, jatkettu=True)
-    ir["rajalla"] = bool(ir["Y_r"] >= ir["Y_raja"] - MUUTOS_ASKEL_CM)
-    ir["myohemmin"] = bool(ir["rajalla"] and (ir["tyonto_jatkuu"] or ir.get("tyonto_m_s2") is not None))
+    ylhaalla = ir["Y_r"] >= ir["Y_raja"] - MUUTOS_ASKEL_CM
+    ir["rajalla"] = bool(ylhaalla or ir["Y_r"] <= ir["Y_alku"] + MUUTOS_ASKEL_CM)
+    ir["myohemmin"] = bool(ylhaalla and (ir["tyonto_jatkuu"] or ir.get("tyonto_m_s2") is not None))
     return ir
 
 
@@ -605,7 +607,7 @@ def _irroitus_alueelta(t, X, Y, Y_r_min=None, Y_r_max=None, min_jalkeen=None):
     z = MUUTOS_KYNNYS_Y * SLY[sk, k] if kanava == "y" else MUUTOS_KYNNYS_X * SLX[sk, k]
     return dict(jasenet=[], profiilit=[], historia=[Y_r], Y_r=Y_r, Y_min=float(ys[a]), Y_max=float(ys[b]), Y_r_Y_kanava=float(ys[int(np.argmax(SLY.max(axis=0) * np.exp((ys - ys[-1]) / MUUTOS_LAMBDA_CM)))]),
                 Y_r_X_kanava=float(ys[int(np.argmax(SLX.max(axis=0) * np.exp((ys - ys[-1]) / MUUTOS_LAMBDA_CM)))]), dchi2_med=float(z * z), merkitsevia=int(merkitseva), jasenia=1, merkitseva=bool(merkitseva),
-                menetelma="muutos", voimakkuus=float(SL[sk, k]), kanava=kanava, Y_raja=float(ys[-1]), skaala_cm=float(MUUTOS_SKAALAT_CM[sk]), tyonto_jatkuu=bool(jatkuu), tyonto_loppu=Y_t, sigma_Y_cm=MUUTOS_SIGMA_Y_CM,
+                menetelma="muutos", voimakkuus=float(SL[sk, k]), kanava=kanava, Y_alku=float(ys[0]), Y_raja=float(ys[-1]), skaala_cm=float(MUUTOS_SKAALAT_CM[sk]), tyonto_jatkuu=bool(jatkuu), tyonto_loppu=Y_t, sigma_Y_cm=MUUTOS_SIGMA_Y_CM,
                 sigma_X_cm=MUUTOS_SIGMA_X_CM, ikkuna_n=int((Y >= Y_r).sum()),
                 muutos_profiili=dict(Y=[float(y) for y in ys], S=[[float(x) for x in rivi] for rivi in SL], skaalat_cm=[float(L) for L in MUUTOS_SKAALAT_CM]))
 

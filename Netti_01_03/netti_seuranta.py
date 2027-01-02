@@ -2987,7 +2987,7 @@ class Analyysi:
             return False
         heitto.viivat_hist = (heitto.viivat_hist + [r["irr_Y"]])[-3:]
         edel = heitto.viivat_hist[-2] if len(heitto.viivat_hist) >= 2 else None
-        kattava = r["Y_max"] - ESTIMAATTI["min_jalkeen"] >= ESTIMAATTI["Y_r_max"] and not r.get("irr_rajalla")        # hakualueen ylareunalle jaanyt irroitus: kohtaa ei ole viela loytynyt
+        kattava = r["Y_max"] - ESTIMAATTI["min_jalkeen"] >= ESTIMAATTI["Y_r_max"] and not r.get("irr_rajalla")        # hakualueen reunalle jaanyt irroitus: kohtaa ei ole viela loytynyt
         r["vakaa"] = bool(r["merkitseva"] and kattava and edel is not None and abs(r["irr_Y"] - edel) < 30.0 and r["irr_virhe_deg"] < 0.4)
         if lopullinen and r["merkitseva"] and not r.get("irr_rajalla"):
             r["vakaa"] = True
