@@ -145,6 +145,7 @@ docker run --rm --entrypoint python -v /mnt/user/kivenseuranta/ulos:/ulos:ro \
 | Heiton tila | Merkitys |
 |---|---|
 | `SAMA KIVI` | Heitolle on kirjattu sama kaukopään ylitys kuin toiselle heitolle. Hog–hog-aika, kierre ja lepopaikka voivat olla toisen kiven |
+| `poltettu` | Ohjelma on itse merkinnyt, että kivi pysähtyi matkalle tai poltettiin (`kulku` = `poikkeava`). Hog–hog-aika on jätetty tyhjäksi, eikä heitto ole virhe |
 | `RISTIRIITA` | Matka on yli 12 % väärin. Jos se on liian pitkä, kaukopäässä on voitu mitata väärä kivi. Jos se on liian lyhyt, ylitysaika tai nopeus kauemmalla hog-viivalla on väärin |
 
 Lisää `--tallenna /ulos` ja vaihda kansion liitoksesta pois `:ro`, niin jokaisesta pelistä syntyy uusi tiedosto `<nimi>_matka.csv`. Sen lopussa ovat sarakkeet `matka_ero_pros` ja `matka_tila`. Alkuperäinen CSV ei muutu, eikä olemassa olevaa tiedostoa korvata.
