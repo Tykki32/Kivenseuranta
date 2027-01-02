@@ -41,17 +41,17 @@ def syote(kuva, tausta=None):
     t = tausta.astype(np.float32); return np.concatenate([(k - 128.0) / 255.0, (k - t) / 255.0], axis=2).transpose(2, 0, 1)
 
 
-def pura(ulos, raja=RAJA, sade=1, enintaan=20):
+def pura(ulos, raja=RAJA, sade=1, enintaan=20, erota=None):
     """Verkon ulostulo -> [(x, y, p, väri-indeksi)] harvennetun alueen pikseleinä, varmin ensin: paikalliset huiput, joiden p >= raja.
-    Ulostulossa on 6 kanavaa jokaista ruutua kohden, tai 24: jokainen ruutu on jaettu neljään osaan, jotta kaksi kosketuksissa olevaa kiveä erottuu toisistaan."""
+    erota = kaksi löytöä tätä lähempänä (px) on sama kivi. Ulostulossa on 6 kanavaa jokaista ruutua kohden, tai 24: jokainen ruutu on jaettu neljään osaan, jotta kaksi kosketuksissa olevaa kiveä erottuu toisistaan."""
     k, H, W = ulos.shape; r = int(round((k // 6) ** 0.5))
     if r > 1:
         ulos = ulos.reshape(r, r, 6, H, W).transpose(2, 3, 0, 4, 1).reshape(6, H * r, W * r)
-    a = ASKEL / r; p = 1.0 / (1.0 + np.exp(-np.clip(ulos[0], -30, 30))); iso = cv2.dilate(p, np.ones((2 * sade + 1, 2 * sade + 1), np.uint8)); I, J = np.nonzero((p >= raja) & (p >= iso))
+    erota = erota or (ASKEL if r == 1 else 2.5); a = ASKEL / r; p = 1.0 / (1.0 + np.exp(-np.clip(ulos[0], -30, 30))); iso = cv2.dilate(p, np.ones((2 * sade + 1, 2 * sade + 1), np.uint8)); I, J = np.nonzero((p >= raja) & (p >= iso))
     jarj = np.argsort(-p[I, J]); out = []
     for i, j in zip(I[jarj], J[jarj]):
         x, y = (j + 0.5 + float(ulos[1, i, j])) * a - 0.5, (i + 0.5 + float(ulos[2, i, j])) * a - 0.5
-        if all(np.hypot(x - q[0], y - q[1]) > (ASKEL if r == 1 else 2.5) for q in out):
+        if all(np.hypot(x - q[0], y - q[1]) > erota for q in out):
             out.append((x, y, float(p[i, j]), int(np.argmax(ulos[3:6, i, j]))))
         if len(out) >= enintaan:
             break
@@ -82,8 +82,9 @@ class Alue:
             m[cw - 1 - 285:, 0:int(272 - y0) + 4] = 0
         d = self.deci; return m[self.y0:self.y0 + self.koko[0] * d:d, self.x0:self.x0 + self.koko[1] * d:d] > 0
 
-    def kuva(self, ruutu):
-        return cv2.remap(ruutu, self.mx, self.my, cv2.INTER_LINEAR)
+    def kuva(self, ruutu, sl=(slice(None), slice(None))):
+        """Alueen (tai sen osan sl) kuva alkuperäisestä ruudusta"""
+        return cv2.remap(ruutu, self.mx[sl], self.my[sl], cv2.INTER_LINEAR)
 
     def ruudukkoon(self, X, Y):
         """Maapisteet -> alueen harvennetut pikselit (x, y)."""
@@ -101,33 +102,41 @@ class Jaa:
     """Jää suoraan ylhäältä: kuva tasosta z = Z_KIVI, JAA_CM cm / px. Kivi on joka kohdassa ja joka hallissa samankokoinen, ja kosketuksissa olevat kivet ovat aina yhtä kaukana toisistaan.
     Kameran kuvassa kivi on radan suunnassa hyvin litteä (pesän kohdalla noin 15 x 50 px), joten tasainen harvennus hukkaa juuri sen suunnan, jossa tarkkuutta on vähiten."""
 
-    def __init__(self, mittari, moni=2):
-        self.m, self.moni, c, k = mittari, int(moni), mittari.cam, mittari.kuvain; self.koko = (JAA_H, JAA_W); n = self.moni; X = JAA_X0 + JAA_CM * (np.arange(JAA_H * n) + 0.5) / n; Y = JAA_Y0 + JAA_CM * (np.arange(JAA_W) + 0.5); YY, XX = np.meshgrid(Y, X)
-        u, v = (a.reshape(XX.shape).astype(np.float32) for a in kuvapiste(c, XX.ravel(), YY.ravel())); ulkona = ~((u >= 0) & (u <= k.w - 1) & (v >= 0) & (v <= k.h - 1)); self.u, self.v = u, v
+    def __init__(self, mittari, X=None, Y=None, moni=2, n=32):
+        """X, Y: vain tämä osa jäästä (cm), koko n px:n monikertana"""
+        x0, y0, h, w = 0, 0, JAA_H, JAA_W
+        if X is not None:
+            y0, x0 = max(int((X[0] - JAA_X0) / JAA_CM), 0) // 8 * 8, max(int((Y[0] - JAA_Y0) / JAA_CM), 0) // 8 * 8; h, w = (min(-(-int(np.ceil((q - o) / JAA_CM) - a) // n) * n, N - a) for q, o, a, N in ((X[1], JAA_X0, y0, JAA_H), (Y[1], JAA_Y0, x0, JAA_W)))
+        self.x0, self.y0 = x0, y0; self.m, self.moni, c, k = mittari, int(moni), mittari.cam, mittari.kuvain; n = self.moni; X = JAA_X0 + JAA_CM * (y0 + (np.arange(h * n) + 0.5) / n); Y = JAA_Y0 + JAA_CM * (x0 + np.arange(w) + 0.5); YY, XX = np.meshgrid(Y, X)
+        u, v = (a.reshape(XX.shape).astype(np.float32) for a in kuvapiste(c, XX.ravel(), YY.ravel())); ulkona = ~((u >= 0) & (u <= k.w - 1) & (v >= 0) & (v <= k.h - 1))
+        if not ulkona.all():                         # kameran näkymän ulkopuolinen pää pois
+            w = min(-(-(int(np.nonzero(~ulkona.all(0))[0].max()) + 9) // 8) * 8, w); u, v, ulkona = u[:, :w].copy(), v[:, :w].copy(), ulkona[:, :w].copy()
+        self.koko, self.u, self.v = (h, w), u, v
         self.mx, self.my = (cv2.remap(np.asarray(a, np.float32), u, v, cv2.INTER_LINEAR) for a in (k.mx, k.my)); self.mx[ulkona] = self.my[ulkona] = -1e4; self.tausta = self._pienenna(cv2.remap(c.mode, np.where(ulkona, -1e4, u).astype(np.float32), v, cv2.INTER_LINEAR))
 
     def _pienenna(self, kuva):
-        return cv2.resize(kuva, (JAA_W, JAA_H), interpolation=cv2.INTER_AREA) if self.moni > 1 else kuva
+        return cv2.resize(kuva, (kuva.shape[1], kuva.shape[0] // self.moni), interpolation=cv2.INTER_AREA) if self.moni > 1 else kuva
 
-    def kuva(self, ruutu):
+    def kuva(self, ruutu, sl=(slice(None), slice(None))):
         """Jääkuva alkuperäisestä ruudusta. Radan poikki kuva harvenee eniten, joten siinä suunnassa otetaan moni-kertainen määrä näytteitä ja keskiarvo."""
-        return self._pienenna(cv2.remap(ruutu, self.mx, self.my, cv2.INTER_LINEAR))
+        n, (a, b) = self.moni, sl; a = slice(None if a.start is None else a.start * n, None if a.stop is None else a.stop * n); return self._pienenna(cv2.remap(ruutu, self.mx[a, b], self.my[a, b], cv2.INTER_LINEAR))
 
     def sallittu(self, alueet=ALUEET):
         a = Alue(self.m); s = a.sallittu(alueet).astype(np.uint8); n = self.moni; return cv2.remap(s, ((self.u[n // 2::n] - a.x0) / a.deci).astype(np.float32), ((self.v[n // 2::n] - a.y0) / a.deci).astype(np.float32), cv2.INTER_NEAREST, borderValue=0) > 0
 
     def ruudukkoon(self, X, Y):
-        return (np.asarray(Y, float) - JAA_Y0) / JAA_CM - 0.5, (np.asarray(X, float) - JAA_X0) / JAA_CM - 0.5
+        return np.atleast_1d((np.asarray(Y, float) - JAA_Y0) / JAA_CM - 0.5 - self.x0), np.atleast_1d((np.asarray(X, float) - JAA_X0) / JAA_CM - 0.5 - self.y0)
 
     def maahan(self, x, y):
-        return JAA_X0 + JAA_CM * (float(y) + 0.5), JAA_Y0 + JAA_CM * (float(x) + 0.5)
+        return JAA_X0 + JAA_CM * (self.y0 + float(y) + 0.5), JAA_Y0 + JAA_CM * (self.x0 + float(x) + 0.5)
 
 
 class Etsija:
     """Kiven etsintä ruudusta verkolla: etsi(ruutu) -> [(X, Y, p, väri)] maakoordinaateissa (cm), varmin ensin. Yksi olio vain yhteen säikeeseen."""
 
     def __init__(self, mittari, X=None, Y=None, painot=PAINOT, tarkistaja=None):
-        self.alue = Alue(mittari, X, Y); self.ok = self.alue.sallittu(); self.net = cv2.dnn.readNetFromONNX(painot); self.tarkistaja = tarkistaja
+        self.net = cv2.dnn.readNetFromONNX(painot); self.tarkistaja = tarkistaja; self.jaa = "jaa" in self.net.getUnconnectedOutLayersNames()      # jääkuvilla opetetun verkon ulostulon nimi (vie.py)
+        self.alue = (Jaa if self.jaa else Alue)(mittari, X, Y); self.ok = self.alue.sallittu()
         try:                                         # verkko, joka näkee myös eron taustakuvaan, ei hyväksy kolmea kanavaa
             self.net.setInput(np.zeros((1, 3, 32, 32), np.float32)); self.net.forward(); self.taustalla = False
         except cv2.error:
@@ -138,8 +147,8 @@ class Etsija:
         a = self.alue; H, W = a.koko; x0 = y0 = 0; h, w = H, W
         if keski is not None:
             h, w = min(koko[0], H), min(koko[1], W); x, y = a.ruudukkoon(*keski); x0, y0 = (int(min(max(round(float(q)) - n // 2, 0), N - n)) // ASKEL * ASKEL for q, n, N in ((x[0], w, W), (y[0], h, H)))
-        sl = (slice(y0, y0 + h), slice(x0, x0 + w)); kuva = cv2.remap(ruutu, a.mx[sl], a.my[sl], cv2.INTER_LINEAR); self.net.setInput(syote(kuva, a.tausta[sl] if self.taustalla else None)[None]); out = []
-        for x, y, p, c in pura(self.net.forward()[0], raja):
+        sl = (slice(y0, y0 + h), slice(x0, x0 + w)); kuva = a.kuva(ruutu, sl); self.net.setInput(syote(kuva, a.tausta[sl] if self.taustalla else None)[None]); out = []
+        for x, y, p, c in pura(self.net.forward()[0], raja, erota=6.0 if self.jaa else None):
             x, y = x + x0, y + y0
             if self.ok[min(max(int(round(y)), 0), H - 1), min(max(int(round(x)), 0), W - 1)]:
                 X, Y = a.maahan(x, y)

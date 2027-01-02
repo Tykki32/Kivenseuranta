@@ -42,6 +42,7 @@ import cv2
 import numpy as np
 
 import aikaperusta as aikap
+import asetelma
 import etsintaverkko
 import kahva_malli as km
 import kivi_haku
@@ -2504,6 +2505,8 @@ class Analyysi:
         self.laske_kierre = bool(kierre) and self.tarkka
         self.M = {p: Mittari(kansio, p) for p in paat}
         self._haut = {}                                 # graniittihaku (kivi_haku) per puolisko, luodaan ensimmaisella kaytolla
+        self._asetelmat = {}                            # etsintaverkon loydot puoliskoittain (asetelma.Asetelma): kivet ennen heittoa ja heiton jalkeen
+        self.lepoasetelmat = []                         # [(heitto, puoli, asetelma.LepoAsetelma)]: heitetyn kiven lepopaikka asetelmasta
         self._tarkistajat = {}                          # pieni tarkistusverkko (etsintaverkko.Tarkistaja) per puolisko
         self._etsijat = {}                              # etsintaverkko (etsintaverkko.Etsija) per (puolisko, hakualue)
         self._haut_k = {}                               # ... ja hack-alueelle
@@ -3311,6 +3314,7 @@ class Analyysi:
         heitto.hog1_f = heitto.ylitys_f(HOG_KESKI_CM)
         if self.laske_kierre and heitto.hog1_f is not None:
             self.saapumiset.append(Saapuminen(self, heitto))
+            self._asetelma_aloita(heitto)
         if self.synkroninen or self.toistettava:
             self.odota(f_asti=10 ** 12)
             self._lopullinen(heitto)
@@ -3344,6 +3348,9 @@ class Analyysi:
             hl[1].paata_kesken(self.viim_f if self.viim_f is not None else 0)
             self._lepo_valmis(*hl)
         self.lepohaut = []
+        for h, p, L in self.lepoasetelmat:
+            L.paata(self.viim_f or 0); self._asetelma_valmis(h, p, L, self.viim_f or 0, None)
+        self.lepoasetelmat = []
         self._loppujen_tarkistus()
         for _ in range(4):                           # kesken olevat ja jonossa odottavat lopulliset estimaatit
             self._keraa_estimaatit(odota=True)
@@ -3361,7 +3368,7 @@ class Analyysi:
         seuraavat LEPO_AIKARAJA_S. Haku kaikille heitoille: hukatun kiven paikka (ei pysahtymista nahty) ja seurannan pysahtyneen kiven paikan tarkistus (kartta on tarkempi: ks. README).
         NETTI_EI_LEPOHAKUA poistaa haun kaytosta."""
         k = h.kauko
-        if k is None or "virhe" in k or len(F) < 5 or os.environ.get("NETTI_EI_LEPOHAKUA"):
+        if k is None or "virhe" in k or len(F) < 5 or os.environ.get("NETTI_EI_LEPOHAKUA") or self.etsija(ks.puoli, False) is not None:      # etsintaverkon kanssa lepopaikka tulee asetelmasta
             return
         n = min(len(F), 8)
         v = (P[-1] - P[-n]) / max(float(F[-1] - F[-n]), 1.0)
@@ -3376,6 +3383,65 @@ class Analyysi:
         t = haku.tulos
         teksti = f"paikka ({t['X']:.0f}, {t['Y']:.0f}) cm, {t['ero_cm']:.0f} cm viimeisesta tunnetusta" if "X" in t else ("epaselva" if t.get("epaselva") else "ei loytynyt")
         self.tapahtumat.append(("lepo_haku", h.tunnus, haku.f_edell if haku.f_edell > 0 else (self.viim_f or 0), f"{h.kauko['tila']}: {teksti}"))
+
+    # ---- kivien asetelma etsintaverkosta (asetelma.py) ----------------------------------------------------------------------------
+    def _asetelma_ruutu(self, f, ruutu):
+        """Toisen paan kivet etsintaverkolla ASETELMA.KATSO_S valein, kun sinne ollaan heittamassa tai heitetyn kiven lepopaikka on hakematta."""
+        vastapaa = {"vasen": "oikea", "oikea": "vasen"}; kaynnissa = {p for _, p, _ in self.lepoasetelmat} | {vastapaa[p] for p, hp in self.paat.items() if hp.tila != "IDLE"}
+        for p in sorted(kaynnissa & set(self.M)):
+            a = self._asetelmat.get(p)
+            if a is None:
+                a = self._asetelmat[p] = asetelma.Asetelma(self.fps, self.etsija(p, False))
+            a.fps = float(self.fps)
+            if a.katso(f, ruutu):
+                for t in [t for t in self.lepoasetelmat if t[1] == p]:
+                    t[2].kasittele(f)
+        for t in list(self.lepoasetelmat):
+            h, p, L = t
+            if L.tulos is None and f > L.f_alku + (asetelma.LOPPU_S + 5.0) * self.fps:
+                L.paata(f)
+            if L.tulos is not None and not any(s.h is h for s in self.saapumiset) and not any(k.h is h for k in self.kaukoseurannat):      # seuranta ensin loppuun
+                self.lepoasetelmat.remove(t); self._asetelma_valmis(h, p, L, f, ruutu)
+
+    def _asetelma_aloita(self, h):
+        if not self.tarkka or not etsintaverkko.kaytossa():
+            return
+        p = {"vasen": "oikea", "oikea": "vasen"}[h.puoli]; ed = None
+        for g, q, L in self.lepoasetelmat + [t for t in [getattr(self, "_asetelma_ed", None)] if t is not None]:
+            if q == p and g.puoli == h.puoli and g.f_alku < h.f_alku and (ed is None or g.f_alku > ed[0].f_alku):
+                ed = (g, L)
+        for g, q, L in self.lepoasetelmat:                     # seuraava heitto: edellisen asetelma on lopullinen ennen kuin uusi kivi on perilla
+            if q == p and L.tulos is None:
+                L.f_raja = h.f_alku + asetelma.ENNEN_S[1] * self.fps
+        a = self._asetelmat.get(p)
+        if a is None:
+            a = self._asetelmat[p] = asetelma.Asetelma(self.fps, self.etsija(p, False))
+        self.lepoasetelmat.append((h, p, asetelma.LepoAsetelma(a, h.vari, h.f_alku, None if ed is None else ed[0].f_alku, ed[1] if ed is not None else None)))
+
+    def _asetelma_valmis(self, h, p, L, f, ruutu):
+        """Heitetyn kiven lepopaikka asetelmasta: seurannan tulos tarkistetaan, ja kadonneen kiven paikka taydennetaan (h.kauko["lepo_kartta"])."""
+        self._asetelma_ed = (h, p, L); k = h.kauko if h.kauko is not None and "virhe" not in h.kauko else None; viim = None
+        if k is not None and k.get("X_pys") is not None:
+            viim = (k["X_pys"], k["Y_pys"])
+        t = L.tulos; paikka = L.valitse(viim, k is not None and k["tila"] == "pysahtyi")
+        if paikka is not None:
+            X, Y = paikka; m = self.M[p]; v = m.valmistele(ruutu, X, Y) if ruutu is not None else None; s = m.sovita_leike(*v, X, Y) if v is not None else None      # tarkka sovitus samasta kohdasta
+            if s is not None and "virhe" not in s and np.hypot(s["X"] - X, s["Y"] - Y) <= 6.0 and s.get("peitto", 1.0) >= lepo_haku.LEPO_B_PEITTO and s["kelvolliset"] >= PIENI_B[1] and s["rms"] <= lepo_haku.LEPO_B_RMS:
+                X, Y = float(s["X"]), float(s["Y"])
+            r = dict(X=X, Y=Y, f_vahv=t["f_vahv"], ero_cm=float(np.hypot(X - viim[0], Y - viim[1])) if viim else 0.0, ehdokkaita=t["uusia"], katsottu=len(L.a.katselut), lahde="verkko")
+        else:
+            r = dict(epaselva=True, ehdokkaita=t["uusia"], f_vahv=t["f_vahv"], lahde="verkko") if t.get("uusia") else dict(ei_loytynyt=True, ehdokkaita=0, f_vahv=t["f_vahv"], lahde="verkko")
+        if k is None:
+            if paikka is None:
+                return
+            k = h.kauko = dict(tila="hukassa", peitossa=True, f_alku=None, f_loppu=None, f_pys=None, X_pys=None, Y_pys=None, f_hog2=None, hog2_lahde=None, v_hog_cm_s=None, X_hog2=None, tormays=None, f_viim_b=None, kohde_vaihtui_f=None, f_ulos=None,
+                               pisteet=[], t=[], vahva=[], n_b=0, n=0)
+            h.saapuminen = "asetelma"
+        elif k["tila"] == "pysahtyi" and paikka is not None and r["ero_cm"] > 8.0:      # seuranta paatyi toiseen kiveen tai kivi liikkui viela: paikka asetelmasta, pysahtymishetkea ei tiedeta
+            k["tila"] = "hukassa"
+        k["lepo_kartta"] = r
+        teksti = f"paikka ({r['X']:.0f}, {r['Y']:.0f}) cm, {r['ero_cm']:.0f} cm viimeisesta tunnetusta" if "X" in r else ("epaselva" if r.get("epaselva") else "ei loytynyt")
+        self.tapahtumat.append(("lepo_haku", h.tunnus, int(f), f"{k['tila']}: {teksti} (verkko, uusia {t.get('uusia', 0)}, poistuneita {t.get('poistuneita', 0)})"))
 
     def valmista_kaikki(self):
         """True kun mikaan tausta- tai kaukopaan tyo ei ole kesken (reaaliajassa: lopetus voi odottaa tulokset)."""
@@ -3430,6 +3496,8 @@ class Analyysi:
             if not hl[1].kasittele(f, ruutu):
                 self.lepohaut.remove(hl)
                 self._lepo_valmis(*hl)
+        if self.tarkka and etsintaverkko.kaytossa():
+            self._asetelma_ruutu(f, ruutu)
         t3 = pc()
         self.aika["kaukopaa"] += t3 - t2
         self.merkki_valmiit(f)
