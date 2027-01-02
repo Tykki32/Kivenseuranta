@@ -11,13 +11,14 @@ Linjat ovat suoria (liukulinja: heiton liu'un keskimaarainen suunta hackista irr
 ne jatketaan toisen paan T-viivalle; todellinen rata kaartaa (kierre), joten kiven rata poikeaa irroituslinjasta sita enemman mita pidemmalle mennaan.
 
 Tietopaneeli (ylapalkin vapaa alue): kivi (vari ja numero), merkki (T-viivalla keskiviivasta), liuku ja heitto (merkista, + = kierteesta ulospain; ilman merkkia keskiviivasta), irroitus (heitto - liuku kierteen suunnan mukaan), kierre (kierrokset hog-hog-valilla),
-irroituksen etaisyys hog-viivaan, nopeudet ja hidastuvuus (netti_seuranta.heiton_suureet).
+irroituksen etaisyys hog-viivaan, nopeudet ja hog-hog-aika (netti_seuranta.heiton_suureet).
 
 Piirto tapahtuu ruudun paalle (ruutu muuttuu); piirtaja lukee analyysin heittoja (netti_seuranta.Heitto) suoraan, joten sita kutsutaan yhdesta saikeesta.
 """
 import cv2
 import numpy as np
 
+import kalibrointi_netti as kn
 import netti_geom as ng
 import netti_seuranta as ns
 
@@ -39,12 +40,17 @@ Y_ALKU_KAUKO = -170.0                    # linjan piirto kaukopaassa: Y' tasta .
 Y_LOPPU_KAUKO = 1100.0                   # ... tahan (cm T-viivasta)
 IRROITUSPISTE_PAKSUUS = 3
 PANEELI_PAIKKA = (284, 6)                # ylapalkin vapaa alue (x, y): ei logoa eika tulostaulua
-PANEELI_KORKEUS_MAX = 204                # 9 riviä (Merkki mukana): 12 + 21 * 9 = 201
-RIVI_PX = 21                             # paneelin riviväli
-PANEELI_KOKO = 0.56
+TEKSTI_SKAALA = 1.4                      # laatikoiden (heiton paneeli, kello, viive) tekstin koko suhteessa alkuperaiseen (1,0: rivivali 21 px); kayttajan valinta: paneeli ulottuu hieman logon / radan reunan paalle
+RIVI_PX = round(21 * TEKSTI_SKAALA)      # paneelin riviväli
+REUNA_PX = round(12 * TEKSTI_SKAALA)     # laatikon korkeus = REUNA_PX + RIVI_PX * rivit
+PANEELI_KORKEUS_MAX = REUNA_PX + RIVI_PX * 9 + 3     # 9 riviä (Merkki mukana)
+PANEELI_KOKO = 0.56 * TEKSTI_SKAALA
+LISA_KOKO = 0.42 * TEKSTI_SKAALA         # pieni harmaa lisateksti rivin perassa
 KELLO_Y = 200                            # joukkueiden kellon laatikko: kuvan keskella mainosgrafiikan (LeaseDeal / Hyvinkaan Liikenne, alareuna y ~ 193) alla (vaakasuunnassa keskitetty)
-KELLO_LEVEYS = 270                       # laatikon vahimmaisleveys
-PANEELI_OTSIKKO_KOKO = 0.62
+KELLO_LEVEYS = round(270 * TEKSTI_SKAALA)    # laatikon vahimmaisleveys
+PANEELI_OTSIKKO_KOKO = 0.62 * TEKSTI_SKAALA
+KESKI_Y = 6                              # muu kuin oletusasettelu (Turku): heiton paneeli keskelle ylos puoliskojen valiin (valkoinen kiila: 394 px leveä, y < 275; sivussa paneeli peittaisi pesan) ...
+KESKI_KELLO_Y = KESKI_Y + PANEELI_KORKEUS_MAX + 6     # ... kello sen alle, viive kellon alle
 
 _KIRJAIN_PERUS = {"ä": "a", "ö": "o", "å": "a", "Ä": "A", "Ö": "O", "Å": "A"}
 
@@ -148,9 +154,11 @@ def _luku(x, des=1, merkki=False):
 def paneelin_rivit(h, s, kierre_paalla=True):
     """Paneelin rivit [(teksti, vari, lisateksti)] heitolle h (netti_seuranta.Heitto) ja sen suureille s (netti_seuranta.heiton_suureet tai None). Muoto kuten kayttajan
     maaritelma: Kivi, Merkki (maalimerkin paikka T-viivalla keskiviivasta, + = heittajan oikealle; "ei", ellei merkkia loytynyt; harmaa teksti: "reunalla" = kuvan reuna katkaisee
-    harjanpaan, "2 harjaa" = kaksi kilpailevaa), Liuku, Heitto (suorien osumat kaukopaan T-viivalla MERKISTA, jos maalimerkki tunnetaan: + = kierteesta ulospain eli myotapaivaan pyorivalla kivella vasemmalle,
-    ? kunnes kierron suunta tiedetaan; muuten keskiviivasta, + = heittajan oikealle; viite nakyy Liuku-rivin harmaassa tekstissa), Irroitus (heitto - liuku, + = kaarron vastaiseen
-    suuntaan), Kierre (- = vastapaivaan), Irroitus (m ennen hog-viivaa, kiven etureunasta), Nopeus, Hidastuvuus. lisateksti: pieni harmaa huomautus (alustava)."""
+    harjanpaan, "2 harjaa" = kaksi kilpailevaa), Liuku, Irroitus (heitto - liuku, + = kaarron vastaiseen suuntaan), Heitto (suorien osumat kaukopaan T-viivalla MERKISTA, jos maalimerkki
+    tunnetaan: + = kierteesta ulospain eli myotapaivaan pyorivalla kivella vasemmalle, ? kunnes kierron suunta tiedetaan; muuten keskiviivasta, + = heittajan oikealle; viite nakyy
+    Liuku-rivin harmaassa tekstissa), Kierre (- = vastapaivaan), Irroitus (m ennen hog-viivaa, kiven etureunasta), Nopeus, Hog-hog (arvio nopeudesta, kunnes kaukopaan hog-ylitys on
+    mitattu; netti_seuranta.heiton_suureet hh_s). lisateksti: pieni harmaa huomautus (alustava).
+    Piirrettaessa (Piirtaja._paneeli) otsikko "Nimi:" on rivin varilla ja arvo valkoisella."""
     vari_nimi = h.vari.capitalize()
     nro = h.kivi_nro if h.kivi_nro is not None else h.tunnus
     rivit = [(f"Kivi: {vari_nimi} {nro}", VARI_VALKOINEN, "" if (s is not None and s["vakaa"]) else "alustava")]
@@ -183,12 +191,13 @@ def paneelin_rivit(h, s, kierre_paalla=True):
             rivit.append(("Merkki: ei", VARI_HARMAA, ""))
     rivit += [
         (f"Liuku: {liuku}", VARI_LIUKU, viite),
-        (f"Heitto: {heitto}", VARI_IRROITUS, ""),
         (f"Irroitus: {irr}", VARI_VALKOINEN, ""),
+        (f"Heitto: {heitto}", VARI_IRROITUS, ""),
         (f"Kierre: {kierre}", VARI_KIERRE, kierre_lisa),
         (f"Irroitus: {_luku(s['irr_hog_m'], 1)}m", VARI_VALKOINEN, ""),
         (f"Nopeus: Ennen {_luku(s['v_ennen'], 2)} m/s Jälkeen {_luku(s['v_jalkeen'], 2)} m/s", VARI_VALKOINEN, ""),
-        (f"Hidastuvuus: {_luku(s['hidastuvuus'], 2) + ' m/s^2' if (s['vakaa'] or s['vapaa_matka_cm'] >= 250.0) and 0.0 <= s['hidastuvuus'] <= 0.25 else '?'}", VARI_VALKOINEN, ""),     # lyhyestä vapaasta lennosta tai kohinaisesta mittauksesta (negatiivinen tai > 0,25) ei luotettavaa arvoa
+        (f"Hog-hog: {_luku(s['hh_s'], 1) + ' s' if s.get('hh_s') is not None else '?'}", VARI_VALKOINEN,                         # arvio heti nopeudesta, mitattu kun kivi ylittaa kaukopaan hog-viivan
+         ("mitattu" if s.get("hh_mitattu") else "arvio") if s.get("hh_s") is not None else "ei yllä"),
     ]
     return rivit
 
@@ -356,27 +365,34 @@ class Piirtaja:
                 cv2.circle(img, c, 7, vari, -1, cv2.LINE_AA)
 
     # ---- tietopaneeli -----------------------------------------------------------------------------------------------
-    def _paneeli_kuva(self, rivit, vlk="_paneeli_vlk", leveys_min=330):
-        """Paneeli valmiiksi piirrettyna (tausta + teksti) ja tekstin maski: (kuva, maski). Valimuisti (attribuutti vlk): piirretaan uudelleen vain kun rivit muuttuvat."""
-        avain = tuple(rivit)
+    def _paneeli_kuva(self, rivit, vlk="_paneeli_vlk", leveys_min=round(330 * TEKSTI_SKAALA), arvot_valkoisina=False):
+        """Paneeli valmiiksi piirrettyna (tausta + teksti) ja tekstin maski: (kuva, maski). Valimuisti (attribuutti vlk): piirretaan uudelleen vain kun rivit muuttuvat.
+        arvot_valkoisina: rivin otsikko ("Liuku:") rivin varilla, arvo (": " jalkeen) valkoisella (heiton paneeli; harmaa rivi pysyy harmaana)."""
+        avain = (tuple(rivit), arvot_valkoisina)
         v = getattr(self, vlk)
         if v is not None and v[0] == avain:
             return v[1], v[2]
         leveys = leveys_min
         for i, (txt, vari, lisa) in enumerate(rivit):
             koko = PANEELI_OTSIKKO_KOKO if i == 0 else PANEELI_KOKO
-            leveys = max(leveys, 8 + cv2.getTextSize(txt, FONTTI, koko, 2 if i == 0 else 1)[0][0] + (90 if lisa else 0) + 12)
-        korkeus = min(PANEELI_KORKEUS_MAX, 12 + RIVI_PX * len(rivit))
+            leveys = max(leveys, 8 + cv2.getTextSize(txt, FONTTI, koko, 2 if i == 0 else 1)[0][0] + (round(90 * TEKSTI_SKAALA) if lisa else 0) + 12)
+        korkeus = min(PANEELI_KORKEUS_MAX, REUNA_PX + RIVI_PX * len(rivit))
         kuva = np.full((korkeus, leveys, 3), VARI_PANEELI, np.uint8)
         maski = np.zeros((korkeus, leveys), np.uint8)
-        y = 25
+        y = round(25 * TEKSTI_SKAALA)
         for i, (txt, vari, lisa) in enumerate(rivit):
             koko, pks = (PANEELI_OTSIKKO_KOKO, 2) if i == 0 else (PANEELI_KOKO, 1)
-            w = teksti_fi(kuva, txt, (8, y), koko, vari, pks)
-            teksti_fi(maski, txt, (8, y), koko, 255, pks)
+            osat = [(txt, vari)]
+            if arvot_valkoisina and ": " in txt and vari != VARI_HARMAA:
+                k = txt.index(": ") + 2
+                osat = [(txt[:k], vari), (txt[k:], VARI_VALKOINEN)]
+            w = 0
+            for osa, v in osat:
+                teksti_fi(maski, osa, (8 + w, y), koko, 255, pks)
+                w += teksti_fi(kuva, osa, (8 + w, y), koko, v, pks)
             if lisa:
-                teksti_fi(kuva, lisa, (8 + w + 10, y), 0.42, VARI_HARMAA, 1)
-                teksti_fi(maski, lisa, (8 + w + 10, y), 0.42, 255, 1)
+                teksti_fi(kuva, lisa, (8 + w + 10, y), LISA_KOKO, VARI_HARMAA, 1)
+                teksti_fi(maski, lisa, (8 + w + 10, y), LISA_KOKO, 255, 1)
             y += RIVI_PX if i else RIVI_PX + 3
         setattr(self, vlk, (avain, kuva, maski > 0))
         return kuva, maski > 0
@@ -391,10 +407,21 @@ class Piirtaja:
         cv2.addWeighted(kuva, 0.72, roi, 0.28, 0, roi)         # tausta puoliksi lapinakyva
         cv2.copyTo(kuva, maski.view(np.uint8), roi)             # teksti taysin peittavana (sama kuin np.copyto(roi, kuva, where=maski), ~50 x nopeampi)
 
+    @staticmethod
+    def _keskella():
+        """Muu kuin oletusasettelu (Turku "alakartat", pesista tunnistettu "pesat"): puoliskot koko korkeudelta, joten paneeli ja kello keskella puoliskojen valissa."""
+        return kn.ASETTELU.get("nimi", "oletus") != "oletus"
+
+    @staticmethod
+    def _keski_x(leveys):
+        """Keskiasettelun laatikon vasen reuna: keskitetty puoliskojen saumaan (valkoisen kiilan keskelle; ruudun keskikohta on siita ~35 px vasemmalle)."""
+        return int(kn.PUOLET["oikea"][0]) - leveys // 2
+
     def _paneeli(self, img, h, kierre_paalla=True):
-        rivit = paneelin_rivit(h, ns.heiton_suureet(h), kierre_paalla)
-        kuva, maski = self._paneeli_kuva([(t, v, l) for t, v, l in rivit])
-        self._laatikko(img, kuva, maski, PANEELI_PAIKKA)
+        rivit = paneelin_rivit(h, ns.heiton_suureet(h, self.fps), kierre_paalla)
+        kuva, maski = self._paneeli_kuva([(t, v, l) for t, v, l in rivit], arvot_valkoisina=True)
+        paikka = (self._keski_x(kuva.shape[1]), KESKI_Y) if self._keskella() else PANEELI_PAIKKA
+        self._laatikko(img, kuva, maski, paikka)
 
     def _viive(self, img, kello_leveys=None):
         """'Viive: x,x s' kellon laatikon ylapuolelle: kuinka paljon ollaan myohassa (analyysi / piirto ei pysy reaaliajassa; puskuri kirii kiinni). Valkoinen < 1 s, keltainen < 3 s, punainen yli."""
@@ -404,13 +431,21 @@ class Piirtaja:
         kuva, maski = self._paneeli_kuva([(f"Viive: {v:.1f} s".replace(".", ","), vari, lisa)], "_viive_vlk", KELLO_LEVEYS)
         if self.kello_paikka is not None:
             x0, y0 = self.kello_paikka
+        elif self._keskella():                                  # kellon alle (kellon ylapuolella on heiton paneeli)
+            self._laatikko(img, kuva, maski, (self._keski_x(kuva.shape[1]), KESKI_KELLO_Y + REUNA_PX + RIVI_PX * 4 + 4))
+            return
         else:
             x0, y0 = (img.shape[1] - kuva.shape[1]) // 2, KELLO_Y
         self._laatikko(img, kuva, maski, (x0, max(0, y0 - kuva.shape[0] - 4)))
 
     def _kello(self, img, kt):
         kuva, maski = self._paneeli_kuva(kello_rivit(kt), "_kello_vlk", KELLO_LEVEYS)
-        paikka = self.kello_paikka if self.kello_paikka is not None else ((img.shape[1] - kuva.shape[1]) // 2, KELLO_Y)          # oletus: keskella mainosgrafiikan alla
+        if self.kello_paikka is not None:
+            paikka = self.kello_paikka
+        elif self._keskella():
+            paikka = (self._keski_x(kuva.shape[1]), KESKI_KELLO_Y)
+        else:
+            paikka = ((img.shape[1] - kuva.shape[1]) // 2, KELLO_Y)   # oletus: keskella mainosgrafiikan alla (Turku: heiton paneelin alla)
         self._laatikko(img, kuva, maski, paikka)
 
     # ---- paasisaankaynti ----------------------------------------------------------------------------------------------
@@ -418,20 +453,22 @@ class Piirtaja:
         """Piirtaa ruudun paalle (palauttaa saman ruudun). an: netti_seuranta.Analyysi (heitot-lista luetaan suoraan)."""
         jalki = int(self.jalki_s * self.fps)
         viivat_f = int(self.viivat_s * self.fps)
-        voimassa = [h for h in list(an.heitot) if h.f_alku is not None and f_out >= h.f_alku]
+        mukana = getattr(an, "mukana", lambda h: h.f_alku is not None)                  # Aloitus-nappia ennen lahteneet heitot unohdetaan
+        voimassa = [h for h in list(an.heitot) if mukana(h) and f_out >= h.f_alku]
         if self.paneeli and self.viive_nyt is not None:
             self._viive(ruutu)
-        if self.paneeli and self.kello and hasattr(an, "kello_nyt") and any(h.f_alku is not None and h.f_alku <= f_out for h in list(an.heitot)):       # (kuvan oma aika, ei analyysin etenemistae: kuva on sama kirissa ja 1x-ajossa)
+        if self.paneeli and self.kello and hasattr(an, "kello_nyt") and any(mukana(h) and h.f_alku <= f_out for h in list(an.heitot)):       # (kuvan oma aika, ei analyysin etenemistae: kuva on sama kirissa ja 1x-ajossa)
             self._kello(ruutu, an.kello_nyt(f_out))
         if not voimassa:
             return ruutu
-        # viivat: viimeisin heitto, jonka alku on ehtinyt (seuraava heitto korvaa edellisen); vanhenevat viivat_s:n kuluttua
+        # viivat: viimeisin heitto, jonka alku on ehtinyt (seuraava heitto korvaa edellisen); vanhenevat viivat_s:n kuluttua. Tietoikkuna (paneeli) ei vanhene:
+        # viimeisimman heiton tiedot pysyvat nakyvissa seuraavaan heittoon asti
         viimeisin = max(voimassa, key=lambda h: h.f_alku)
         for h in voimassa:
             if h.f_loppu is not None and f_out <= h.f_loppu + jalki:
                 self._pisteet(ruutu, h, f_out)
         if f_out <= viimeisin.f_alku + viivat_f:
             self._viivat(ruutu, viimeisin)
-            if self.paneeli:
-                self._paneeli(ruutu, viimeisin, getattr(an, "laske_kierre", True))
+        if self.paneeli:
+            self._paneeli(ruutu, viimeisin, getattr(an, "laske_kierre", True))
         return ruutu

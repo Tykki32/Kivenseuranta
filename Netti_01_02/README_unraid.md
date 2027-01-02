@@ -48,6 +48,7 @@ Nimet ovat vapaita; tässä oppaassa kaikki on nimetty `kivenseuranta`: jakokans
 
 ```bash
 docker run -d --name kivenseuranta --restart unless-stopped --stop-timeout 90 \
+  --log-opt max-size=20m --log-opt max-file=5 \
   -p 63884:63884 -v /mnt/user/kivenseuranta:/data \
   -e PUID=99 -e PGID=100 -e TZ=Europe/Helsinki \
   kivenseuranta:latest
@@ -70,7 +71,8 @@ Kaikki ovat valinnaisia. Tyhjä arvo tarkoittaa samaa kuin asettamatta jättämi
 | `NETTI_CSV` | 1 | Tallenna heittojen tiedot CSV:hen |
 | `NETTI_VIIVE` | 10 | Kuva tulee tämän verran (s) analyysin perässä (vaikuttaa näkymään ja tallenteen piirtoon) |
 | `NETTI_KANSIO` | – | Kalibrointikansio (nimi tai polku), jota käytetään sellaisenaan; ohittaa `NETTI_KALIBROINTI`:n ([Kalibrointi](#4-kalibrointi)) |
-| `NETTI_KALIBROINTI` | uusi | Ilman `NETTI_KANSIO`:ta: `uusi` = jokainen video (tiedosto tai YouTube-video, ei live) kalibroidaan aina uudelleen omista ruuduistaan (tiedosto noin 1 min, YouTube noin 0,5–2 min ennen analyysia). `valitse` = käytetään ensimmäistä videoon sopivaa vanhaa kalibrointia ja uusi tehdään vain, jos mikään ei sovi |
+| `NETTI_KALIBROINTI` | uusi | Ilman `NETTI_KANSIO`:ta: `uusi` = jokainen video kalibroidaan aina uudelleen omista ruuduistaan (tiedosto noin 1 min, YouTube noin 0,5–2 min, YouTube-live 2–10 min ennen analyysia). `valitse` = käytetään ensimmäistä videoon sopivaa vanhaa kalibrointia ja uusi tehdään vain, jos mikään ei sovi |
+| `NETTI_PAINOTETTU` | 1 | Kalibroinnin taustakuva (moodikuva) painotettuna mediaanina: ohjelman mukana oleva yleinen tyhjän jään kuva (`vertailukuva_yleinen.png`) sovitetaan videoon, ja alun 2 minuutin ruuduista jätetään pois ihmiset, kivet ja niiden ympäristö pikseleittäin. Lisää kalibrointiin noin 30 s. 0 = tavallinen mediaani kuten ennen |
 | `NETTI_NOPEA` | 1 | Tiedostolle: ajetaan niin nopeasti kuin ehtii (tulos ei riipu ajoituksesta). 0 = reaaliaikaa (esim. kun halutaan katsoa selaimessa kuin lähetystä) |
 | `NETTI_ALKU`, `NETTI_LOPPU` | – | Tiedostolle: aloitus ja lopetus videossa (s) |
 | `NETTI_AANI` | auto | Ääni tallenteeseen: `auto` (YouTube: oma ääniraita, tiedosto: tiedoston ääni), `ei`, tai polku / osoite. Live-lähetyksen ääntä ei liitetä |
@@ -82,9 +84,10 @@ Kaikki ovat valinnaisia. Tyhjä arvo tarkoittaa samaa kuin asettamatta jättämi
 | `NETTI_YT_FORMAATTI` | – | yt-dlp-formaattivalitsin, esim. `bestvideo[height<=1080][protocol=https][vcodec^=avc1]` |
 | `NETTI_EI_KIERRETTA`, `NETTI_EI_KELLOA`, `NETTI_HILJAA` | 0 | Ei kierteen mittausta / ei joukkueiden kelloa kuvassa / vähemmän tulostetta |
 | `NETTI_WEB_PORTTI` | 63884 | Selainnäkymän portti **kontin sisällä**; 0 = ei selainnäkymää. Jos portti on palvelimella varattu, vaihda portin yhdistyksessä vain palvelimen puoli (Unraid: *Host Port*, compose: `ports`-rivin vasen luku) ja jätä tämä ennalleen. Tämän muuttaminen on tarpeen vain, jos kontti ajetaan `host`-verkossa (silloin kontin portti on palvelimen portti) |
+| `NETTI_HLS` | 1 | Selaimen kelattava video (videosoitin, Live-nappi, ääni paikallisesta tiedostosta) tallenteen koodauksesta; vaatii tallenteen (`NETTI_VIDEO=1`). Tallenne kasvaa noin 10 %. 0 = vanha kuvanäkymä ([Selainnäkymä](#6-tulokset-ja-selainnäkymä)) |
 | `NETTI_WEB_LEVEYS`, `NETTI_WEB_FPS`, `NETTI_WEB_LAATU` | 1920, 8, 75 | Selaimeen menevän kuvan leveys (px), enimmäistaajuus katsojaa kohden ja JPEG-laatu. Oletus 1920 = analysoitu kuva sellaisenaan (sama resoluutio kuin lähdevideosta luettu, ei pienennystä); pienempi leveys (esim. 1280) keventää verkkoa ja prosessoria. Kuva pakataan vain, kun joku katsoo. Taajuus on kuvien enimmäismäärä sekunnissa myös viiveensäädön puskuriin ([Selainnäkymä](#6-tulokset-ja-selainnäkymä)): suurempi arvo (esim. 15) tekee liikkeestä tasaisemman mutta kuormittaa verkkoa ja prosessoria enemmän |
 | `NETTI_WEB_KAYTTAJA`, `NETTI_WEB_SALASANA` | – | Salasana selainnäkymään (HTTP Basic; kumpikin pakollinen) |
-| `NETTI_ODOTUS_S` | 60 | Valvonta: odotus ajojen välillä. Toistuvissa nopeissa epäonnistumisissa odotus kaksinkertaistuu (enintään 15 min) |
+| `NETTI_ODOTUS_S` | 60 | Valvonta: odotus ajojen välillä. Lähdettä, joka ei ole vielä saatavilla (lähetys ei ole alkanut), yritetään tällä välillä niin kauan, että se onnistuu (ei luovuteta) |
 | `NETTI_VAKAUS_S` | 30 | Valvonta: tiedoston on oltava muuttumatta näin kauan ennen analyysia (kopiointi voi olla kesken) |
 | `NETTI_SULKU_S` | 60 | `docker stop`: näin kauan ajo saa viimeistellä tallenteen, ennen kuin se tapetaan |
 | `NETTI_LISAVALITSIMET` | – | Mikä tahansa `netti_live.py`:n valitsin, esim. `--kiri 0 --lataus 15` |
@@ -132,8 +135,11 @@ https://youtu.be/abcdefghijk   # toinen peli (kommentti rivin lopussa)
   vuoroaan ja huomataan ajon päätyttyä.
 * Jokainen linkki ajetaan **kerran**; sama video eri osoitemuodoissa (tunnus, `watch?v=`, `youtu.be`) lasketaan samaksi. Valmiit kirjataan tiedostoon `ulos/kasitellyt.json` (rivi `lista:yt_<tunnus>`), joten
   uudelleenkäynnistys ei aja niitä uudestaan. Vanhat rivit voi jättää tiedostoon muistilistaksi. Ajaaksesi videon uudelleen poista sen rivi tiedostosta `kasitellyt.json` (tekstieditorilla; muut rivit jäävät).
-* Linkki voi olla valmis video, käynnissä oleva live-lähetys (analysoidaan reaaliajassa ja ajo päättyy lähetyksen mukana) tai tuleva lähetys. Jos lähetys ei ole vielä alkanut tai haku epäonnistuu, kontti yrittää
-  uudelleen 1, 2, 4 ja 8 minuutin ja sen jälkeen 15 minuutin välein; kymmenen epäonnistumisen (noin 1,5 tuntia) jälkeen rivi jää pois, ja lokiin tulee siitä merkintä.
+* Linkki voi olla valmis video, käynnissä oleva live-lähetys (analysoidaan reaaliajassa ja ajo päättyy lähetyksen mukana) tai tuleva lähetys. Jos lähetys ei ole vielä alkanut tai haku epäonnistuu
+  (ajo päättyy alle 2 minuutissa), kontti yrittää uudelleen **minuutin välein niin kauan, että se onnistuu**: ajastetun lähetyksen voi lisätä listaan vaikka päiviä etukäteen. Rikkinäinen tai poistettu
+  linkki yrittää siis ikuisesti: poista se tiedostosta `youtube.txt`. Odotus ei täytä lokia: ensimmäinen epäonnistuminen tulostuu kokonaan, sen jälkeen lokiin tulee tunnin välein yksi rivi
+  (`<tunnus>: ei vielakaan saatavilla (N yritysta … alkaen, 60 s valein): <virhe>`) ja heti, jos virhe muuttuu. Jos analyysi sen sijaan alkaa mutta kaatuu, sama linkki jää pois kymmenen
+  kaatumisen jälkeen (lokiin merkintä), jottei rikkinäinen video silmukoi ikuisesti.
 * Rivi on joko verkko-osoite (muu teksti sen perässä ohitetaan; esim. `rtsp://…` ja `https://….m3u8` kelpaavat myös) tai YouTube-tunnus **yksin rivillä**. Muut rivit ohitetaan, ja lokiin tulee niistä yksi huomautus.
 * Kanavan live-osoitteen (`…/@KANAVA/live`) voi lisätä, mutta sekin ajetaan vain kerran. Jos haluat, että kontti odottaa kanavan jokaista uutta lähetystä, käytä kiinteää lähdettä (kohta d).
 * Polun voi vaihtaa muuttujalla `NETTI_LINKIT` (`ei` = linkkilista pois). Linkkilista toimii vain kansion valvonnassa, ei silloin kun `NETTI_LAHDE` on yksittäinen YouTube-osoite tai tiedosto tai ajo on kertaajo.
@@ -146,8 +152,8 @@ docker run --rm -v /mnt/user/kivenseuranta:/data -p 63884:63884 \
   kivenseuranta:latest
 ```
 
-Live-lähetyksen odotus: `NETTI_LAHDE=https://www.youtube.com/@KANAVA/live`, `NETTI_JATKUVA=1`, Restart = `unless-stopped`. Kontti yrittää uudelleen minuutin välein (toistuvasta epäonnistumisesta
-alkaen harvemmin), analysoi lähetyksen ja jatkaa odottamaan seuraavaa. Tavallinen YouTube-**video** (ei live) analysoidaan valvonnassa vain kerran.
+Live-lähetyksen odotus: `NETTI_LAHDE=https://www.youtube.com/@KANAVA/live`, `NETTI_JATKUVA=1`, Restart = `unless-stopped`. Kontti yrittää uudelleen minuutin välein (lokiin tunnin välein
+yksi rivi, kuten linkkilistalla), analysoi lähetyksen ja jatkaa odottamaan seuraavaa. Tavallinen YouTube-**video** (ei live) analysoidaan valvonnassa vain kerran.
 
 **e) Katso tallenne kuin lähetystä.** Tiedostolle `NETTI_NOPEA=0`: video etenee reaaliajassa ja selainnäkymä näyttää kuvan viiveellä (`NETTI_VIIVE`; selaimessa viivettä voi lisätä napeilla, ks. [Selainnäkymä](#6-tulokset-ja-selainnäkymä)).
 
@@ -175,11 +181,26 @@ kuvattuna ei aina sovi vanhaan kalibrointiin (kamera on voinut siirtyä), eikä 
 * **Jos uusi kalibrointi epäonnistuu** (renkaita tai viivoja ei löydy mediaanikuvasta, virta jumittaa): käytetään videoon sopivaa vanhaa kansiota, ellei sellaista ole, lähintä vanhaa kansiota (poikkeama
   lokissa: `ikkunasiirtyma p90 px vasen/oikea`, raja 1,5), ja lokiin tulee `VAROITUS: kalibrointi ei sovi tahan videoon, joten heittoja ei todennakoisesti tunnisteta`. Silloin lataa video ja pudota se kansioon
   `video` (tiedosto kalibroidaan itse, tarvittaessa koko videon mediaanikuvalla) tai kalibroi käsin (`python /app/tools/uusi_kalibrointi.py VIDEO --ulos /data/kalibroinnit/oma` ja `NETTI_KANSIO=oma`).
-* **Live-lähetys:** kuvaa ei voi hakea taaksepäin, joten sitä ei voi kalibroida eikä siihen voi valita kansiota: anna `NETTI_KANSIO` (esim. `tulokset_nettivideo3` tai aiemmin luotu `tulokset_auto_yt_<tunnus>`).
+* **Live-lähetys (YouTube):** kuvaa ei voi hakea taaksepäin, joten virtaa luetaan eteenpäin ennen analyysia: kalibrointi 2 min ja taustakuva tarvittaessa pidempään, kunnes ruutuja, joissa molemmat hackit ovat tyhjiä, on tarpeeksi (enintään 10 min, ks.
+  alla), kansio `/data/kalibroinnit/tulokset_auto_yt_<tunnus>`. Analyysi ja selainnäkymä alkavat vasta sen jälkeen, ja analyysi alkaa siitä kohdasta lähetystä (alkua ei analysoida). Tarkistusta ei
+  tehdä (siihen tarvittaisiin ruutuja koko videon yli). Jos kalibrointi epäonnistuu, käytetään kansiota `tulokset` (vanhoja kansioita ei voi verrata live-virtaan). `NETTI_KANSIO` ohittaa
+  kalibroinnin (analyysi alkaa heti), samoin `NETTI_KALIBROINTI=valitse` (silloin käytetään kansiota `tulokset`).
 * **`NETTI_KALIBROINTI=valitse`** palauttaa vanhan tavan: videon kuvaa verrataan kunkin kansion (`tulokset*`, `/data/kalibroinnit/*`) taustakuvaan, käytetään **ensimmäistä** sopivaa (ikkunasiirtymän p90 < 1,5 px) ja
   uusi kalibrointi tehdään vain, jos mikään ei sovi. Se on nopeampi, kun kamera on varmasti samassa asennossa, mutta sopivuustarkistus on herkkä yksittäiselle huonolle ikkunalle, se valitsee ensimmäisen eikä
   parhaan sopivan, ja se ei kerro, oliko valittu kalibrointi alun perinkään hyvä.
 * `NETTI_KANSIO` (kansion nimi tai polku) ohittaa molemmat: sitä kansiota käytetään sellaisenaan.
+
+**Taustakuva ja hack.** Seuranta tunnistaa heiton alun hackissa lepäävästä kivestä vertaamalla kuvaa taustakuvaan (moodikuva = ruutujen mediaani). Jos kivi tai heittäjä on ollut hackissa yli
+puolet taustakuvan ruuduista (esim. videon alussa ennen peliä), se jää taustaan, eikä samaan kohtaan laskettua kiveä enää tunnisteta (Julkunen – Nilhamn-Kuosmanen: keltainen kivi oikean pään
+hackissa taustassa, 14 heittoa puuttui). Siksi kalibrointi tehdään 2 ensimmäisen minuutin mediaanista, ja sen jälkeen taustakuva tehdään uudelleen ruuduista, joissa **molemmat hackit ovat
+tyhjiä yhtä aikaa**: silloin kukaan ei heitä eikä seiso pesässä tai hackilla. Kalibroi siis pelin alusta tai harjoituksen aikana, ei kesken pelin (kesken pelin pesissä on kiviä). Hackien
+tyhjyys tarkistetaan sekunnin välein: hack (noin ±55 cm keskilinjasta, hackin takaa pesän takaosaan) on tyhjä, kun ruudun ei-jään ala (jalkatuet ja viivat, tyhjänä noin 1 500 cm²) on enintään
+300 cm² suurempi kuin pienimmillään (kivi tai heittäjä lisää tuhansia cm²). Jokaisesta jaksosta, jonka ajan molemmat hackit ovat tyhjiä, taustakuvaan otetaan niin monta ruutua kuin 5 s välein
+mahtuu, jakson keskeltä. Ruutuja luetaan 30 s kerrallaan lisää, kunnes niitä on 8 (4 minuutin jälkeen 4 riittää; enintään 10 min). Jos ruutujen mediaanin hackissa on kiven kahva (kivi ei
+liikkunut koko aikana), sen pään taustakuvaa ei vaihdeta. Julkunen: molemmat hackit tyhjiä 132–135, 171, 179 ja 250–264 s, taustakuva ruuduista 133, 171, 179, 252, 257, 262 s (valmis 270 s:ssa).
+Loki: `tausta: 0-270 s: valmis: kaikki hackit tyhjia 21 s (4 jaksoa), mediaaniin 6 ruutua`, `tausta: tyhjat jaksot … mediaanin ruudut …` ja `tausta (oikea): moodikuva kirjoitettu 6 ruudun
+mediaanista`. Ellei ruutuja kerry, lokiin tulee `VAROITUS: tausta (…) ei ole varmasti puhdas` (alle 4 ruutua: taustakuva silti, jos ruutuja on vähintään 3; muuten vain hackin alue sen pään omista
+tyhjän hackin ruuduista).
 
 Jokaisesta kalibroidusta videosta jää kansio `/data/kalibroinnit/tulokset_auto_…` (noin 4 Mt); saman videon uusinta-ajo kirjoittaa sen uudelleen. Vanhat kansiot voi poistaa, jos et tarvitse niitä (`NETTI_KANSIO`-viittaukset
 tai `valitse`-tila käyttävät niitä).
@@ -197,6 +218,13 @@ Oman kalibrointikansion voi luoda myös käsin (`python /app/tools/uusi_kalibroi
   `/mnt/user/kivenseuranta/cookies.txt` (jakokansion juureen, **ei** kansioon `ulos`; esim. selainlaajennus "Get cookies.txt") ja aseta `YTDLP_KEKSIT=/data/cookies.txt`. Tiedostoa ei muuteta (ohjelma käyttää kopiota). Käytä mieluiten erillistä
   tiliä: evästeet antavat pääsyn tiliin.
 * Live-virralle yt-dlp antaa HLS-osoitteen, jota OpenCV lukee; jos katko pitää lähetyksen, ohjelma yrittää avata virran uudelleen viisi kertaa.
+* **Juuri päättynyt lähetys (DASH) ladataan ensin tiedostoksi.** Kun live on loppunut, YouTube antaa tallenteen jonkin aikaa (yt-dlp: `post_live`) vain DASH-paloina (`yt-dlp -F`: PROTO `dash`),
+  joita OpenCV ei lue, ja paras kuva on usein AV1, jota OpenCV:n FFmpeg ei pura (lokiin `[av1 @ …] Your platform doesn't support hardware accelerated AV1 decoding`). Ohjelma tunnistaa tämän:
+  video ladataan yt-dlp:llä (1080p H.264, muuten VP9, ei AV1; ääni mukaan, kun tallennetaan video) kansioon `ulos/lataukset/yt_<tunnus>.mp4` ja analysoidaan kuten tiedosto (kalibrointi ja ääni
+  tiedostosta, kiri kuten YouTube-videolla). Loki näyttää latauksen edistymisen 15 s välein; 3 tunnin 1080p-peli on noin 4 Gt. Valmis tiedosto poistetaan, kun video on analysoitu loppuun;
+  keskeytetyn ajon lataus jää, ja seuraava yritys jatkaa sitä. Valinnat: `--yt-lataus-kansio KANSIO`, `--yt-pida-lataus` (`NETTI_LISAVALITSIMET`). Tavalliset YouTube-videot ja live-lähetykset
+  luetaan suoraan kuten ennenkin. Huom: niin kauan kuin YouTube käsittelee tallennetta, lataus voi kattaa vain lähetyksen viimeiset noin 2 tuntia (yt-dlp:n mukaan); tarkista kesto
+  (`docker exec kivenseuranta yt-dlp -O "%(live_status)s %(duration_string)s" OSOITE`).
 * Reaaliaikainen live-analyysi vaatii, että kone jaksaa analysoida 30 ruutua sekunnissa ([Resurssit](#7-resurssit-ja-suorituskyky)); muuten kuvan viive kasvaa ja ruutuja ohitetaan.
 
 ---
@@ -211,6 +239,7 @@ Oman kalibrointikansion voi luoda myös käsin (`python /app/tools/uusi_kalibroi
 | `heitot_<videon nimi>_<lähde>_<aika>.csv` | Yksi rivi heittoa kohti: viivaestimaatti, nopeus, hidastuvuus, kierre, hog–hog-aika, kaukopään pysähtyminen, kiven vakiot, kello. Sarakkeiden selitykset: [`README_netti.md`](README_netti.md) |
 | `heitot_<videon nimi>_<lähde>_<aika>_kivet.csv` | Kivikohtaiset vakiot (kitkataso A, kaarto kappa) |
 | `kasitellyt.json` | Valvonnan muisti (vain valvontatilassa): valmiit videot ja linkit, epäonnistuneiden yritykset |
+| `lataukset/` | Tilapäinen: YouTube-video, jota ei voi lukea suoraan (juuri päättynyt lähetys), ladataan tänne ennen analyysia ja poistetaan, kun se on analysoitu ([YouTube](#5-youtube)) |
 
 **Pelaajakohtainen tilasto selaimessa.** Sivun oikeassa yläkulmassa on nappi **Pelaajatilasto**. Se avaa ikkunan, jossa
 1. **valitaan heitto-CSV** (lista näyttää kansion `ulos` heitto-CSV:t uusin ensin; `_kivet.csv`, `_pelaajat.csv` ja muut CSV:t jätetään pois). Jos haluat laskea muualta saadun CSV:n, kopioi se ensin kansioon `ulos`;
@@ -244,7 +273,23 @@ CSV päivittyy ajon aikana heiton valmistuttua. Ajon päätyttyä tai pysäytyks
 
 **Selainnäkymä** (`http://PALVELIN:63884`): kuva, viiveen säätö, viimeiset lokirivit, ajon tila ja lista tulostiedostoista. Mp4 toistuu selaimessa ja CSV latautuu. Kuva pakataan vain, kun joku katsoo, joten näkymä ei kuormita ajoa, kun kukaan ei seuraa.
 
-**Kuvan viiveen säätö selaimessa.** Kuvan alla on napit **−5 s**, **−1 s**, **+1 s** ja **+5 s** sekä teksti, esim. `Viive 15 s (10 + 5)`: kuvan kokonaisviive tuotannosta, suluissa analyysin oma viive (`NETTI_VIIVE`) ja selaimessa säädetty lisäviive.
+**Kelattava video (oletus, kun tallenne on päällä).** Selaimessa näkyy tavallinen videosoitin: videon voi pysäyttää ja kelata ajon alkuun asti, ja **Live**-nappi palaa uusimpaan kuvaan.
+Videossa on myös ääni, kun lähde on paikallinen videotiedosto (`/data/video`); suoraan YouTubesta ajetussa videossa selaimen video on äänetön (ääni ladataan taustalla ja liitetään vasta valmiiseen mp4:ään), ja live-virrassa ääntä ei ole.
+Selain aloittaa äänettömänä (selainten sääntö), ja äänen saa päälle soittimen kaiutinkuvakkeesta.
+* **Viive:** analyysin oma viive (`NETTI_VIIVE`, oletus 10 s) ja noin 4–6 s videota, eli live-kohdassa yhteensä noin 14–16 s. Teksti soittimen alla kertoo sen, esim. `Live · viive noin 15 s (analyysi 10 s + video 5 s)`; kelattuna `0:45 uusimmasta`.
+  Soitin toistaa aina 1× nopeudella; jos yhteys hetkeksi hidastuu, viive jää sen jälkeen suuremmaksi, ja **Live** palauttaa uusimpaan kohtaan.
+* **Toteutus:** tallenteen ffmpeg-koodaus kirjoittaa samalla 2 s:n pätkät (HLS) kansioon `ulos/.hls`, joten erillistä koodausta ei ole eikä prosessorikuorma kasva. Pätkät poistetaan ajon lopussa (mp4 jää). Ajon aikana pätkät vievät
+  levyä suunnilleen saman verran kuin tallenne. Koska pätkän alussa on oltava avainkuva, tallenne on noin 10 % suurempi kuin ennen. Pätkä on 2 s eikä 1 s, koska jokainen pyyntö maksaa Cloudflaren läpi 0,2–0,7 s
+  koosta riippumatta: 1 s:n pätkillä lataus oli vain vähän toistoa nopeampi, ja soitin pysähtyi ajoittain lataamaan. `NETTI_HLS=0` palauttaa vanhan kuvanäkymän (alla), jota käytetään myös, kun tallennetta ei tehdä (`NETTI_VIDEO=0`).
+* **Nopea ajo** (`NETTI_NOPEA=1`, tiedosto; YouTube-tallenteella kiri): video etenee oikealla nopeudella, ja analyysi etenee sitä nopeammin, joten video jää jälkeen uusimmasta kuvasta; **Live** hyppää uusimpaan.
+  Videosoitin ei pysäytä YouTube-tallenteen kiriä (toisin kuin vanhan kuvanäkymän lisäviive).
+* **Ajon päätyttyä** (analyysi valmistui ennen kuin video on katsottu) soitin jatkaa samasta kohdasta **valmiista tallenteesta** (mp4, jossa on myös ääni), tekstissä `Valmis tallenne · 12:34 / 45:00`.
+  Seuraava ajo ei vaihdu kesken katselun: kun se on käynnissä, soittimen viereen tulee nappi **Uusi ajo**, ja loppuun katsottu tallenne vaihtuu käynnissä olevaan ajoon itsestään.
+  Toisto jatkuu myös seuraavan ajon käynnistyessä, koska analyysi avaa selainportin heti (tilarivillä `Analyysi käynnistyy` kalibroinnin ajan). Aloitus-nappi toimii vain käynnissä olevan ajon videossa.
+* **Aloitus** kelatussa kohdassa nollaa kellot siitä kohdasta, joka soittimessa näkyy.
+* Soitin on [hls.js](https://github.com/video-dev/hls.js) (tiedosto `web/hls.light.min.js`, Apache-2.0); Safari (iPhone) käyttää omaa HLS-tukeaan.
+
+**Kuvan viiveen säätö selaimessa** (vanha kuvanäkymä: `NETTI_HLS=0` tai ilman tallennetta). Kuvan alla on napit **−5 s**, **−1 s**, **+1 s** ja **+5 s** sekä teksti, esim. `Viive 15 s (10 + 5)`: kuvan kokonaisviive tuotannosta, suluissa analyysin oma viive (`NETTI_VIIVE`) ja selaimessa säädetty lisäviive.
 Säätö muuttaa vain sitä, mitä tämä selain näyttää; analyysi, tallenne ja CSV eivät muutu, ja jokaisella selaimella (puhelin, tietokone) voi olla oma lisäviive.
 * **Lisäviive 0 (oletus):** kuva seuraa tuotantoa kuten ennenkin, eli selain näyttää aina uusimman kuvan.
 * **Lisäviive yli 0:** selain toistaa kuvaa **normaalilla nopeudella ja tasaisesti** valitun viiveen päässä uusimmasta kuvasta. Palvelin lähettää kuvat aikaleimattuina, ja selain pitää ne puskurissa ja piirtää ne aikaleimojen mukaan, joten
@@ -258,12 +303,18 @@ Säätö muuttaa vain sitä, mitä tämä selain näyttää; analyysi, tallenne 
   vapauttaa kirin heti (`Selaimen lisaviive pois kaytosta: kiri sallittu`); jos sivun ilmoitukset loppuvat (esim. kone meni lepotilaan), lisäviive unohdetaan 20 s:ssa. **Huomaa:** kirin ollessa tauolla myös tallenne ja CSV valmistuvat vain reaaliajassa,
   eli nauhoituksen läpiajo kestää videon keston verran, kunnes lisäviive otetaan pois. Hetkeksi nopeutetun toiston saa takaisin asettamalla lisäviiveeksi 0.
 * **Nopea ajo** (`NETTI_NOPEA=1`, tiedosto): kuvan vauhtia ei voi säätää; toisto seuraa ajon vauhtia ja lisäviive on videon aikaa (tekstissä `nopea ajo`). Tasaisen reaaliaikaisen toiston saa ajolla `NETTI_NOPEA=0`.
+* **Hidas yhteys** (esim. katsoja internetin yli Cloudflaren tai muun käänteisen välityspalvelimen kautta, mobiiliyhteys): selain kuittaa saamansa kuvat, ja jos yhteys ei ehdi mukaan,
+  palvelin **ohittaa yksittäisiä kuvia** niin, että matkalla on enintään noin 1 s kuvia. Hidas katsoja saa harvemmin kuvia (esim. 2–3 sekunnissa 8:n sijaan), mutta viive pysyy noin
+  1–2 sekunnissa eikä kasva. Viivetekstiin tulee silloin `hidas yhteys: osa kuvista ohitetaan`, ja lokiin `web: katsojan yhteys ei ehdi mukaan …` (katsojan poistuessa `web: hidas katsoja poistui: …`,
+  jossa näkyy toteutunut kuvamäärä ja Mbit/s). Ilman tätä välityspalvelin ottaisi kaikki kuvat vastaan ja puskuroisi ne, ja hitaan katsojan viive kasvaisi rajatta (mitattu: noin 0,85 s joka sekunti).
+  Sivun alussa lähetettävä historia harvennetaan hitaalle yhteydelle samoin (perillä noin 2 s:ssa). Tarvittava nopeus täysillä kuvilla: 1920 px / laatu 75 noin 10 Mbit/s katsojaa kohden;
+  `NETTI_WEB_LEVEYS=1280` ja `NETTI_WEB_LAATU=60` pienentävät sitä selvästi, jolloin hidaskin katsoja saa useamman kuvan sekunnissa.
 * **Kuormitus:** kuvia lähtee enintään `NETTI_WEB_FPS` (oletus 8) sekunnissa; sama kuvamäärä on puskurissa, joten suurempi taajuus tarkoittaa tasaisempaa liikettä mutta enemmän verkkoa ja muistia (puskurin muisti on tavallisesti kymmeniä megatavuja, ylärajat palvelimella 400 Mt ja selaimessa 300 Mt).
 * **Vanha selain:** jos selain ei tue tarvittavia toimintoja (`fetch`-virta, `createImageBitmap`), kuva näytetään entiseen tapaan MJPEG-virtana (`/video.mjpg`) ilman viiveen säätöä.
 
 **Selainnäkymä ajojen välissä.** Valvonnan odotuksen aikana (ei uusia videoita, tai ajon päätyttyä ennen seuraavaa) sama sivu on silti auki: kuvaa ei ole, tilarivillä lukee *Ei analyysia käynnissä · valvonta odottaa uusia
-videoita*, ja loki, tiedostolista ja Pelaajatilasto toimivat. Kun uusi ajo alkaa, valvoja sulkee tämän sivun ja analyysi avaa saman portin itse; selain ottaa yhteyden uudelleen ilman päivitystä, ja kuva alkaa näkyä, kun
-analyysi on käynnistynyt (YouTube-videolla kalibroinnin jälkeen, 0,5–2 min; tänä aikana portti on kiinni). Kertaajossa (`NETTI_JATKUVA=0`) kontti sammuu ajon jälkeen, eikä sivua ole. Jos portti on valvojan
+videoita*, ja loki, tiedostolista ja Pelaajatilasto toimivat. Kun uusi ajo alkaa, valvoja sulkee tämän sivun ja analyysi avaa saman portin heti itse (portti on kiinni vain hetken); selain ottaa yhteyden uudelleen ilman päivitystä. Kalibroinnin ajan
+(tiedosto noin 1 min, YouTube-video 0,5–2 min) tilarivillä lukee *Analyysi käynnistyy*, ja loki ja tiedostot toimivat; kuva alkaa näkyä, kun analyysi on käynnistynyt. Kertaajossa (`NETTI_JATKUVA=0`) kontti sammuu ajon jälkeen, eikä sivua ole. Jos portti on valvojan
 käynnistyessä jo varattu, loki kertoo asiasta (`selainnakyma ajojen valissa ei kaynnistynyt`), mutta ajo ei kaadu.
 
 **Turvallisuus:** selainnäkymässä ei ole oletuksena kirjautumista, ja se näyttää tulostiedostot. Käytä sitä kotiverkossa äläkä avaa porttia internetiin. `NETTI_WEB_KAYTTAJA` ja `NETTI_WEB_SALASANA`
@@ -307,15 +358,19 @@ lukuoikeuden, ja vain tulostiedostoihin (`mp4`, `csv`, `json`, `txt`, `log` suor
 | Loki: `ei analysoitavia videoita` (kertaajo) | Kansiossa ei ole videota; valvonnassa (`NETTI_JATKUVA=1`) kontti odottaa |
 | Video ei käynnisty valvonnassa | Tiedosto on vielä muuttunut viimeisen `NETTI_VAKAUS_S` sekunnin aikana, tai se on jo `kasitellyt.json`:ssa |
 | Linkkilistan rivi ei käynnisty | (1) Tiedoston nimen on oltava täsmälleen `youtube.txt` jakokansion juuressa; Windows voi piilottaa päätteen ja tallentaa nimellä `youtube.txt.txt`. (2) Kontin lähde-asetus (`NETTI_LAHDE`) on oltava tyhjä (tai kansio). (3) Rivi on osoite tai yksin rivillä oleva 11 merkin tunnus; muut rivit mainitaan lokissa. (4) Edellinen ajo on kesken: uusi rivi huomataan sen jälkeen. (5) Rivi on jo ajettu (`kasitellyt.json`) tai odottaa uutta yritystä (loki kertoo ajan) |
+| Loki: `linkin analyysi epaonnistui 10 kertaa: ei yriteta enaa` (vanha versio, ajastettu lähetys) | Vanha versio luopui linkistä noin 1,5 tunnin odotuksen jälkeen. Nykyversio yrittää minuutin välein niin kauan, että lähetys alkaa, mutta jo pudotettu rivi on kirjattu tiedostoon `ulos/kasitellyt.json`: pysäytä kontti, avaa tiedosto ja poista linkin rivi (`lista:yt_<tunnus>`) tai muuta sen `"yrityksia": 10` → `0`, ja käynnistä kontti |
 | `Permission denied` / tiedostot root-omisteisia | `PUID`/`PGID` eivät vastaa jakokansion omistajaa; Unraid: 99/100. Kontti vaihtaa vain kansioiden `ulos`, `video`, `kalibroinnit` omistajan, ei tiedostoja |
 | Kontti ei käynnisty, Docker kertoo `port is already allocated` | Palvelimen portti on jo toisella kontilla tai palvelulla: vaihda portin yhdistyksessä palvelimen puoli (Unraid: *Host Port*) |
-| Selainnäkymä ei aukea | Ajo on juuri alkamassa (portti on kiinni, kunnes analyysi on käynnistynyt; YouTube-videolla kalibroinnin ajan 0,5–2 min), väärä portti osoitteessa, tai `host`-verkossa portti on varattu (loki: `Web-porttia … ei voitu avata` tai `selainnakyma ajojen valissa ei kaynnistynyt`) |
+| Yhdellä katsojalla kuva nykii ja on paljon (jopa yli 30 s) muita jäljessä | Katsojan yhteys ei ehdi siirtää kuvaa (tyypillisesti internetin yli, Cloudflare tms. välissä). Päivitä uuteen versioon: hitaalle yhteydelle kuvia ohitetaan, joten viive pysyy noin 1–2 s:ssa (viivetekstissä `hidas yhteys: osa kuvista ohitetaan`). Tasaisempi kuva: kevennä kuvaa (`NETTI_WEB_LEVEYS=1280`, `NETTI_WEB_LAATU=60`). Tarkista myös katsojan lisäviive (viivetekstin sulkeissa, esim. `(10 + 30)`): se muistetaan selaimessa, ja −5 s -napit poistavat sen |
+| Selainnäkymä ei aukea | Ajo on juuri vaihtumassa (portti on kiinni muutaman sekunnin), väärä portti osoitteessa, tai `host`-verkossa portti on varattu (loki: `Web-porttia … ei voitu avata` tai `selainnakyma ajojen valissa ei kaynnistynyt`) |
 | Pelaajatilaston valitsimessa lukee `Ei heitto-CSV-tiedostoja` | Kansiossa `ulos` ei ole vielä heitto-CSV:tä (se syntyy ajon alussa ja täydentyy heitoittain), tai tiedosto ei ole `netti_live.py`:n heitto-CSV (otsikkorivillä on oltava mm. `vari`, `kivi_nro`, `liuku_T_cm`, `heitto_T_cm`, `nopeus_ennen_m_s`, `nopeus_jalkeen_m_s`) |
 | Pelaajatilasto: `tools/pelaajatilasto.py puuttuu` | Ohjelmakansio on päivitetty vain osittain (alikansio `tools/` jäi kopioimatta): kopioi koko `Netti_01_02` ja rakenna kuva uudelleen. Muu sivu toimii |
 | Pelaajatilaston huomautus `CSV:ssa ei ole merkistä laskettuja sarakkeita … vanha CSV` | CSV on tehty ohjelmaversiolla, joka ei vielä kirjannut maalimerkkiä (`liuku_merkista_cm`, `heitto_merkista_cm`): Liuku ja Heitto lasketaan silloin keskiviivasta (+ = heittäjän oikealle), ei merkistä. Uudella versiolla ajettu CSV sisältää sarakkeet |
 | Pelaajatilaston huomautus `N heitolta puuttuu kierron suunta` (ja `n myötä` + `n vasta` < `heittoja`) | Kierron suuntaa ei saatu selville (sarake `kierre` tyhjä): heitot eivät ole Myötä- eikä Vasta-luvuissa, mutta ne ovat mukana Hidastuvuudessa. Samoin kuvan paneelissa Kierre-kohdassa on silloin `?` |
 | Pelaajatilaston huomautus `paa N: heittoja punainen 7 / 8` | Päässä N on vähemmän heittoja kuin joukkueen kivet (video alkoi tai loppui kesken päätä tai seuranta ohitti heiton): kivinumerot ja pelaajajako voivat olla siinä päässä väärin; **Ohita vajaat päät** jättää tällaiset päät pois |
 | `YouTube-virran haku epäonnistui` | [YouTube](#5-youtube): päivitä yt-dlp, tarkista verkko; live-lähetys ei ehkä ole alkanut (valvonnassa kontti yrittää uudelleen) |
+| `[av1 @ …] Your platform doesn't support hardware accelerated AV1 decoding` tai juuri päättynyt lähetys ei käynnisty | Vanha versio: YouTube antoi tallenteen vain DASH-paloina / AV1:nä, joita OpenCV ei lue. Nyt ohjelma lataa tällaisen videon ensin tiedostoksi (lokissa `video ladataan ensin tiedostoksi` ja `YouTube-lataus: …`, kansio `ulos/lataukset`), ks. [YouTube](#5-youtube). Rakenna kuva uudelleen ohjelman päivityksen jälkeen |
+| `YouTube-videon lataus epäonnistui` | Levytila (`ulos/lataukset`, noin 1,3 Gt / tunti 1080p:nä), verkko tai yt-dlp: päivitä yt-dlp (`YTDLP_PAIVITA=1`). Keskeytynyt lataus jatkuu seuraavalla yrityksellä |
 | Kuvan viive kasvaa / `Huom: piirto / ikkuna on N s jäljessä` | Kone ei jaksa reaaliaikaa: lisää ytimiä, `NETTI_X264_PRESET=ultrafast`, pienempi `NETTI_WEB_LEVEYS`, tiedostolle `NETTI_NOPEA=1` |
 | Selainnäkymä sanoo `Ajo käynnissä`, mutta kuva ei etene (`viimeisin kuva N s sitten` kasvaa, sivulla `kuva ei etene`) | **Jumivahti** kirjoittaa lokiin 60 s kuluttua raportin `Jumivahti: ajo ei ole edennyt …` (ajon tila ja kaikkien säikeiden pinot): lähetä se, niin syy selviää. Raja: `NETTI_LISAVALITSIMET=--jumivahti 30` (`0` = pois). Aiemmin tämän aiheutti pitkä jono kopioruutuja (hiljainen tauko videolla: kuva ja analyysi odottivat toisiaan, korjattu), ja virran yhteyden katko näkyy raportissa kohdassa `lähteestä luettu viimeksi N s sitten` |
 | YouTube-tallenteen analyysi etenee vain reaaliajassa (ei kiriä), vaikka `NETTI_KIRI` on käytössä | Selaimen lisäviive (+1 s / +5 s) pysäyttää kirin niin kauan kuin se on käytössä näkyvällä välilehdellä (loki: `Selaimessa on lisaviive kaytossa: kiri tauolla`). Aseta lisäviiveeksi 0 tai sulje / piilota välilehti |
@@ -326,11 +381,17 @@ lukuoikeuden, ja vain tulostiedostoihin (`mp4`, `csv`, `json`, `txt`, `log` suor
 | Loki: `automaattinen kalibrointi epaonnistui (TypeError(… unexpected keyword argument 'aikaraja_s'))` tai `Huom: … uusi_kalibrointi.py on vanha versio` | Ohjelmakansio on päivitetty vain osittain (tyypillisesti alikansio `tools/` jäi kopioimatta): kopioi koko `Netti_01_02` (myös `tools/`) ja rakenna kuva uudelleen ([Päivitys](#8-päivitys)). Nykyversio kalibroi silti (ilman aikarajaa) ja kertoo, mikä tiedosto on vanha; aiemmat versiot kaatuivat tähän virheeseen ja käyttivät vanhaa kansiota |
 | Kalibrointivaroitus `kalibrointi … ei sovi tähän videoon` | Kamera-asento on eri kuin kalibroinnissa: ks. [Kalibrointi](#4-kalibrointi) |
 | Heittoja ei tunnisteta (tai vain osa) ja lokissa `VAROITUS: kalibrointi ei sovi tahan videoon` | Uusi kalibrointi ei onnistunut (renkaita tai viivoja ei löytynyt) ja käytetään vanhaa kansiota: katso lokista kalibroinnin viestit (`kalibrointi epaonnistui …`, `kaytetaan lahinta vanhaa kansiota … poikkeama …`) ja ks. [Kalibrointi](#4-kalibrointi) |
-| Videon alussa pitkä viive ennen kuin kuva tulee (YouTube) | Video kalibroidaan ensin virrasta (noin 0,5–2 min, lokissa `Kalibroidaan video uudelleen …`); `NETTI_KANSIO` ohittaa kalibroinnin, `NETTI_KALIBROINTI=valitse` käyttää sopivaa vanhaa |
+| Videon alussa pitkä viive ennen kuin kuva tulee (YouTube) | Video kalibroidaan ensin virrasta (noin 0,5–2 min, live-lähetys 2–10 min, lokissa `Kalibroidaan video uudelleen …` ja `tausta: …`); `NETTI_KANSIO` ohittaa kalibroinnin, `NETTI_KALIBROINTI=valitse` käyttää sopivaa vanhaa |
+| Toisen pään heittoja puuttuu (usein saman joukkueen), lokissa `VAROITUS: tausta (vasen/oikea) ei ole varmasti puhdas` | Hackeissa oli kivi tai heittäjä lähes koko kalibroinnin ajan (10 minuutissa alle 4 ruutua, joissa molemmat hackit tyhjiä; usein video alkaa kesken pelin), ei tullut puhdasta taustaa: korjaa tausta käsin ruuduista, joissa hack on tyhjä: `docker exec kivenseuranta python /app/netti_tausta.py VIDEO --tyhja-oikea T0-T1 --ulos /data/kalibroinnit/tulokset_auto_…` (ks. [Kalibrointi](#4-kalibrointi)) |
 | Kontti kuolee ilman virhettä | Muistin loppuminen: pienennä `NETTI_LATAUS` (8) tai anna kontille lisää muistia |
 | Lokin käynnistysrivi | `N ydinta kaytossa (koneessa M…)`, `muistia X Gt`, lähde, valvonta, kansiot ja portti: tarkista, että rajat ovat odotetut |
 
 Lokit: Unraidin Docker-välilehti → kontin *Logs*, tai `docker logs -f kivenseuranta`; selainnäkymän Loki-osa näyttää saman.
+
+**Lokin koko.** Docker säilyttää kontin lokin levyllä, ja oletuksena se kasvaa rajatta. Mallipohja ja `docker-compose.yml` rajaavat sen: `--log-opt max-size=20m --log-opt max-file=5` (enintään
+5 × 20 Mt; vanhin osa poistuu, joten `docker logs` näyttää viimeiset noin 100 Mt, mikä riittää useisiin peleihin). Vanhaan konttiin rajat lisätään *Edit* → oikean yläkulman *Basic View* →
+*Advanced View* → **Extra Parameters**: `--stop-timeout 90 --log-opt max-size=20m --log-opt max-file=5` → *Apply* (kontti luodaan uudelleen, ja vanha loki häviää). Lokin nykyisen koon näkee:
+`du -h $(docker inspect -f '{{.LogPath}}' kivenseuranta)`. Lähdettä odottava valvonta kirjoittaa vain muutamia kymmeniä rivejä vuorokaudessa (aiemmin noin 5 Mt).
 
 ---
 
@@ -403,7 +464,7 @@ docker run --rm kivenseuranta:latest python /app/tools/testaa_palvelin.py   # pa
 ```
 
 Palvelinversion testit kattavat: asetusten luku ja virheilmoitukset, lähteen tunnistus, komentorivin rakennus, kansion valvonta ja muisti, ajosilmukka (kertaajo, valvonta, uudelleenyritykset,
-odotuksen pidentyminen, pysäytys), signaalit (lapsiprosessin viimeistely ja tappaminen), selainnäkymä (sivu, kuva, MJPEG, tila, loki, tiedostot, Range, polkuhyökkäysten esto, salasana, varattu portti), aikaleimattu kuvasyöte viiveensäätöä varten (kehysten muoto ja aikaleimat, harvennus, historia, rengaspuskurin rajat, koodaus vain katsojan ollessa paikalla, sydänkohta, aikaperustan vaihto; sivun JavaScriptin syntaksi), selaimen lisäviiveen ilmoitus palvelimelle (`/lisa`, sivun tunnus, vanheneminen, yhteyskatko) ja kirin pysäytys (`KuvanAikataulu`, `aja_reaaliaika`), sekä syötteen häviöttömyys (kuvat valitaan julkaisijan säikeessä ja koodataan jonosta: tauko + takaa-ajo, pitkä kiri, hidas koodaaja, aikaperustan vaihto), pelaajatilasto selaimessa (tiedostolista, laskenta, CSV-lataus,
+odottavan lähteen yritys minuutin välein ilman luovuttamista ja hiljainen loki, pysäytys), signaalit (lapsiprosessin viimeistely ja tappaminen), selainnäkymä (sivu, kuva, MJPEG, tila, loki, tiedostot, Range, polkuhyökkäysten esto, salasana, varattu portti), aikaleimattu kuvasyöte viiveensäätöä varten (kehysten muoto ja aikaleimat, harvennus, historia, rengaspuskurin rajat, koodaus vain katsojan ollessa paikalla, sydänkohta, aikaperustan vaihto; sivun JavaScriptin syntaksi), selaimen lisäviiveen ilmoitus palvelimelle (`/lisa`, sivun tunnus, vanheneminen, yhteyskatko) ja kirin pysäytys (`KuvanAikataulu`, `aja_reaaliaika`), sekä syötteen häviöttömyys (kuvat valitaan julkaisijan säikeessä ja koodataan jonosta: tauko + takaa-ajo, pitkä kiri, hidas koodaaja, aikaperustan vaihto), pelaajatilasto selaimessa (tiedostolista, laskenta, CSV-lataus,
 virheelliset syötteet ja polkuhyökkäykset, aakkos- ja heittomerkkinimet, salasana) sekä ajojen välinen sivu (avaus ja sulku, saman portin luovutus analyysille myös pysyvien selainyhteyksien kanssa, ajosilmukan järjestys), kontin ydin- ja muistirajat sekä kalibrointikansioiden haku.
 
 Rakennuksen ja ajon varmistus tässä kansiossa (Docker 29, Ubuntu 24.04): 130 s:n videoleike (kaksi kokonaista heittoa) analysoitiin kontissa; tuloksena syntynyt CSV on **tavu tavulta sama** kuin

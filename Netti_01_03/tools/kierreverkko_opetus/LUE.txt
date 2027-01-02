@@ -1,0 +1,14 @@
+Opetusketju sellaisena kuin se ajettiin 30.-31.12.2026 (polut /home/claude/tyo): keruu.py, jono2.py (leikkeet videoista) -> pseudo.py (merkinnät; vari.py hylkää väärät kohteet) -> g5.py (Hyvinkää) / t5.py ja t6.py (Turku; t6 = ilman eri heitoista paritettuja kiviä; t8 ja ketjuV.sh = lopullinen, mukana THeEAsTpjXo:n alkuosa), JAX ja optax -> vie.py (painot). g3.py ja t2.py = edellinen kierros. Testit: sopu.py, testi0309.py, yhteenveto.py. Hidastumislaki: laki12.py (lopullinen: A + B omega, suuntaneutraali), laki10.py (illan versio, yliarvioi A:n), laki8.py, laki9.py ja laki11.py (muut muodot ja tarkistus pelkästä kaukopäästä), laki2-7.py (aiempi laki, vanha_laki.py). Lopulliset testiluvut: mittaus2.py -> arvio2.py. Kameroiden aikaero: viive_dp.py (halli2_bLgm), viive_t.py ja viive_t2.py (muut pelit). Virhelähteet: budjetti.py, harha.py, lahi_ikkuna.py. Aiempi epävarmuuden tarkistus: kalib.py. Uusi peli THeEAsTpjXo: keruu_mitta.py -> vaarat.py, vertaa_uusi.py, tilasto_uusi.py; painojen vertailu vertaa_painot.py ja loppupuoli.py; palvelimen CSV ja tähtäys vertaa_csv.py, vertaa_csv2.py, suunta_tahtays.py; t7.py = verkko ilman halli2_bLgm:ää; nayte.py = kuva verkon toiminnasta.
+
+NYKYINEN KETJU (31.12.2026, ei halli2_bLgm:ää missään vaiheessa): palvelimella leikkaa_kivet.py -> tuo_rinnan.py -> mittaa.lataa; kohdistus kansi.py; gL -> c1..c3 ja d1..d3 (t7.py, ketjuP.sh, ketjuD.sh) -> y1 (yhteinen.py, alku gF) -> y2 (yht2.py, kielteiset) -> z1..z4 (opeta3.py: heittopään merkinnät kaukopäästä) -> vie.py = kierreverkko_paino.npz (z4). Testit: testi_jw.py, koodi_jw.py (treenipeli 7.12.), arvio_t.py (THeEAsTpjXo), vert_hyv.py (02, 06, 09), harha2.py (kulmaharha), sdkal.py (epävarmuus). Uuden pelin tarkistus: pelitarkistus.py (kameroiden aikaero).
+
+KÄYTÖSSÄ OLEVA VERKKO (2.1.2027, iso7): kansio colab/ – kivikoulutus7.ipynb (Google Colab) ajaa kouluta.py:n; merkinnat.py tekee opetusmerkinnät ja laki.py hidastumiskäyrän. Kuvapaketit (kuvat_01–03.zip) ja lähtöpainot ovat käyttäjän Google Drivessa kansiossa kivikoulutus.
+
+KAHVAN SUUNTA (2.1.2027): kansio suunta/ – suunta1.py (verkon lukemat opetuskuville), suunta2.py (suuntien merkinnät: merkinnat.suunnat; uuden osan opetus, prosessorilla noin 8 min), suunta3.py (testi ei-nähdyillä peleillä).
+
+hidastuminen/ : hidastumislain sovitus 2.1.2027 (ei tarvita ohjelman käytössä)
+  laki20a, kasi9_kaikki, laki20b  heittotaulukko: kummankin pään kierre ja täysi kulma
+  laki20, laki21                  lakien vertailu päästä päähän -aineistolla, pelit ristiin
+  laki25, laki27                  jäiden väliset erot, ryhmät, heittopään mittausvirhe
+  laki30, laki31, laki33, laki35  kaukopään sarjat mukana, vauhdin eksponentti
+  laki36, laki37                  kierrokset pysähtymiseen asti, lukituksen tarkistus

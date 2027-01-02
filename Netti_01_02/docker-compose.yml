@@ -15,6 +15,11 @@ services:
     container_name: kivenseuranta
     restart: unless-stopped          # kertaajossa (yksi video tai YouTube-VOD, ei valvontaa) kayta: restart: "no"
     stop_grace_period: 90s           # SIGTERMin jalkeen tallenteen ja CSV:n viimeistely saa kestaa
+    logging:                         # loki ei kasva rajatta: enintaan 5 x 20 Mt, vanhin poistuu
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
     ports:
       - "63884:63884"                # selainnakyma (kuva, loki, tiedostot, pelaajatilasto): vasen = palvelimen portti (vaihda tama, jos se on varattu), oikea = kontin portti (= NETTI_WEB_PORTTI). Ala avaa internetiin.
     volumes:

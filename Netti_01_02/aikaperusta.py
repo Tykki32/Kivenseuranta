@@ -8,7 +8,12 @@ Korjaus: jokaiselle radan naytteelle maaritetaan LAHDEVIRRAN RUUTUINDEKSI j (kok
 paikallisella nopeudella (nopeus 30 r/s -kellosta f/30, jonka tarkkuus riittaa kokonaisluvun arviointiin) kertoo kuinka monen lahderuudun verran kivi on
 liikkunut. Aika t = j / 25 (+ vakio, joka sovitetaan seinakelloon f/30). Hitaassa vaiheessa (siirtyma < 3 cm/ruutu) kokonaisluku johdetaan
 30 r/s -ruutunumeroiden hilasta (5 yksilollista ruutua 6 paikkaa kohti). Jos kaksi perakkaista naytetta on samassa paikassa vaikka kivi liikkuu
-(kopioruutu, jota ei tunnistettu), jalkimmainen hylataan (j = NaN)."""
+(kopioruutu, jota ei tunnistettu), jalkimmainen hylataan (j = NaN).
+
+Kopioton virta (Aikajana(kello=True)): aika = ruutunumero / 30 sellaisenaan. Turun YouTube-lahetys on 60 r/s -video 50 r/s -kamerasta, josta analysoidaan joka toinen
+ruutu: perakkaisten analyysiruutujen valit ovat 40, 40 ja 20 ms (keskimaarin 33 ms, ei kopioruutuja). Siirtymasta luettu indeksi pyoristi 20 ms:n valit
+kokonaiseksi askeleeksi ja askelvirheiden korjaus lisasi askelia: aika venyi 1,1-1,3 s heittoa kohti, nopeudet olivat 15-25 % liian pienia ja hajosivat
+(nopeus ennen ja jalkeen irroituksen erosi +-0,3 m/s, Hyvinkaalla +-0,05). Seinakellon 20 ms:n heitto ei harhauta nopeutta."""
 import csv
 import os
 import sys
@@ -175,8 +180,12 @@ class Aikajana:
     """Ruutunumero -> lahdevirran ruutuindeksi ja aika, yhden ikkunan (heiton) rataa pitkin sovitettuna. Sama aikajana kelpaa kaikille
     kohteille (kivi, kahva): aika on ruudun ominaisuus, ei kohteen."""
 
-    def __init__(self, f, Y, kopiot_ohitettu=False, R=None):
+    def __init__(self, f, Y, kopiot_ohitettu=False, R=None, kello=False):
+        """kello: kopioton virta (ks. moduulin kuvaus): aika = f / FPS_ULOS, ei kaksoiskappaleita."""
         f = np.asarray(f, float)
+        if kello:
+            self.R, self.f, self.j, self.c, self.kopio = float(FPS_ULOS), f.copy(), f.copy(), 0.0, {}
+            return
         self.R = arvioi_lahdetaajuus(f, Y) if R is None else float(R)         # lahderuutujen taajuus (r/s): 25 tai 30 radan omasta liikkeesta
         j, ia = lahdeindeksit(f, Y, kopiot_ohitettu, self.R)
         ok = np.isfinite(j)

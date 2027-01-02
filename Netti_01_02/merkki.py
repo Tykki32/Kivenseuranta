@@ -118,6 +118,18 @@ def _kaista(mittari, x0, y0, w, h, askel=8):
     return maski
 
 
+ETUALA_EROTUS = 40                       # merkki_etuala: pikselin suurin kanavaero taustakuvaan vahintaan tama (pakkauskohina ~10-20)
+
+
+def _etuala(mittari, roi, x0, y0):
+    """Leikkeen pikselit (0/1), jotka eroavat taustakuvasta (mittari.cam.mode, oikaistu): harjanpaa on etualaa, pesan punainen rengas taustaa. Turun pesan punainen rengas (H ~7) on harjanpaan
+    varimaskissa ja liittyi sen paalla pidettyyn harjanpaahan yhdeksi liian isoksi alueeksi (merkkia ei loytynyt)."""
+    tausta = mittari.cam.mode[y0:y0 + roi.shape[0], x0:x0 + roi.shape[1]]
+    if tausta.shape != roi.shape:
+        return np.ones(roi.shape[:2], np.uint8)
+    return (cv2.absdiff(roi, tausta).max(axis=2) >= ETUALA_EROTUS).astype(np.uint8)
+
+
 def _avaa(m, k):
     """Morfologinen avaus, joka poistaa alle k px paksut rakenteet mutta sailyttaa jaljelle jaavien osien koon."""
     e = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
@@ -207,7 +219,13 @@ def ehdokkaat_leikkeesta(mittari, roi, x0, y0):
     vari = cv2.inRange(hsv, (H_MIN, S_MIN, V_MIN), (H_MAX, 255, 255))
     if H_TUMMA_MAX > H_MAX:
         vari |= cv2.inRange(hsv, (H_MAX + 1, S_TUMMA_MIN, V_MIN), (H_TUMMA_MAX, 255, V_TUMMA_MAX))
+    profiili = getattr(mittari.cam, "kivi", None) or {}                          # hallin kiviprofiili kalibroinnista (kalibrointi_netti.ASETTELU_KIVI)
+    lisa = profiili.get("merkki_vari")                                            # hallin harjanpaan lisavari [H_min, H_max, S_min, V_min] (Turku: kirkkaan keltainen)
+    if lisa:
+        vari |= cv2.inRange(hsv, (int(lisa[0]), int(lisa[2]), int(lisa[3])), (int(lisa[1]), 255, 255))
     m = cv2.threshold(vari, 0, 1, cv2.THRESH_BINARY)[1]
+    if profiili.get("merkki_etuala"):
+        m &= _etuala(mittari, roi, x0, y0)
     m = _avaa(cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)) & _kaista(mittari, x0, y0, roi.shape[1], roi.shape[0]), AVAUS_PX[0])
     out = []
     for e, kmask in _arvioi(mittari, m, x0, y0, H, S):

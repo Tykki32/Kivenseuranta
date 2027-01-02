@@ -196,7 +196,7 @@ def havainto(cam, frame, alfa=None, varillinen_tausta=True):
     lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB).astype(np.float32)
     lm = cv2.cvtColor(cam.mode, cv2.COLOR_BGR2LAB).astype(np.float32)
     dch = cv2.GaussianBlur(np.hypot(lab[..., 1] - lm[..., 1], lab[..., 2] - lm[..., 2]), (0, 0), 1.0)
-    tumma = lab[..., 0] * (100.0 / 255.0) < L_TUMMA
+    tumma = lab[..., 0] * (100.0 / 255.0) < kv.kivi_asetus(cam, "l_tumma", L_TUMMA)
     # varillisella taustalla: poikkeama janasta [tausta, graniitti] (muovi, iho)
     b = cam.mode.astype(np.float32)
     p = frame.astype(np.float32)

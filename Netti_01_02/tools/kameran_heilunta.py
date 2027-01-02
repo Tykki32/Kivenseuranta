@@ -35,21 +35,23 @@ def _harmaa(kuva):
     return cv2.cvtColor(kuva, cv2.COLOR_BGR2GRAY)
 
 
-def _puolisko(harmaa, nimi):
-    x, y, w, h = PUOLET[nimi]
+def _puolisko(harmaa, nimi, puolet=None):
+    x, y, w, h = (puolet or PUOLET)[nimi]
     return harmaa[y:y + h, x:x + w]
 
 
-def referenssi(video, n=96, alku_s=30.0):
-    """Puoliskojen mediaanikuvat n ruudusta, tasaisesti videon yli: {nimi: float32}. Ruudut haetaan usealla lukijalla rinnakkain (videon_luku.py: virrasta haku on hidasta); molemmat puoliskot samoista ruuduista."""
+def referenssi(video, n=96, alku_s=30.0, puolet=None):
+    """Puoliskojen mediaanikuvat n ruudusta, tasaisesti videon yli: {nimi: float32}. Ruudut haetaan usealla lukijalla rinnakkain (videon_luku.py: virrasta haku on hidasta); molemmat puoliskot samoista ruuduista.
+    puolet: rajaukset {nimi: (x, y, w, h)} (oletus PUOLET; kalibroinnin asettelu: kalibrointi_<puoli>.json rajaus_xywh)."""
+    puolet = puolet or PUOLET
     fps, kok = vl.tiedot(video)
     ruudut = np.linspace(int(alku_s * fps), kok - int(alku_s * fps), n).astype(int)
 
     def puoliskot(kuva):
         g = _harmaa(kuva)
-        return {k: _puolisko(g, k) for k in PUOLET}
+        return {k: _puolisko(g, k, puolet) for k in puolet}
     luetut = [r for r in vl.lue_ruudut(video, ruudut, puoliskot) if r is not None]
-    return {k: np.median(np.stack([r[k] for r in luetut]), axis=0).astype(np.float32) for k in PUOLET}
+    return {k: np.median(np.stack([r[k] for r in luetut]), axis=0).astype(np.float32) for k in puolet}
 
 
 def valitse_ikkunat(ref, n=IKKUNOITA, koko=IKKUNA):

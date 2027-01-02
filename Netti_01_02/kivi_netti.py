@@ -17,6 +17,26 @@ import kivimalli
 FG_KYNNYS = 28            # |ruutu - moodikuva| (suurin kanavaero) > tama
 G_VMIN, G_VMAX, G_SMAX = 75, 175, 70
 HANDLE_SMIN, HANDLE_VMIN = 45, 150
+ALFA_VMIN = 60            # alfa_kartta: tata tummemmat (HSV V) pikselit eivat ole graniittia (musta vaate)
+# Hallikohtaiset kiven variasetukset (kalibrointi_<puoli>.json "kivi"; puuttuvat avaimet: oletukset alla = Hyvinkaa). Turussa graniitti nakyy matalalta kameralta lahes mustana.
+KIVI_OLETUS = {"graniitti_suhde": None, "g_vmin": None, "alfa_vmin": None, "l_tumma": None}
+
+
+def kivi_asetus(cam, nimi, oletus):
+    """Kameran (kalibroinnin) kiviasetus tai oletus (moduulin vakio)."""
+    v = (getattr(cam, "kivi", None) or {}).get(nimi)
+    return oletus if v is None else v
+
+
+def graniitti_harmaa(cam, frame, hsv):
+    """Graniitin harmaus: oletus HSV S <= G_SMAX. Hallin kiviprofiili g_kroma_max > 0 (tumma graniitti): varikkyys max - min <= g_kroma_max, koska tumman
+    pikselin S on pakkauksen takia suuri (V 40, S 110 = varikkyys 17) ja tumma kivi jaisi muuten graniittimaskin ulkopuolelle."""
+    km = kivi_asetus(cam, "g_kroma_max", 0)
+    if km and km > 0:
+        return (frame.max(axis=2).astype(np.int16) - frame.min(axis=2).astype(np.int16)) <= km
+    return hsv[..., 1] <= G_SMAX
+
+
 LANE_X_CM = (-130.0, 130.0)
 LANE_Y_CM = (-430.0, 900.0)
 
@@ -27,6 +47,9 @@ class Kamera:
     def __init__(self, puoli, kalib_json, moodikuva_png):
         self.puoli = puoli
         d = json.load(open(kalib_json))
+        kn.asettelu_jsonista(d)                        # puoliskon rajaus kalibroinnista (myos tyoprosesseissa: spawn aloittaa oletusasettelulla)
+        nimi = d.get("profiili") or kn.ASETTELUN_PROFIILI.get(d.get("asettelu"))
+        self.kivi = {**kn.ASETTELU_KIVI.get(nimi, {}), **(d.get("kivi") or {})}       # hallikohtaiset kiven variasetukset (kivi_asetus): kalibroinnin arvot; kalibroinnin jalkeen profiiliin lisatyt avaimet nykyisesta profiilista
         self.malli = kn.Malli(d["H_kuva_fyysinen"], d["k1"], d["kuvan_keskipiste"])
         self.K = np.array(d["K"], dtype=np.float64)
         self.R = np.array(d["R"], dtype=np.float64)
@@ -49,6 +72,10 @@ class Kamera:
         hull = cv2.convexHull(np.column_stack([u, v]).astype(np.float32))
         m = np.zeros((self.h, self.w), np.uint8)
         cv2.fillConvexPoly(m, hull.astype(np.int32), 255)
+        p = kn.peite_maski(self.puoli)
+        if p is not None:                              # asettelun TV-grafiikka (esim. pesakartat alakulmissa) pois kaistasta
+            m &= cv2.remap(p, self.map1, self.map2, cv2.INTER_NEAREST, borderValue=255)
+            return m
         # minikartan alareuna (alkuperaisessa kuvassa x < 275, y < 272): rajauksessa y0 -> kierretyssa kuvassa
         # sarakkeet < 272 - y0 ja rivit >= (leveys - 1 - 275)
         x0, y0, cw, ch = kn.PUOLET[self.puoli]
@@ -67,7 +94,7 @@ class Kamera:
         diff = np.max(np.abs(cv2.GaussianBlur(frame, (3, 3), 0).astype(np.int16)
                              - cv2.GaussianBlur(self.mode, (3, 3), 0).astype(np.int16)), axis=2)
         fg = (diff > FG_KYNNYS) & (self.lane > 0)
-        gran = fg & (hsv[..., 2] >= G_VMIN) & (hsv[..., 2] <= G_VMAX) & (hsv[..., 1] <= G_SMAX)
+        gran = fg & (hsv[..., 2] >= kivi_asetus(self, "g_vmin", G_VMIN)) & (hsv[..., 2] <= G_VMAX) & graniitti_harmaa(self, frame, hsv)
         handle = fg & (hsv[..., 1] >= HANDLE_SMIN) & (hsv[..., 2] >= HANDLE_VMIN) & (hsv[..., 1] > self.mode_hsv[..., 1] + 25)
         k3 = np.ones((3, 3), np.uint8)
         gran = cv2.morphologyEx(gran.astype(np.uint8) * 255, cv2.MORPH_OPEN, k3)
@@ -275,7 +302,8 @@ def graniitti_vari(cam):
     g = getattr(cam, "graniitti", None)
     if g is None:
         j = jaan_vari(cam)
-        g = GRANIITTI_BGR.copy() if j is None else (j * GRANIITTI_SUHDE).astype(np.float64)
+        suhde = np.asarray(kivi_asetus(cam, "graniitti_suhde", GRANIITTI_SUHDE), dtype=np.float64)
+        g = GRANIITTI_BGR.copy() if j is None else (j * suhde).astype(np.float64)
         try:
             cam.graniitti = g
         except AttributeError:
@@ -298,7 +326,7 @@ def alfa_kartta(cam, frame, gran, handle=None):
     a = np.clip((np.clip(a, 0.0, 1.0) - VARJO_ALARAJA) / (1.0 - 2.0 * VARJO_ALARAJA), 0.0, 1.0)
     hsv_v = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)[..., 2]
     near = cv2.dilate(gran, np.ones((5, 5), np.uint8)) > 0
-    return np.where(near & (hsv_v > 60), a, 0.0).astype(np.float32)
+    return np.where(near & (hsv_v > kivi_asetus(cam, "alfa_vmin", ALFA_VMIN)), a, 0.0).astype(np.float32)
 
 
 def _ylinaytteista(h, ikkuna):
@@ -349,7 +377,25 @@ PUNAINEN_H = (8, 170)     # punainen: H <= 8 tai H >= 170
 PUNAINEN_SMIN, PUNAINEN_VMIN, PUNAINEN_VMAX = 100, 55, 168   # kahva V ~75-156 (varjossa matalampi), punainen rengas V ~180 -> erottuvat kirkkaudella
 
 
-def kahva_maski(frame, vari="keltainen"):
+def punainen_rajat(cam=None):
+    """Punaisen kahvan (S min, V max) -valit: oletus (S >= 100, V <= 168: rengas on kirkkaampi) ja hallin lisavali "punainen_kirkas_smin" (Turku: lahella kameraa kahva on
+    kirkas, V ~200-235, mutta selvasti kylläisempi kuin rengas, S ~170-200 vs ~95; kaukana kahva on V ~160, S ~100, jolloin oletusvali loytaa sen)."""
+    v = [(PUNAINEN_SMIN, PUNAINEN_VMAX)]
+    s2 = kivi_asetus(cam, "punainen_kirkas_smin", None)
+    if s2 is not None:
+        v.append((int(s2), 255))
+    return v
+
+
+def punainen_maski(hsv, cam=None):
+    m = None
+    for smin, vmax in punainen_rajat(cam):
+        a = cv2.inRange(hsv, (0, smin, PUNAINEN_VMIN), (PUNAINEN_H[0], 255, vmax)) | cv2.inRange(hsv, (PUNAINEN_H[1], smin, PUNAINEN_VMIN), (179, 255, vmax))
+        m = a if m is None else (m | a)
+    return m
+
+
+def kahva_maski(frame, vari="keltainen", cam=None):
     """Kahvan varin maski (uint8 0/1): yksi varimuunnos ja cv2.inRange (kynnykset kuten ennen: keltainen b* - 128 >= 16 ja a* - 128 <= 10, punainen H <= 8 tai >= 170, S, V)."""
     if vari == "keltainen":
         # Lab: muovi on keltainen myos vaalealla/varjoisella reunalla (b* >= 16) mutta ei punertava (iho a* > 10): tayttaa
@@ -357,7 +403,7 @@ def kahva_maski(frame, vari="keltainen"):
         m = cv2.inRange(cv2.cvtColor(frame, cv2.COLOR_BGR2LAB), (0, 0, 128 + 16), (255, 128 + 10, 255))
     else:
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-        m = cv2.inRange(hsv, (0, PUNAINEN_SMIN, PUNAINEN_VMIN), (PUNAINEN_H[0], 255, PUNAINEN_VMAX)) | cv2.inRange(hsv, (PUNAINEN_H[1], PUNAINEN_SMIN, PUNAINEN_VMIN), (179, 255, PUNAINEN_VMAX))
+        m = punainen_maski(hsv, cam)
     return cv2.threshold(m, 0, 1, cv2.THRESH_BINARY)[1]
 
 
@@ -416,7 +462,7 @@ def kaaripisteet(cam, frame, uv0, vari="keltainen"):
     Kahvan etureuna = muovilevyn ellipsin reuna LEVEIMMASTA KOHDASTA (ylin ja alin karki) KOHTI KAMERAA: kahvamaskin komponentin
     ulkoreunan pisteet, joiden u >= karkien keski-u (koko pystyalue mukana, myos kaaren paat; vasen puoli, varsi ja sormet jaavat pois).
     Alareuna: graniitin alfa 0,5 -rajan oikeanpuoleisin piste riveittain, keskimmaiset 60 % riveista."""
-    m = cv2.morphologyEx(kahva_maski(frame, vari), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    m = cv2.morphologyEx(kahva_maski(frame, vari, cam), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
     n, lab, st, cen = cv2.connectedComponentsWithStats(m)
     k = min((i for i in range(1, n) if st[i, 4] >= 30), key=lambda i: np.hypot(cen[i][0] - uv0[0], cen[i][1] - uv0[1]))
     comp = (lab == k).astype(np.uint8)

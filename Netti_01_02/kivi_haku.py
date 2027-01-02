@@ -56,6 +56,7 @@ class GraniittiHaku:
         self._dd = np.sum(dvec * dvec, axis=2)
         jaa, vari = kt.tausta_maskit(cam)
         # taustan puolesta luotettavat pikselit, joilla graniitti erottuu taustasta (|g - b|^2 > 2500, kuten alfa_kartta) ja jotka ovat kaistalla
+        self._l_min = kv.kivi_asetus(cam, "l_tumma", L_MIN)
         self._kelpaa = np.ascontiguousarray((jaa | vari)[sl]) & (self._dd > 2500.0) & (np.ascontiguousarray(cam.lane[sl]) > 0)
         self._odotus = {}
 
@@ -91,7 +92,7 @@ class GraniittiHaku:
         res = e - np.clip(a, 0.0, 1.0)[:, None] * dv
         dev = np.sqrt(np.sum(res * res, axis=1))
         L = cv2.cvtColor(roi, cv2.COLOR_BGR2LAB)[..., 0][idx].astype(np.float32) * (100.0 / 255.0)
-        G[idx] = (a > ALFA_RAJA) & (dev < DEV_MAX) & (L >= L_MIN)
+        G[idx] = (a > ALFA_RAJA) & (dev < DEV_MAX) & (L >= self._l_min)
         return G
 
     def blobit(self, roi):

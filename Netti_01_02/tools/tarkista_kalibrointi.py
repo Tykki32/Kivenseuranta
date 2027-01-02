@@ -11,6 +11,7 @@ Menetelma: videon mediaanikuva (n ruutua tasaisesti videon yli; ihmiset ja kivet
 (kameran_heilunta.valitse_ikkunat) -> ikkunakohtainen siirtyma vaihekorrelaatiolla. Tulostaa mediaanisiirtyman ja ikkunoiden suurimman siirtyman; paluuarvo 0 = sopii (kaikkien ikkunoiden siirtyma
 alle --raja px), 1 = ei sovi."""
 import argparse
+import json
 import os
 import sys
 
@@ -35,11 +36,25 @@ def moodikuva_puoliskoksi(kansio, puoli):
     return cv2.cvtColor(cv2.rotate(kuva, cv2.ROTATE_90_CLOCKWISE), cv2.COLOR_BGR2GRAY).astype(np.float32)
 
 
+def kansion_puolet(kansio):
+    """Kansion kalibroinnin rajaukset {puoli: (x, y, w, h)} (kalibrointi_<puoli>.json rajaus_xywh; puuttuvat: oletus)."""
+    out = {}
+    for p in ("vasen", "oikea"):
+        try:
+            with open(os.path.join(kansio, f"kalibrointi_{p}.json")) as f:
+                out[p] = tuple(int(v) for v in json.load(f)["rajaus_xywh"])
+        except (OSError, ValueError, KeyError, TypeError):
+            out[p] = tuple(kn.OLETUS_PUOLET[p])
+    return out
+
+
 def siirtymat(video, kansio, n=24, alku_s=30.0, ref_video=None):
     """{puoli: dict(dx, dy, vaste, ikkunat=[(x, y, dx, dy, vaste)])} videon mediaanikuvan siirtymasta kansion moodikuvaan nahden (+dx: videon sisalto oikealle, +dy: alas).
-    ref_video: valmiiksi lasketut videon mediaanikuvat (kameran_heilunta.referenssi), kun useaa kansiota verrataan samaan videoon."""
-    if ref_video is None:
-        ref_video = kh.referenssi(video, n=n, alku_s=alku_s)
+    ref_video: valmiiksi lasketut videon mediaanikuvat (kameran_heilunta.referenssi), kun useaa kansiota verrataan samaan videoon; jos ne on rajattu toisin kuin kansion kalibrointi
+    (toinen asettelu, esim. Turku), videon mediaanikuvat lasketaan kansion rajauksella."""
+    puolet = kansion_puolet(kansio)
+    if ref_video is None or any(ref_video.get(p) is not None and ref_video[p].shape != (puolet[p][3], puolet[p][2]) for p in puolet):
+        ref_video = kh.referenssi(video, n=n, alku_s=alku_s, puolet=puolet)
     hann = cv2.createHanningWindow((kh.IKKUNA, kh.IKKUNA), cv2.CV_32F)
     out = {}
     for puoli in ("vasen", "oikea"):

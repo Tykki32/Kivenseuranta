@@ -13,6 +13,8 @@ Heiton tunnistus (Heittopaa): IDLE -> ARMED (kahva hack-alueella >= 0,5 s ja sii
 (ylittanyt Y = -100 cm nopeudella >= 1,2 m/s mitatuista paikoista ja liikkeen aikana vahintaan 8 kelvollista kivisovitusta: kantaminen, kavelija ja ihmisten
 varusteet eivat tayta) -> VALMIS (kivi poistuu kuva-alalta). Hylatty yritys (heittaja kasittelee kiveä) palaa ARMED-tilaan. Vahvistus tulee vasta noin 1-2 s
 lahdon jalkeen, mutta lahtohetki (f_alku) ajoitetaan taaksepain: 5 s:n viiveella tulostettava kuva ei ole vielakaan ehtinyt lahtohetkeen.
+Nopea tahti (treeni, Analyysi._nopea_tahti): vahvistetun heiton seurannan aikana saman paan hack-aluetta tutkii toinen Heittopaa (odottaja), joten seuraava kivi viritetaan ja
+sen lahto tunnistetaan edellisen viela kulkiessa. Molempia kivia seurataan yhta aikaa (edellinen kuvan reunaan asti); odottajasta tulee paan seuraaja, kun edellinen paattyy.
 
 Heiton jalkeen (Analyysi): lopullinen viivaestimaatti (laske_viivat), kierteen mittaus (netti_kierre: kuvaleikkeet kerataan seurannan aikana, sovitus taustaprosessissa), hog-viivan
 ylitys heittopaassa (Heitto.ylitys_f) ja kaukopaassa (Saapuminen: kahvan variblobit toisen puoliskon kuvassa) -> hog-hog-aika ja kierrosmaara (Analyysi._paivita_kierre), kivien
@@ -94,6 +96,10 @@ LEPO_S = 0.5                     # kivi hack-alueella vahintaan tama ennen kuin 
 LEPO_CM = 8.0                    # viritys: sentroidin vaihtelu alle tama
 LEPO_IKKUNA_S = 0.65             # viritys: vakaus tarkistetaan vain viimeisesta taman pituisesta ikkunasta (lista voi alkaa liikkeesta: kivi lasketaan hackiin, kantaminen)
 LEPO_SIIRTYMA_CM = 5.0           # ... ja kivi ei saa siirtya ikkunassa enempaa (lepaava kivi 1-2 cm, kannettava / laskettava kivi enemman)
+# Hallin kiviprofiili lepo_px (Turku): kaukana kamerasta oleva hack nakyy pituussuunnassa jyrkasti lyhentyneena (Turku 0,21 px/cm, Hyvinkaa 0,37), joten kahvan / rungon keskipisteen
+# muutaman pikselin heilunta (kasi peittaa osan kahvasta, pakkaus) on Y:ssa yli LEPO_CM:n eika paikallaan oleva kivi virittynyt (N6 20 s: kivi hackissa 5 s, heitto jai tunnistamatta).
+# Y-poikkeama skaalataan kertoimella min(1, px/cm * LEPO_CM / lepo_px): vakausraja on Y:ssa vahintaan lepo_px pikselia (X ennallaan). Vain viritykseen: lahdon tunnistus
+# (LIIKE_CM, lahtoruudun taaksepain ajoitus) skaalattuna tunnisti aidot lahdot 0,6-0,9 s myohassa (N6 25 min: lahdosta 15 cm:n rajaan 0,5 s, tavallisesti 1,1-1,4 s).
 LIIKE_CM = 6.0                   # lahto: kolmen viimeisen havainnon mediaani yli tama lepopaikasta (lepopaikka = vanhempien havaintojen mediaani)
 LEPO_N = 15                      # lepopaikan arvioon kaytetaan enintaan naita vanhempia havaintoja
 HUKKA_LEPO_S = 2.0               # kahva ja (todetun kiven) runko poissa levossa >= tama -> takaisin IDLE:en (heittajan kasi peittaa kahvan hetkeksi; liian lyhyt aika pudotti kiven kesken valmistelun)
@@ -129,6 +135,10 @@ B_LEIKE_MARG_LAAJA_PX = 52          # B:n leikkeen marginaali (px), kun sovitus 
 SOFT_KELV = 0.08                 # pehmea B (tiukka B ei kelpaa): kelvollisia vahintaan tama -> kelpaa seurantaan ja pisteisiin, ei estimaattiin
 PEITTO_MIN = 0.35                # B kelpaa vain jos graniittia (alfa) on rungon siluetin sisalla vahintaan tama (oikea kivi ~0,4-0,95, ei-kivi ~0-0,2)
 KIVI_B_LEPO = 2                  # ennen lahtoa hackissa on todettava kivi: vahintaan tama monta kelvollista B-sovitusta viimeisen 90 ruudun aikana
+LAHTO_TARKENNUS_CM = 15.0        # vahvistetun heiton lahto: viimeinen ruutu, jolla kivi oli enintaan taman verran lepopaikkaa (ensimmaisen sekunnin mediaani-Y) edempana ...
+LAHTO_TARKENNUS_S = 4.0          # ... jos se on yli taman alkuperaisen lahtoruudun jalkeen (heittaja liikutteli kivea hackissa ennen tyontoa; kahvan paikka hackissa heiluu +-20 cm;
+                                 # Hyvinkaalla taaksevienti ja tyonnon alku kestaa 2,0-3,6 s, Turussa 1,1-3,0 s, mutta Turun heitossa, jossa kivea liikuteltiin ensin, 6,7 s) ...
+LAHTO_TYONTO_S = 1.1             # ... lahto = tama aika ennen sita (tavallisessa heitossa lahdosta 15 cm:n rajaan 1,1-1,4 s)
 KIVI_B_VAHVISTUS = 8             # heiton vahvistus: kelvollisia B-sovituksia vahintaan tama monta liikkeen aikana
 VAHVISTUS_V_VARMA_CM_S = 150.0   # hitaampi kuin tama (120-150 cm/s) vahvistetaan vain, kun B-sovituksia on vahintaan KIVI_B_VAHVISTUS_HIDAS: kavelevan tuomarin kantama kivi (Ahrenberg, pelin lopussa: 135 cm/s, 32 B-sovitusta)
 KIVI_B_VAHVISTUS_HIDAS = 60      # ... ei ole heitto; oikeiden heittojen nopeus vahvistuksessa oli 159-348 cm/s (450 heittoa) ja hitaimmilla 74-189 B-sovitusta
@@ -158,6 +168,8 @@ ESTIMAATTI_VALI = 10             # viivaestimaatti paivitetaan kun vahintaan n u
 ESTIMAATTI_MIN_Y_CM = 330.0      # vasta kun rata yltaa tahan (muuten ei irroitusta)
 ESTIMAATTI = dict(min_jalkeen=70.0, Y_r_min=200.0, kohinakatto=(0.8, 0.15), esitieto=True)   # osittaisen aineiston asetukset (liuku_irroitus.analysoi); esitieto: vapaan lennon fysiikka (hidastuvuus, kaarevuus) pehmeana esitietona
 KOPIO_KYNNYS = 15.0              # kopioruutu: harmaasavyero (suurin 0,1 % pikseleista) alle taman (aja_kivi.KOPIO_KYNNYS)
+KOPIO_PYSAHDYS_S = 1.0          # vahvistamaton liike (LIIKKUU, heitto "liikkuu") ja yhtajaksoisia kopioruutuja vahintaan tama: koko kuva on paikallaan, joten kivi ei liiku -> hylkays
+                                 # ja takaisin viritykseen (heittoasennon pieni liike ei jaa lahdoksi: lahto ajoitettiin MD-pelissa 6 s ennen liukua, kun kopioruutuja ei kasitelty)
 KOPIO_KAISTOJA = 4               # kopioruututesti kay kuvan vaakakaistoissa ja lopettaa heti, kun ruutu todetaan erilliseksi (paatos on sama kuin koko kuvan vertailulla)
 
 # kierre, hog-viivat, numerointi
@@ -175,8 +187,14 @@ HOG_HARHA_CM = ((590, +0.00), (600, +0.08), (610, +0.32), (620, +0.71), (630, +0
                                  # joten se korjataan ennen irroituksen tunnistusta (valmistele_rata). Taulukon laskee tools/kalibroi_paikkavirhe.py radat.pkl:sta (aja uudelleen, jos kalibrointi tai kivimalli muuttuu).
 HOG_IKKUNA_CM = 120.0            # hog-viivan kohdan paikallinen nopeus / suunta (laske_viivat: nopeus_hog1, suunta_hog1_deg): paikat taman matkan sisalla viivasta
 KIVIA_PAASSA = 8                 # numerointi alkaa alusta taman jalkeen (yhden joukkueen kivet / paa)
+NOPEA_TAHTI = True               # seuraavan kiven viritys ja lahto saman paan hackista jo edellisen heiton seurannan aikana (treeni: kivia nopeaan tahtiin; ennen raja ~10-13 s lahdosta)
 KAARTO_VARMA_1_CM = 4.0e-5       # vapaan lennon kaarevuus (1/cm), jonka yli kaarto ratkaisee kiertosuunnan jos kuvamittaus on epavarma
 KAARTO_VIHJE_1_CM = 2.5e-5       # ... ja jonka yli kaarto kertoo suunnan kun kuvamittausta ei ole
+KAARTO_RATA_Y_CM = 300.0         # kaukokaarto_rata: kaukopaan B-paikka enintaan taman verran T-viivasta (kaarto on ehtinyt kehittya) ...
+KAARTO_RATA_MIN_B = 3            # ... ja tallaisia B-paikkoja vahintaan tama maara
+KAARTO_TAHTAYS_CM = 60.0         # kierron_merkki_radasta: liukusuoran osuma kaukopaan T-viivalla vahintaan taman verran keskiviivasta -> kiertosuunta tahtayksesta
+KAARTO_KAUKO_CM = 60.0           # kaukopaan kaarto (lepopaikan sivuero irroitussuorasta, cm), jonka yli kaarto ratkaisee kiertosuunnan kuvamittauksesta riippumatta (hidas kierre: kahvan kulmamittaus voi
+                                 # antaa vaaran suunnan varmana, QF3 Rantamaki-Kauste heitot 28, 45, 60; Wickstrom-Nilhamn-Kuosmanen 38 / 38 heittoa samaan suuntaan kuin mittaus)
 KAUKO_PYS_HIDASTUVUUS = 0.10          # m/s2: pysahtymisajan arvio hog-ylityksesta, kun kaukopaan seuranta ei onnistunut (tyypillinen hidastuvuus hogilta pysahtymiseen)
 KIERRE_SIGMA_VARMA = 0.25         # kierrosmaara on 'varma', kun sen epavarmuus (netti_kierre.yhdista) on enintaan taman verran kierrosta eika mittaukset ole ristiriidassa
 # kaukopaan hog-viivan ylityksen haku (toisen puoliskon kuvasta)
@@ -265,6 +283,7 @@ def _leike_kamera(cam, x0, y0, w, h):
     c = types.SimpleNamespace(mode=cam.mode[sl], mode_hsv=cam.mode_hsv[sl], lane=cam.lane[sl])
     c._tausta = (jaa[sl], vari[sl])
     c.graniitti = kv.graniitti_vari(cam)
+    c.kivi = getattr(cam, "kivi", {})
     c.maskit = types.MethodType(kv.Kamera.maskit, c)
     return c
 
@@ -291,6 +310,7 @@ class Mittari:
     def __init__(self, kansio, puoli, runko=True):
         self.puoli = puoli
         self.cam = kv.Kamera(puoli, os.path.join(kansio, f"kalibrointi_{puoli}.json"), netti_tausta.kaytettava(kansio, puoli))
+        self.kahva_z = float(kv.kivi_asetus(self.cam, "kahva_z", KAHVA_Z))      # kahvan sentroidin korkeus (hallin kivet: Turun iso kahvakupu ~13 cm)
         self.kuvain = Kuvain(self.cam)
         self.runko = _lataa_runko(kansio, puoli) if runko else None
         self.ast = _lataa_kahva_asetukset(kansio, puoli)            # kahvan muovilevyn malli (kierteen mittaus)
@@ -310,8 +330,9 @@ class Mittari:
         """C++-sovitin (netti_fit.BFit): taustakuva, kaistamaski, jaa- ja varimaskit, kamera ja kiven profiili kerran muistiin."""
         jaa, vari = kt.tausta_maskit(self.cam)
         r_prof, z_prof = self.runko.profiili()
-        vakiot = dict(fg_kynnys=kv.FG_KYNNYS, g_vmin=kv.G_VMIN, g_vmax=kv.G_VMAX, g_smax=kv.G_SMAX, varjo=kv.VARJO_ALARAJA, graniitti=[float(x) for x in kv.graniitti_vari(self.cam)],
-                      chr_max=kt.CHR_MAX, l_tumma=kt.L_TUMMA, reika_max_ala=kt.REIKA_MAX_ALA, dev_max_vari=kt.DEV_MAX_VARI,
+        vakiot = dict(fg_kynnys=kv.FG_KYNNYS, g_vmin=kv.kivi_asetus(self.cam, "g_vmin", kv.G_VMIN), g_vmax=kv.G_VMAX, g_smax=kv.G_SMAX, g_kroma_max=kv.kivi_asetus(self.cam, "g_kroma_max", 0), varjo=kv.VARJO_ALARAJA,
+                      graniitti=[float(x) for x in kv.graniitti_vari(self.cam)], alfa_vmin=kv.kivi_asetus(self.cam, "alfa_vmin", kv.ALFA_VMIN),
+                      chr_max=kt.CHR_MAX, l_tumma=kv.kivi_asetus(self.cam, "l_tumma", kt.L_TUMMA), reika_max_ala=kt.REIKA_MAX_ALA, dev_max_vari=kt.DEV_MAX_VARI,
                       moni_kaista=kt.MONI_KAISTA, moni_s0=kt.MONI_S0, moni_ep_kelv=kt.MONI_EPAVARMA_KELV, moni_ep_peitto=kt.MONI_EPAVARMA_PEITTO, moni_peitto_min=kt.MONI_PEITTO_MIN,
                       moni_rms_max=kt.MONI_RMS_MAX, moni_kelv_min=kt.MONI_KELV_MIN, esi_sigma=kt.MONI_ESI_SIGMA_CM, esi_raja=kt.MONI_ESI_RAJA, esi_kappa=kt.MONI_ESI_KAPPA)
         return _netti_fit.BFit(np.ascontiguousarray(self.cam.mode), np.ascontiguousarray(self.cam.lane), np.ascontiguousarray(jaa.astype(np.uint8)),
@@ -323,21 +344,23 @@ class Mittari:
         return "C++ (netti_fit)" if self._cpp is not None else "Python (kivi_tarkka)"
 
     # ---- koordinaatit (oikaistu kuva) ----------------------------------------------------------------------------
-    def maa_oikaistuun(self, X, Y, z=KAHVA_Z):
+    def maa_oikaistuun(self, X, Y, z=None):
+        z = self.kahva_z if z is None else z
         X = np.atleast_1d(np.asarray(X, float))
         u, v = kivimalli.project_3d(self.cam.K, self.cam.R, self.cam.t, np.column_stack([X, np.atleast_1d(np.asarray(Y, float)), np.full(len(X), float(z))]))
         return u, v
 
-    def oikaistu_maahan(self, u, v, z=KAHVA_Z):
-        return kv.maan_paikka(self.cam, u, v, z=z)
+    def oikaistu_maahan(self, u, v, z=None):
+        return kv.maan_paikka(self.cam, u, v, z=self.kahva_z if z is None else z)
 
-    def skaala(self, X, Y, z=KAHVA_Z):
+    def skaala(self, X, Y, z=None):
         """Kuvamittakaava (px / cm) pisteessa (X, Y, z): sivusuunnassa ja pituussuunnassa (geometrinen keskiarvo)."""
         u, v = self.maa_oikaistuun([X, X + 5.0, X], [Y, Y, Y + 5.0], z)
         return float(np.sqrt(np.hypot(u[1] - u[0], v[1] - v[0]) * np.hypot(u[2] - u[0], v[2] - v[0])) / 5.0)
 
-    def alue_maasta(self, X0, Y0, marg_px, r_cm=15.0, korkeus=KAHVA_Z):
+    def alue_maasta(self, X0, Y0, marg_px, r_cm=15.0, korkeus=None):
         """Leikkeen rajat (x0, y0, x1, y1) kiven ymparille: kiven ala- ja ylaosan ympyrat + marginaali."""
+        korkeus = self.kahva_z if korkeus is None else korkeus
         th = np.linspace(0, 2 * np.pi, 12, endpoint=False)
         P = []
         for z in (0.0, korkeus + 4.0):
@@ -356,7 +379,7 @@ class Mittari:
             self._nakyva = (c.map1 >= 0) & (c.map1 <= c.w - 1) & (c.map2 >= 0) & (c.map2 <= c.h - 1)
         return self._nakyva
 
-    def kuvassa(self, X, Y, z=KAHVA_Z):
+    def kuvassa(self, X, Y, z=None):
         """Onko maapiste (X, Y) korkeudella z kuvassa: sen projektio oikaistussa kuvassa osuu pikseliin, jolla on kuvaa (nakyva_maski). Kuvan reuna riippuu kameran asennosta
         (kiven kahvan tasolla video 1: Y ~ 750 cm, video 2: ~ 755 cm, Matarmaa / Ahrenberg: ~ 920 cm), joten heittopaan seuranta ei lopu kiinteaan metrirajaan vaan tahan."""
         u, v = self.maa_oikaistuun(X, Y, z)
@@ -387,7 +410,7 @@ class Mittari:
             roi, x0, y0 = self.kuvain.leike(ruutu, *alue)
         if roi is None:
             return []
-        m = kv.kahva_maski(roi, vari)
+        m = kv.kahva_maski(roi, vari, self.cam)
         if taustaero:
             sl = (slice(y0, y0 + roi.shape[0]), slice(x0, x0 + roi.shape[1]))
             erot = np.max(np.abs(roi.astype(np.int16) - self.cam.mode[sl].astype(np.int16)), axis=2)
@@ -411,6 +434,10 @@ class Mittari:
     def valmistele(self, ruutu, X0, Y0, marg_px=36):
         """B:n leike alkuarvon ymparilta: (roi, x0, y0) tai None. Vain tama siirtyy tyoprosessille (ei koko ruutua)."""
         alue = self.alue_maasta(X0, Y0, marg_px, r_cm=self.runko.R_max + 12.0)
+        h, w = self.cam.mode.shape[:2]
+        if alue[2] - alue[0] > w or alue[3] - alue[1] > h:
+            # Kivi kameran tasossa tai sen takana (Turku N6, kaukopaan ennuste Y ~1910 cm, kamera Y 1760 cm): projektio hajoaa, leike olisi koko kuva ja C++-sovitus kaatui (segfault).
+            return None
         roi, x0, y0 = self.kuvain.leike(ruutu, *alue)
         return None if roi is None else (roi, x0, y0)
 
@@ -570,9 +597,10 @@ def kierto_laske(m, args):
     None). Palauttaa mittauksen dictin (tai dict(virhe=...))."""
     puoli, vari, havainnot, t_irr = args[:4]
     try:
+        muoto = kv.kivi_asetus(m.cam, "kahva_palkki", None)   # hallin kiviprofiilin kahvamalli (Turku: kannen yli ulottuva kahva) molemmissa paissa, muuten oletukset
         if len(args) <= 4:                                     # heittopaa: robusti posteriori kaikista ruuduista irroituksesta kuvan reunaan (netti_kierre.arvioi_posteriori)
-            return nk.arvioi_posteriori(m.cam, m.ast, vari, havainnot, t_irr)                  # heittopaan palkkimalli: netti_kierre.PALKKI_MUOTO_LAHI (kierto_muoto_*.json on vain kaukopaalle)
-        return nk.arvioi_posteriori_kauko(m.cam, m.ast, vari, havainnot, t_irr, m.kierto_muoto.get(vari), omega_ennakko=args[4])        # kaukopaa: kuten heittopaa, ruudukko tihea, heikko ennakko heittopaasta
+            return nk.arvioi_posteriori(m.cam, m.ast, vari, havainnot, t_irr, muoto)          # heittopaan palkkimalli: netti_kierre.PALKKI_MUOTO_LAHI (kierto_muoto_*.json on vain kaukopaalle)
+        return nk.arvioi_posteriori_kauko(m.cam, m.ast, vari, havainnot, t_irr, muoto or m.kierto_muoto.get(vari), omega_ennakko=args[4])        # kaukopaa: kuten heittopaa, ruudukko tihea, heikko ennakko heittopaasta
     except Exception as e:
         return dict(virhe=repr(e))
 
@@ -697,6 +725,11 @@ def korjaa_hog_harha(Y):
     return Y - np.interp(Y, ys, e, left=0.0, right=0.0)
 
 
+def kopioton(fps_lahde, fps_ulos):
+    """Virrassa ei kopioruutuja (Analyysi._paata_fps_lahde: erilliset ruudut tulevat ruutunopeudella): aikaperustana seinakello (aikaperusta.Aikajana(kello=True))."""
+    return float(fps_lahde) >= float(fps_ulos) - 0.5
+
+
 def valmistele_rata(f, X, Y, fps_lahde=25.0, fps_ulos=30.0, lisa_f=None, korjaa=True, tiedot=None):
     """Kelvollisten (ruutu, X, Y) -naytteiden esikasittely viivaestimaattia varten: jarjestys, aikaperusta (aikaperusta.Aikajana: lahdevirran kopioruudut pois, todellinen aika) ja (korjaa)
     B-sovituksen hog-viivan harhan korjaus (korjaa_hog_harha). Palauttaa (t, X, Y, t_lisa); t_lisa = lisa_f:n ruutujen ajat (kierteen mittauksen ruudut) tai None.
@@ -709,7 +742,7 @@ def valmistele_rata(f, X, Y, fps_lahde=25.0, fps_ulos=30.0, lisa_f=None, korjaa=
     f, X, Y = f[o], X[o], Y[o]
     with warnings.catch_warnings(), np.errstate(all="ignore"):
         warnings.simplefilter("ignore")
-        aj = aikap.Aikajana(f, Y)
+        aj = aikap.Aikajana(f, Y, kello=kopioton(fps_lahde, fps_ulos))
         if tiedot is not None:
             tiedot["R"] = float(aj.R)
         mk = np.array([int(fi) not in aj.kopio for fi in f])
@@ -1070,13 +1103,26 @@ class Heittopaa(_Seuranta):
         self.edellinen_loppu_f = -10 ** 9
         self.ei_ennen_f = -10 ** 9               # IDLE-haku tauolla tahan ruutuun asti (kivettomat kandidaatit)
         self._ennuste_luotettava = False         # viimeisin ennuste oli B-pohjainen (_ennuste_b)
+        self._kopio_f = set()                    # viimeaikaiset kopioruudut (IDLE / ARMED): lahdon tunnistus kayttaa vain yksilollisia ruutuja
         self._ala_ulkona = []                    # perakkaiset hyvaksytyt blobit, joiden ala oli ALA_VAIHTELU:n ulkopuolella (normitettu)
         P = np.array([(x, y, z) for x in HACK_X for y in HACK_Y for z in (0.0, 20.0)])
         u, v = kivimalli.project_3d(self.m.cam.K, self.m.cam.R, self.m.cam.t, P)
         self.hack_alue = (int(u.min()) - 6, int(v.min()) - 6, int(u.max()) + 6, int(v.max()) + 6)
         self.hack_skaala2 = float(self.m.skaala(0.5 * (HACK_X[0] + HACK_X[1]), 0.5 * (HACK_Y[0] + HACK_Y[1]))) ** 2          # px^2 / cm^2 hackin kohdalla
+        self._lepo_ky = 1.0                     # vakaustarkistuksen Y-kerroin (hallin kiviprofiili lepo_px; 1 = Y ja X samoin cm:ina)
+        lepo_px = kv.kivi_asetus(self.m.cam, "lepo_px", None)
+        if lepo_px:
+            Xh, Yh = 0.5 * (HACK_X[0] + HACK_X[1]), 0.5 * (HACK_Y[0] + HACK_Y[1])
+            u0, v0 = self.m.maa_oikaistuun([Xh], [Yh], self.m.kahva_z)
+            u1, v1 = self.m.maa_oikaistuun([Xh], [Yh + 10.0], self.m.kahva_z)
+            px_cm = float(np.hypot(u1[0] - u0[0], v1[0] - v0[0])) / 10.0
+            self._lepo_ky = min(1.0, px_cm * LEPO_CM / float(lepo_px))
 
     # ---- apurit --------------------------------------------------------------------------------------------------
+    def _lepo_d(self, dX, dY):
+        """Lepovakauden etaisyys (cm): Y-poikkeama kertoimella _lepo_ky (hallin kiviprofiili lepo_px)."""
+        return float(np.hypot(dX, dY * self._lepo_ky))
+
     @staticmethod
     def _hack_sisalla(X, Y):
         return HACK_X[0] <= X <= HACK_X[1] and HACK_Y[0] <= Y <= HACK_Y[1]
@@ -1128,8 +1174,8 @@ class Heittopaa(_Seuranta):
             return None
         uudet = [(c["X"], c["Y"], c["ala"]) for c in haku.ehdokkaat(ruutu) if self._hack_sisalla(c["X"], c["Y"])]
         lista = self.kandidaatit_g
-        if uudet and lista and min(np.hypot(c[0] - lista[-1][1], c[1] - lista[-1][2]) for c in uudet) <= LEPO_CM:
-            c = min(uudet, key=lambda q: np.hypot(q[0] - lista[-1][1], q[1] - lista[-1][2]))
+        if uudet and lista and min(self._lepo_d(c[0] - lista[-1][1], c[1] - lista[-1][2]) for c in uudet) <= LEPO_CM:
+            c = min(uudet, key=lambda q: self._lepo_d(q[0] - lista[-1][1], q[1] - lista[-1][2]))
             lista.append((f, c[0], c[1], c[2]))
         elif uudet:
             c = max(uudet, key=lambda q: q[2])
@@ -1144,7 +1190,7 @@ class Heittopaa(_Seuranta):
             return None
         X = float(np.median([c[1] for c in ikk]))
         Y = float(np.median([c[2] for c in ikk]))
-        if not (max(np.hypot(c[1] - X, c[2] - Y) for c in ikk) <= LEPO_CM and np.hypot(ikk[-1][1] - ikk[0][1], ikk[-1][2] - ikk[0][2]) <= LEPO_SIIRTYMA_CM):
+        if not (max(self._lepo_d(c[1] - X, c[2] - Y) for c in ikk) <= LEPO_CM and self._lepo_d(ikk[-1][1] - ikk[0][1], ikk[-1][2] - ikk[0][2]) <= LEPO_SIIRTYMA_CM):
             return None
         keski = self._runko_b(f, ruutu, X, Y)
         if keski is None:
@@ -1207,8 +1253,8 @@ class Heittopaa(_Seuranta):
             lista = self.kandidaatit.setdefault(vari, [])
             uusi = loytyi.get(vari, [])
             # jatka kandidaattia jos sama paikka (<= LEPO_CM) kuin viimeisin, muuten aloita alusta
-            if uusi and lista and min(np.hypot(c[1] - lista[-1][1], c[2] - lista[-1][2]) for c in uusi) <= LEPO_CM:
-                lista.append(min(uusi, key=lambda c: np.hypot(c[1] - lista[-1][1], c[2] - lista[-1][2])))
+            if uusi and lista and min(self._lepo_d(c[1] - lista[-1][1], c[2] - lista[-1][2]) for c in uusi) <= LEPO_CM:
+                lista.append(min(uusi, key=lambda c: self._lepo_d(c[1] - lista[-1][1], c[2] - lista[-1][2])))
             elif uusi:
                 self.kandidaatit[vari] = [max(uusi, key=lambda c: c[5])]
             else:
@@ -1223,7 +1269,7 @@ class Heittopaa(_Seuranta):
             if (ikk[-1][0] - ikk[0][0]) / self.an.fps >= LEPO_S and len(ikk) >= 4:
                 X = float(np.median([c[1] for c in ikk]))
                 Y = float(np.median([c[2] for c in ikk]))
-                if (max(np.hypot(c[1] - X, c[2] - Y) for c in ikk) <= LEPO_CM and np.hypot(ikk[-1][1] - ikk[0][1], ikk[-1][2] - ikk[0][2]) <= LEPO_SIIRTYMA_CM
+                if (max(self._lepo_d(c[1] - X, c[2] - Y) for c in ikk) <= LEPO_CM and self._lepo_d(ikk[-1][1] - ikk[0][1], ikk[-1][2] - ikk[0][2]) <= LEPO_SIIRTYMA_CM
                         and self._kivi_kahvalla(f, ruutu, vari, X, Y)):
                     return vari, ikk, (X, Y)
         return None
@@ -1247,6 +1293,7 @@ class Heittopaa(_Seuranta):
         self.kandidaatit_g = []
         self.hukka = 0
         self.heitto = Heitto(self.an.uusi_tunnus(), self.puoli, vari, lista[0][0], XY)
+        self.heitto.kierre_radasta = bool(kv.kivi_asetus(self.m.cam, "kierre_radasta", False))     # hallin asetus (Turku): kiertosuunta radasta, ellei kuvamittaus ole varma (kierron_merkki)
         self.an.tapahtumat.append(("viritetty", self.heitto.tunnus, f, f"{self.puoli} {vari} ({XY[0]:.0f},{XY[1]:.0f})"))
 
     # ---- ARMED: kivi hack-alueella, odotetaan lahtoa --------------------------------------------------------------
@@ -1344,7 +1391,7 @@ class Heittopaa(_Seuranta):
         h.lepo = self._lepopaikka()
         X0, Y0 = h.lepo
         self.ala_norm = [q[5] / (s * s) for q in self.lepo[-8:]]
-        viim = self.lepo[-3:]
+        viim = [q for q in self.lepo if q[0] not in self._kopio_f][-3:] or self.lepo[-3:]     # lahto vain yksilollisista ruuduista: kopioruutu toistaa edellisen havainnon (yksi kahvan harhapaikka ei saa painoa)
         if np.hypot(np.median([q[1] for q in viim]) - X0, np.median([q[2] for q in viim]) - Y0) >= LIIKE_CM:
             if h.validoitu:                                     # kivi todettu viritetyn jakson aikana (ei vain viimeisen 3 s: kahva voi olla kaden alla, jolloin B ei onnistu hetkeen)
                 self._lahto(f)
@@ -1450,6 +1497,10 @@ class Heittopaa(_Seuranta):
             if viim and p[1] >= VAHVISTUS_Y_CM and v >= VAHVISTUS_V_CM_S and h.kivi_n(10 ** 6, f) >= KIVI_B_VAHVISTUS and (v >= VAHVISTUS_V_VARMA_CM_S or h.kivi_n(10 ** 6, f) >= KIVI_B_VAHVISTUS_HIDAS):
                 h.tila = "vahvistettu"
                 h.f_vahvistus = f
+                f_uusi = self._tarkenna_alku(h)
+                if f_uusi != h.f_alku:
+                    self.an.tapahtumat.append(("lahto_tarkennettu", h.tunnus, f, f"f_alku {h.f_alku} -> {f_uusi} ({(f_uusi - h.f_alku) / self.an.fps:+.1f} s)"))
+                    h.f_alku = f_uusi
                 self.an.tapahtumat.append(("vahvistettu", h.tunnus, f, f"v {v:.0f} cm/s Y {p[1]:.0f} kivi_B {h.kivi_n(10 ** 6, f)}"))
             elif (f - max(self.f_liike, self.f_nopea)) / self.an.fps > HYLKAYS_AIKA_S or self.hukka > HUKKA_LIIKE_RUUTUA or v > 600.0 or self._ei_etene(f):
                 h.tila = "hylatty"
@@ -1460,6 +1511,27 @@ class Heittopaa(_Seuranta):
             syy = self._loppu_syy(Xp, Yp)
             if syy:
                 self._valmis(f, syy)
+
+    def _tarkenna_alku(self, h):
+        """Vahvistetun heiton lahtoruutu: heittaja voi liikutella kivea hackissa sekunteja ennen tyontoa, jolloin lahto tunnistui jo ensimmaisesta liikahduksesta (Turku: lahto
+        6,7 s liian aikaisin; kahvan paikka hackissa heiluu +-20 cm). f_t = viimeinen ruutu, jolla kivi oli enintaan LAHTO_TARKENNUS_CM lepopaikasta (ensimmaisen sekunnin
+        mediaani-Y) eteenpain. Tavallisessa heitossa f_t on 1,1-3,6 s lahdon jalkeen (taaksevienti ja tyonnon alku); vain jos se on yli LAHTO_TARKENNUS_S, lahdoksi tulee
+        f_t - LAHTO_TYONTO_S (lahdon merkitys sailyy: liikkeen alku, ei 15 cm:n raja)."""
+        o = self._offset_b()
+        P = []
+        for n in h.naytteet:
+            if n.f >= h.f_alku:
+                q = self._konsol(n, o)
+                if q is not None:
+                    P.append((n.f, float(q[1])))
+        alku = [y for fr, y in P if fr - h.f_alku <= self.an.fps]
+        if len(P) < 5 or len(alku) < 3:
+            return h.f_alku
+        y_lepo = float(np.median(alku))
+        f_t = max(fr for fr, y in P if y <= y_lepo + LAHTO_TARKENNUS_CM)
+        if not kv.kivi_asetus(self.m.cam, "lahto_tarkennus", False) or (f_t - h.f_alku) / self.an.fps <= LAHTO_TARKENNUS_S:   # vain hallin asetuksella (Turku)
+            return h.f_alku
+        return max(h.f_alku, int(round(f_t - LAHTO_TYONTO_S * self.an.fps)))
 
     def _loppu_syy(self, Xp, Yp):
         """Vahvistetun heiton paattymisen syy tai None. "kuvan reuna": kiven ennustettu keskipiste (kahvan tasolla) on hog-viivan jalkeen poistunut kuvasta (Mittari.kuvassa); seuranta
@@ -1503,9 +1575,37 @@ class Heittopaa(_Seuranta):
         self._idle_alkuun()
         self.an.loppu(h)
 
+    def kopio_liikkeessa(self, f):
+        """Kopioruutu vahvistamattoman liikkeen aikana (Analyysi.syota): kopioruutujen jono (ruutu f ja viimeisin kasitelty ruutu KOPIO_PYSAHDYS_S:n paassa) tarkoittaa, etta
+        koko kuva on paikallaan, joten lahdoksi tulkittu liike oli heittoasennon pieni siirto: yritys hylataan ja kivi jatkaa viritettyna (oikea lahto ajoitetaan liu'un alkuun).
+        Muuten kopioruutu ohitetaan kuten ennenkin (kaksoisruutu ei saa tuottaa nopeusarviota)."""
+        h = self.heitto
+        if self.tila != "LIIKKUU" or h is None or h.tila != "liikkuu":
+            return
+        viim = max([m.f for m in h.naytteet[-60:]] or [self.f_liike])
+        if (f - viim) / self.an.fps >= KOPIO_PYSAHDYS_S:
+            h.tila = "hylatty"
+            self.an.hylatyt.append(h)
+            self.an.tapahtumat.append(("hylatty", h.tunnus, f, f"kopioruutuja {(f - viim) / self.an.fps:.1f} s (kuva paikallaan)"))
+            ns = [n for n in h.naytteet if n.A is not None]
+            if ns and self._hack_sisalla(*ns[-1].A):          # kivi viritetaan nykyiseen paikkaansa (lepopaikka = siirron jalkeinen paikka; vanha lepopaikka laukaisisi lahdon heti uudelleen)
+                n = ns[-1]
+                u, v = self.m.maa_oikaistuun(*n.A)
+                edelliset = [m for m in h.naytteet if f - m.f <= 90]
+                self._virita(f, self.vari, [(f, n.A[0], n.A[1], float(u[0]), float(v[0]), n.ala)], n.A)
+                self.heitto.naytteet = edelliset
+                self.heitto.validoitu = h.validoitu
+            else:
+                self._idle_alkuun()
+
     # ---- paasilmukka -----------------------------------------------------------------------------------------------
-    def kasittele(self, f, ruutu):
+    def kasittele(self, f, ruutu, kopio=False):
+        """Yksi ruutu. kopio: kopioruutu (Analyysi.syota syottaa niita vain IDLE- ja ARMED-tilaan): havainto on edellisen ruudun toisto."""
         self.n_ruutu += 1
+        if kopio:
+            self._kopio_f.add(f)
+            if len(self._kopio_f) > 400:
+                self._kopio_f = {g for g in self._kopio_f if g > f - 200}
         if self.tila == "IDLE":
             if f - self.edellinen_loppu_f > 2 * self.an.fps and f >= self.ei_ennen_f:
                 self._idle(f, ruutu)
@@ -1596,8 +1696,7 @@ class Saapuminen:
             m = cv2.inRange(lab, (0, 0, 128 + 16), (255, 128 + 10, 255))
         else:
             hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
-            m = cv2.inRange(hsv, (0, kv.PUNAINEN_SMIN, kv.PUNAINEN_VMIN), (kv.PUNAINEN_H[0], 255, kv.PUNAINEN_VMAX))
-            m |= cv2.inRange(hsv, (kv.PUNAINEN_H[1], kv.PUNAINEN_SMIN, kv.PUNAINEN_VMIN), (179, 255, kv.PUNAINEN_VMAX))
+            m = kv.punainen_maski(hsv, self.m.cam)
         ero = cv2.absdiff(roi, self.tausta)
         b, g, r = cv2.split(ero)
         ero = cv2.max(cv2.max(b, g), r)
@@ -2006,7 +2105,7 @@ class KaukoSeuranta(_Seuranta):
         vahva = np.array([n.kivi() for n, _ in rivit])
         peitossa = False
         poimittu = None
-        i_k = kiihtymiskohta(F, P, fps)
+        i_k = kiihtymiskohta(F, P, fps, K=int(kv.kivi_asetus(self.m.cam, "kauko_kiihtyy_k", 10)))     # hallin profiili (Turku): kaukainen pesa, paikkakohina +-8 cm -> pidempi nopeusikkuna
         if i_k is not None and i_k >= 8:                   # kohde vaihtui kesken radan: rata loppuu viimeiseen ehjaan paikkaan (kivi hidastui, ei kiihtynyt)
             poimittu = float(F[i_k])
             F, P, vahva = F[:i_k], P[:i_k], vahva[:i_k]
@@ -2040,13 +2139,14 @@ class KaukoSeuranta(_Seuranta):
             if v_b > 30.0 and Yb < 0.0 and (Yb - PELI_TAKA_Y_CM) / v_b <= 6.0:
                 f_ulos = float(F[jb[-1]]) + max(Yb - PELI_TAKA_Y_CM, 0.0) / v_b * fps
         # hog-ylitys B-radasta (tarkentaa A-arvion) ja nopeus hogilla
-        f_hog = v_hog = None
+        f_hog = v_hog = X_hog = None                       # X_hog: kiven sivupaikka X' hog-viivalla (suora X'(Y') -sovitus samoista paikoista kuin ylityshetki)
         hog_lahde = None
         m = vahva & (np.abs(P[:, 1] - HOG_KESKI_CM) <= 130.0)
         if m.sum() >= 5 and P[m, 1].min() < HOG_KESKI_CM < P[m, 1].max():
             c = np.polyfit(P[m, 1], F[m], 1)
             f_hog, hog_lahde = float(np.polyval(c, HOG_KESKI_CM)), "B-rata"
             v_hog = float(-fps / c[0]) if c[0] != 0 else None
+            X_hog = float(np.polyval(np.polyfit(P[m, 1], P[m, 0], 1), HOG_KESKI_CM))
         else:                                              # kivi tunnistettiin vasta hog-viivan jalkeen: ylitys ekstrapoloidaan radan alusta (<= KAUKO_EKSTRAP_CM)
             ia = np.nonzero(vahva)[0][:30]
             if len(ia) >= 8 and 0.0 < HOG_KESKI_CM - float(P[ia, 1].max()) <= KAUKO_EKSTRAP_CM:
@@ -2055,6 +2155,7 @@ class KaukoSeuranta(_Seuranta):
                 if c[0] < 0 and F[ia][0] - 1.5 * fps <= f_e <= F[ia][0]:
                     f_hog, hog_lahde = f_e, "ekstrapolointi"
                     v_hog = float(-fps / c[0])
+                    X_hog = float(np.polyval(np.polyfit(P[ia, 1], P[ia, 0], 1), HOG_KESKI_CM))
         if f_hog is not None:
             h.hog2_f = f_hog
             self.an._paivita_kierre(h)
@@ -2070,11 +2171,12 @@ class KaukoSeuranta(_Seuranta):
                 torm = dict(f=float(f1), v_ennen=float(v1), v_jalkeen=float(v2))
                 break
         try:                                               # aikaperusta (lahdevirran ruutuindeksi): todellinen aika paikoille
-            t_korj = [float(x) for x in aikap.Aikajana(F, P[:, 1], kopiot_ohitettu=True, R=(h.viivat or {}).get("lahdetaajuus")).aika(F)]
+            t_korj = [float(x) for x in aikap.Aikajana(F, P[:, 1], kopiot_ohitettu=True, R=(h.viivat or {}).get("lahdetaajuus"),
+                                                              kello=kopioton(self.an.fps_lahde, self.an.fps)).aika(F)]
         except Exception:
             t_korj = [float(x) / fps for x in F]
         f_viim_b = float(F[vahva][-1]) if vahva.any() else None
-        h.kauko = dict(tila=self.syy, peitossa=peitossa, f_alku=float(F[0]), f_loppu=float(F[-1]), f_pys=f_pys, X_pys=X_pys, Y_pys=Y_pys, f_hog2=f_hog, hog2_lahde=hog_lahde, v_hog_cm_s=v_hog, tormays=torm, f_viim_b=f_viim_b, kohde_vaihtui_f=poimittu, f_ulos=f_ulos,
+        h.kauko = dict(tila=self.syy, peitossa=peitossa, f_alku=float(F[0]), f_loppu=float(F[-1]), f_pys=f_pys, X_pys=X_pys, Y_pys=Y_pys, f_hog2=f_hog, hog2_lahde=hog_lahde, v_hog_cm_s=v_hog, X_hog2=X_hog, tormays=torm, f_viim_b=f_viim_b, kohde_vaihtui_f=poimittu, f_ulos=f_ulos,
                        pisteet=[(float(a), float(q[0]), float(q[1])) for a, q in zip(F, P)], t=t_korj, vahva=[bool(x) for x in vahva], n_b=int(vahva.sum()), n=len(F))
         self.an._paivita_kierre(h)                         # kierrokset irroituksesta pysahtymiseen (N_koko) tarvitsevat kaukopaan tuloksen: sama tulos riippumatta siita, kumpi (heittopaan kierto / kaukopaa) valmistui ensin
         self.an._kauko_kierto_aloita(h, kh, F, P[:, 1])
@@ -2112,10 +2214,72 @@ def hog_hog_aika_malli(v, a=HIDASTUVUUS_TYYPILLINEN):
     return float((np.sqrt(v1sq) - np.sqrt(d)) / a)
 
 
-def kierron_merkki(h):
-    """Kiertosuunta: +1 vastapaivaan, -1 myotapaivaan, 0 tuntematon. Kuvamittaus (omega; heittopaa ja kaukopaa), ellei se ole epavarma ja vapaan lennon kaarto (kaarevuus < 0: kaartaa
-    vasemmalle = vastapaivaan) ole selva; ilman kuvamittausta selva kaarto riittaa vihjeeksi. Kaksi varmaa mittausta samaan suuntaan ratkaisevat suunnan; kaksi varmaa mittausta eri suuntiin (heittopaa ja
-    kaukopaa ristiriidassa, esim. Video2 heitto 49: heittopaa myotapaivaan, kaukopaa vastapaivaan) jattavat suunnan tuntemattomaksi (0), ellei kaarto ole selva."""
+def hog_hog_mitattu(h, fps, T_malli=None):
+    """Kaukopaan hog-ylityksesta (h.hog2_f) mitattu hog-hog-aika (s), tai None: ylitysta ei (viela) ole, tai aika on epauskottava (enintaan 3 s tai yli kaksinkertainen ero
+    vakiohidastuvuuden malliin T_malli)."""
+    if getattr(h, "hog1_f", None) is None or getattr(h, "hog2_f", None) is None:
+        return None
+    T = (h.hog2_f - h.hog1_f) / fps
+    return float(T) if T > 3.0 and (T_malli is None or 0.5 * T_malli <= T <= 2.0 * T_malli) else None
+
+
+def kaukokaarto(h):
+    """Kaarto kaukopaassa: (kiertosuunta, sivuero_cm). sivuero = lepopaikan X - irroitussuoran X lepopaikan kohdalla (heittajan koordinaatisto, + = heittajan oikealle); myotapaivaan pyoriva
+    kivi kaartaa oikealle. Suunta (+1 vastapaivaan, -1 myotapaivaan) vain, kun kivi pysahtyi tormaamatta ja |sivuero| >= KAARTO_KAUKO_CM, muuten 0 (sivuero silti, jos se voitiin laskea)."""
+    v, k = getattr(h, "viivat", None), getattr(h, "kauko", None)
+    if v is None or k is None or "virhe" in k or k.get("tila") != "pysahtyi" or k.get("X_pys") is None or k.get("Y_pys") is None:
+        return 0, None
+    d = ETAISYYS_CM - float(k["Y_pys"])                    # lepopaikan etaisyys heittopaan T-viivasta (kaukopaan Y' on T-viivasta heittajaa kohti)
+    sivu = -float(k["X_pys"]) - (float(v["irr_X"]) + np.tan(np.radians(float(v["irr_suunta_deg"]))) * (d - float(v["irr_Y"])))
+    if k.get("tormays") or abs(sivu) < KAARTO_KAUKO_CM:
+        return 0, float(sivu)
+    return (-1 if sivu > 0 else 1), float(sivu)
+
+
+def kaukokaarto_rata(h):
+    """Kuten kaukokaarto, mutta myos tormanneelle tai hukatulle kivelle: sivuero kaukopaan radan B-paikasta, joka on pisimmalla (pienin Y') ennen tormaysta (vahintaan KAARTO_RATA_MIN_B
+    B-paikkaa alle KAARTO_RATA_Y_CM:n). Palauttaa (kiertosuunta, sivuero_cm) kuten kaukokaarto."""
+    v, k = getattr(h, "viivat", None), getattr(h, "kauko", None)
+    if v is None or k is None or "virhe" in k or not k.get("pisteet"):
+        return 0, None
+    f_raja = k["tormays"]["f"] if k.get("tormays") else float("inf")
+    P = [(f, X, Y) for (f, X, Y), vb in zip(k["pisteet"], k["vahva"]) if vb and f < f_raja and Y <= KAARTO_RATA_Y_CM]
+    if len(P) < KAARTO_RATA_MIN_B:
+        return 0, None
+    _, X, Y = min(P, key=lambda q: q[2])
+    d = ETAISYYS_CM - float(Y)
+    sivu = -float(X) - (float(v["irr_X"]) + np.tan(np.radians(float(v["irr_suunta_deg"]))) * (d - float(v["irr_Y"])))
+    if abs(sivu) < KAARTO_KAUKO_CM:
+        return 0, float(sivu)
+    return (-1 if sivu > 0 else 1), float(sivu)
+
+
+def kierron_merkki_radasta(h, kauko_kaarto=True):
+    """Kiertosuunta radasta (hallin asetus "kierre_radasta"; kierron_merkki kayttaa tata, kun kahvan kuvamittaus ei ole varma: Turun kahvamittaus on Hyvinkaata kohinaisempi).
+    1) kaukopaan kaarto (kaukokaarto_rata: myos ennen tormaysta / hukkaa), 2) tahtays: liukusuoran osuma kaukopaan T-viivalla |X| >= KAARTO_TAHTAYS_CM (kivi tahdataan kaarron vastaiselle
+    puolelle: heittajan oikealle tahdatty kivi pyorii vastapaivaan; Hyvinkaan videoilla 74 / 74 varmaa kuvamittausta samaa mielta, myos nopeat heitot). 0, ellei kumpikaan ratkaise."""
+    if kauko_kaarto:
+        sk = kaukokaarto_rata(h)[0]
+        if sk:
+            return sk
+    v = h.viivat
+    if v is None:
+        return 0
+    XT_l = float(v["liuku_a"] + v["liuku_b"] * ETAISYYS_CM)
+    if abs(XT_l) >= KAARTO_TAHTAYS_CM:
+        return 1 if XT_l > 0 else -1
+    return 0
+
+
+def kierron_merkki(h, kauko_kaarto=True):
+    """Kiertosuunta: +1 vastapaivaan, -1 myotapaivaan, 0 tuntematon. Selva kaukopaan kaarto (kaukokaarto: kivi pysahtyi tormaamatta, sivuero irroitussuorasta >= KAARTO_KAUKO_CM) ratkaisee
+    suunnan aina (kauko_kaarto=False: vain kuvamittaus ja vapaan lennon kaarto, eli suunta ilman tata). Muuten kuvamittaus (omega; heittopaa ja kaukopaa), ellei se ole epavarma ja vapaan lennon kaarto
+    (kaarevuus < 0: kaartaa vasemmalle = vastapaivaan) ole selva; ilman kuvamittausta selva kaarto riittaa vihjeeksi. Kaksi varmaa mittausta samaan suuntaan ratkaisevat suunnan; kaksi varmaa mittausta eri
+    suuntiin (heittopaa ja kaukopaa ristiriidassa, esim. Video2 heitto 49: heittopaa myotapaivaan, kaukopaa vastapaivaan) jattavat suunnan tuntemattomaksi (0), ellei kaarto ole selva."""
+    if kauko_kaarto:
+        sk = kaukokaarto(h)[0]
+        if sk:
+            return sk
     v = h.viivat
     c = v.get("kaarevuus_1_cm") if v else None
     mitat = [(bool(k.get("varma")), 1 if k["omega_deg_s"] > 0 else -1) for k in (h.kierto, h.kauko_kierto) if k is not None and "virhe" not in k]
@@ -2123,21 +2287,29 @@ def kierron_merkki(h):
         varmat = [s_ for vm, s_ in mitat if vm]
         if varmat and len(set(varmat)) == 1:
             return varmat[0]
+        sr = kierron_merkki_radasta(h, kauko_kaarto) if getattr(h, "kierre_radasta", False) else 0
+        if sr:                                             # hallin profiili (Turku): ei varmaa kuvamittausta -> suunta radasta (kaukopaan kaarto ennen tormaysta tai tahtays)
+            return sr
         s_ = 0 if varmat else mitat[0][1]                  # varmoja mittauksia on tassa vain eri suuntiin (ristiriita): suunta tuntematon; muuten ensimmainen (epavarma) mittaus
         if c is not None and abs(c) >= KAARTO_VARMA_1_CM:
             s_ = 1 if c < 0 else -1
         return s_
+    sr = kierron_merkki_radasta(h, kauko_kaarto) if getattr(h, "kierre_radasta", False) else 0
+    if sr:
+        return sr
     if c is not None and abs(c) >= KAARTO_VIHJE_1_CM:
         return 1 if c < 0 else -1
     return 0
 
 
-def heiton_suureet(h):
+def heiton_suureet(h, fps=None):
     """Paneelin ja kirjauksen suureet heitolle (Heitto): None, jos viivaestimaattia ei ole. liuku / heitto = suorien osumat kaukopaan T-viivalla (cm keskiviivasta, + =
     heittajan oikealle), irroitus = (heitto - liuku) * kierron merkki (vastapaivaan +1: etumerkki +, kun irroitus on kaarron vastaiseen suuntaan), kierre = kierrokset
     hog-hog-valilla (- = vastapaivaan), irr_hog_m = etaisyys irroituksesta hog-viivaan kiven etureunasta mitattuna. Kun heiton maalimerkki (h.merkki) tunnetaan: merkki_T_cm = merkin
     paikka T-viivalla ja liuku_merkista_cm / heitto_merkista_cm = (suoran osuma - merkki_T_cm) * kierron merkki, eli + = kierteesta ulospain (myotapaivaan pyoriva kivi kaartaa
-    oikealle: + = merkista vasemmalle; vastapaivaan: + = oikealle); None, ellei merkkia tai kierron suuntaa tunneta."""
+    oikealle: + = merkista vasemmalle; vastapaivaan: + = oikealle); None, ellei merkkia tai kierron suuntaa tunneta. hh_s = hog-hog-aika: kaukopaan hog-ylityksesta mitattu
+    (hh_mitattu; heti ylityksen jalkeen, kun fps annetaan, muuten kierteen laskennasta), muuten arvio heittopaan nopeudesta vakiohidastuvuudella (hog_hog_aika_malli; Turku 21 heittoa:
+    virhe mediaani -0,01 s, 1,48 MAD 0,30 s); None, jos kivi ei yllä."""
     v = h.viivat
     if v is None:
         return None
@@ -2145,17 +2317,23 @@ def heiton_suureet(h):
     XT_l = v["liuku_a"] + v["liuku_b"] * L
     XT_i = v["irr_X"] + np.tan(np.radians(v["irr_suunta_deg"])) * (L - v["irr_Y"])
     s = kierron_merkki(h)
+    kaarrosta = bool(s != 0 and kaukokaarto(h)[0] == s and kierron_merkki(h, kauko_kaarto=False) != s)   # kaukopaan kaarto kaansi (tai ratkaisi) kuvamittauksen suunnan
     kierre = kierre_koko = None
     if h.kierre is not None and s != 0:
         kierre = -s * abs(h.kierre["N"])
         if h.kierre.get("N_koko") is not None:
             kierre_koko = -s * abs(h.kierre["N_koko"])
     T_m = h.merkki.get("T_cm") if isinstance(h.merkki, dict) else None                 # maalimerkin paikka kaukopaan T-viivalla (cm keskiviivasta, + = heittajan oikealle)
+    hh_malli = hog_hog_aika_malli(v)
+    hh = hog_hog_mitattu(h, fps, hh_malli) if fps else None
+    if hh is None and h.kierre is not None and h.kierre["lahde"] == "mitattu":
+        hh = float(h.kierre["T"])
     return dict(liuku_cm=float(XT_l), heitto_cm=float(XT_i), merkki=s, irroitus_cm=(float(XT_i - XT_l) * s if s else None), kierre=kierre,
                 merkki_T_cm=(float(T_m) if T_m is not None else None), merkki_reunalla=bool(isinstance(h.merkki, dict) and h.merkki.get("reunalla")),
                 merkki_ehdokkaita=(h.merkki.get("ehdokkaita") if isinstance(h.merkki, dict) else None),                          # None: merkkia ei haeta; 0: ei loytynyt
                 liuku_merkista_cm=(float(XT_l - T_m) * s if T_m is not None and s else None), heitto_merkista_cm=(float(XT_i - T_m) * s if T_m is not None and s else None),
-                kierre_mitattu=bool(h.kierre is not None and h.kierre["lahde"] == "mitattu"), T_hh=(h.kierre["T"] if h.kierre else None),
+                suunta_kaarrosta=kaarrosta, kierre_mitattu=bool(h.kierre is not None and h.kierre["lahde"] == "mitattu"), T_hh=(h.kierre["T"] if h.kierre else None),
+                hh_s=(hh if hh is not None else hh_malli), hh_mitattu=hh is not None,                                                       # paneelin hog-hog-aika: mitattu, muuten arvio nopeudesta
                 irr_hog_m=float((HOG_SISA_CM - (v["irr_Y"] + KIVI_R_CM)) / 100.0), v_ennen=float(v["nopeus_ennen"]), v_jalkeen=float(v["nopeus_jalkeen"]),
                 hidastuvuus=float(v["vapaa_hidastuvuus"]), vapaa_matka_cm=float(v["vapaa_matka_cm"]), virhe_cm=float((L - v["irr_Y"]) * np.tan(np.radians(v["irr_virhe_deg"]))), vakaa=bool(v.get("vakaa")),
                 omega_deg_s=(h.kierto["omega_deg_s"] if h.kierto is not None and "virhe" not in h.kierto else None),
@@ -2181,6 +2359,8 @@ def kierto_prosesseja():
 class Analyysi:
     """Syota ruudut yksi kerrallaan (syota); vahvistetut heitot (pisteet, viivat) luetaan heitot-listasta (piirtaja). synkroninen = True: B-tyot ja estimaatit
     odotetaan (sim-ajo: tulos ei riipu ajoituksesta); False: ne kulkevat taustalla (oikea reaaliaika). kierre = False: kierteen ja hog-hog-ajan mittaus pois."""
+
+    aloitus_f = None                                 # (luokkatasolla: osittain alustetut testikorvikkeet) selaimen Aloitus-napin ruutu, ks. aloita
 
     def __init__(self, kansio="tulokset", fps=30.0, saikeet=3, tarkka=True, synkroninen=True, paat=("vasen", "oikea"), viive_b_ruutuja=6, fps_lahde=None, kierre=True):
         self.fps = float(fps)
@@ -2222,11 +2402,13 @@ class Analyysi:
         self.merkit = None if os.environ.get("NETTI_EI_MERKKIA") else merkki.MerkkiSeuranta({p: self.M[p] for p in paat}, self.fps, pool=self.merkki_pool, tyo=tyo_merkki)       # maalimerkin (kaukopaan harjanpaa) moniruutuhaku
         self._merkki_odottavat = []                  # [(viimeistelyruutu, heitto)]: maalimerkki viimeistellaan, kun konsensusikkunan loppu (merkki.KONSENSUS_LOPPU_S) on tullut
         self.paat = {p: Heittopaa(self, p) for p in paat}
+        self.odottajat = {}                          # puoli -> Heittopaa: seuraavan kiven haku hackista vahvistetun heiton seurannan aikana (_nopea_tahti)
         self.heitot = []                             # vahvistetut heitot (piirtajalle)
         self.valmiit, self.hylatyt = [], []
         self._tunnus = 0
         self._numerot = {}                           # (puoli, vari) -> viimeisin kiven numero
         self._viim_puoli = None
+        self.aloitus_f = None                        # selaimen Aloitus-nappi (aloita): tata ennen lahteneet heitot unohdetaan (kello, kuva, numerointi, CSV)
         self._kopio_kaista = None                    # edellisen ruudun kopiotestin kaista (viite; ruutuja ei muokata syotön jalkeen) ...
         self._kopio_harmaat = [None] * KOPIO_KAISTOJA        # ... ja sen kaistojen harmaasavyt, kun ne on jo laskettu
         self._kopio_ensin = 0                        # kaista, jossa edellisen ruudun ero todettiin: tutkitaan ensin
@@ -2252,8 +2434,8 @@ class Analyysi:
         return len(tehtavat)
 
     def _paata_fps_lahde(self):
-        """Erillisten ruutujen nimellistaajuus: jos kopioruutuja on alle 3 %, virta on kopioton ja erilliset ruudut tulevat ruutunopeudella; muuten (kuten tassa
-        videossa, 26 % kopioita) lahdevirta on 25 r/s."""
+        """Erillisten ruutujen nimellistaajuus: jos kopioruutuja on alle 3 %, virta on kopioton ja erilliset ruudut tulevat ruutunopeudella (aikaperustana
+        seinakello, kopioton()); muuten (kuten tassa videossa, 26 % kopioita) lahdevirta on 25 r/s."""
         self._fps_auto = False
         osuus = self.kopioita / max(self.yksilollisia + self.kopioita, 1)
         self.fps_lahde = self.fps if osuus < 0.03 else 25.0
@@ -2304,6 +2486,19 @@ class Analyysi:
     def uusi_tunnus(self):
         self._tunnus += 1
         return self._tunnus
+
+    def mukana(self, h):
+        """Heitto kuuluu peliin: lahtenyt Aloitus-napin hetkella tai sen jalkeen (aloita); ilman aloitusta kaikki heitot."""
+        return h.f_alku is not None and (self.aloitus_f is None or h.f_alku >= self.aloitus_f)
+
+    def aloita(self, f):
+        """Aloitus (selaimen nappi): kellot nollataan ja ruutua f ennen lahteneet heitot unohdetaan (kello, kuvan jaljet ja paneeli, kiven numerointi, CSV; seuranta itse jatkuu).
+        f on selaimessa nakyva ruutu: analyysi on kuvaa edella, joten f:n jalkeen jo vahvistetut heitot numeroidaan uudelleen alusta. Kutsutaan analyysisaikeesta. Palauttaa unohdettujen maaran."""
+        self.aloitus_f = int(f)
+        self._numerot, self._viim_puoli = {}, None
+        for h in sorted((x for x in self.heitot if self.mukana(x)), key=lambda x: x.f_alku):
+            self._numeroi(h)
+        return sum(1 for h in self.heitot if not self.mukana(h))
 
     def _numeroi(self, h):
         """Kiven numero vareittain per heittosuunta (oletus: kivet heitetaan numerojarjestyksessa); numerointi alkaa alusta, kun heittosuunta vaihtuu (uusi paa)
@@ -2609,7 +2804,7 @@ class Analyysi:
             self._lykatyt[h.tunnus] = (h, kh, F, Y)                # kaukopaan alias-ratkaisu kayttaa heittopaan mittausta ennakkona: odotetaan sen valmistumista (ei jumiteta analyysia), kuten sim-ajossa; myos silloin, kun lopullinen estimaatti (josta heittopaan kierto kaynnistyy) on viela kesken (kuormitettu kone)
             return
         try:
-            aj = aikap.Aikajana(F, Y, kopiot_ohitettu=True, R=(h.viivat or {}).get("lahdetaajuus"))
+            aj = aikap.Aikajana(F, Y, kopiot_ohitettu=True, R=(h.viivat or {}).get("lahdetaajuus"), kello=kopioton(self.fps_lahde, self.fps))
         except Exception:
             h.kauko_kierto_tila = "virhe"
             h.kauko_kierto = dict(virhe="aikaperusta epaonnistui")
@@ -2705,7 +2900,7 @@ class Analyysi:
         sovitusten mediaani ja hajonta (1,48 x MAD); kappa vain sovituksista, joissa kierre oli rajattu mittauksella. Huom: vakiot ovat tehollisia (harjaus pienentaa kitkaa ja kaarroa)."""
         ryhmat = {}
         for h in self.heitot:
-            if h.vakiot is not None and h.vakiot.get("ok") and h.kivi_nro is not None:
+            if h.vakiot is not None and h.vakiot.get("ok") and h.kivi_nro is not None and self.mukana(h):
                 ryhmat.setdefault((h.vari, h.kivi_nro), []).append(h)
         mad = lambda x: float(1.4826 * np.median(np.abs(x - np.median(x)))) if len(x) > 1 else None
         out = {}
@@ -2743,10 +2938,9 @@ class Analyysi:
         t1 = h.hog1_f / fps
         T_malli = hog_hog_aika_malli(v)
         T, lahde = None, None
-        if h.hog2_f is not None:
-            T_mit = (h.hog2_f - h.hog1_f) / fps
-            if T_mit > 3.0 and (T_malli is None or 0.5 * T_malli <= T_mit <= 2.0 * T_malli):
-                T, lahde = T_mit, "mitattu"
+        T_mit = hog_hog_mitattu(h, fps, T_malli)
+        if T_mit is not None:
+            T, lahde = T_mit, "mitattu"
         if T is None and T_malli is not None:
             T, lahde = T_malli, "malli"
         if T is None:
@@ -2851,7 +3045,7 @@ class Analyysi:
         out, yht = {}, {}
         paa = n_paassa = 0
         edell = None
-        for h in sorted((x for x in self.heitot if x.f_alku is not None), key=lambda x: x.f_alku):
+        for h in sorted((x for x in self.heitot if self.mukana(x)), key=lambda x: x.f_alku):
             uusi = edell is None or edell.puoli != h.puoli
             if uusi:
                 paa += 1
@@ -2880,7 +3074,7 @@ class Analyysi:
         kello = edellisen heiton kivi on pysahtynyt (pysahtyi_f <= f_out), seuraava heitetty kivi ei ole viela osunut T-viivaan (kello kay myos silloin, kun kivi on jo lahtenyt hackista) ja
         paa on kesken; kayvalle joukkueelle (edellisen heiton vastavari) lasketaan mukaan kulunut aika."""
         k = self.kello()
-        pysaytetyt = sorted((h for h in self.heitot if h.f_alku is not None and k[h.tunnus]["f_stop"] is not None and k[h.tunnus]["f_stop"] <= f_out), key=lambda x: x.f_alku)
+        pysaytetyt = sorted((h for h in self.heitot if self.mukana(h) and k[h.tunnus]["f_stop"] is not None and k[h.tunnus]["f_stop"] <= f_out), key=lambda x: x.f_alku)
         yht = {}
         for h in pysaytetyt:
             a = k[h.tunnus]["aika_s"]
@@ -2922,7 +3116,7 @@ class Analyysi:
 
     def paata_kesken(self):
         """Videon loppu kesken heiton: vahvistetut keskenerat heitot paatetaan (lopullinen estimaatti naista ruuduista)."""
-        for hp in self.paat.values():
+        for hp in list(self.paat.values()) + list(self.odottajat.values()):
             h = hp.heitto
             if h is not None and h.tila == "vahvistettu":
                 hp._valmis(self.viim_f if self.viim_f is not None else (h.f_loppu or 0))
@@ -2990,6 +3184,14 @@ class Analyysi:
         if kopio:
             self.kopioita += 1
             self.syotetty_f = f
+            # Lepaavan kiven viritys ja lahdon odotus (IDLE / ARMED) saavat kopioruudunkin: liikkumaton heittoasento on matalan bittinopeuden videossa (YouTube, MD-peli,
+            # 4 pelaajaa) kopioruutujen jono, jolloin vakauden ikkunaan (LEPO_IKKUNA_S) ei kertynyt havaintoja, kivi jai virittamatta ja heitto havisi (MD 2026-12-20, 1592 s)
+            for hp in list(self.paat.values()) + list(self.odottajat.values()):
+                if hp.tila in ("IDLE", "ARMED"):
+                    hp.kasittele(f, ruutu, kopio=True)
+                else:
+                    hp.kopio_liikkeessa(f)
+            self.aika["heittopaat"] += pc() - t1
             return
         self.yksilollisia += 1
         self.viim_f = self.syotetty_f = f
@@ -3003,6 +3205,8 @@ class Analyysi:
             if h is not None and h.tila == "vahvistettu" and h not in self.heitot:
                 self._numeroi(h)
                 self.heitot.append(h)
+        if NOPEA_TAHTI:
+            self._nopea_tahti(f, ruutu)
         t2 = pc()
         self.aika["heittopaat"] += t2 - t1
         for s in list(self.saapumiset):
@@ -3021,10 +3225,34 @@ class Analyysi:
         self.odota(f - self.viive_b if (self.synkroninen or self.toistettava) else None)
         t4 = pc()
         self.aika["odota (B, taustatyot)"] += t4 - t3
-        for hp in self.paat.values():
+        for hp in list(self.paat.values()) + list(self.odottajat.values()):
             if hp.heitto is not None and hp.heitto.tila == "vahvistettu":
                 self.paivita_viivat(hp.heitto, f)
         self.aika["viivaestimaatit"] += pc() - t4
+
+    def _nopea_tahti(self, f, ruutu):
+        """Seuraava kivi saman paan hackista edellisen heiton seurannan aikana (NOPEA_TAHTI). Kun paan heitto on vahvistettu, toinen Heittopaa (odottaja) tutkii hack-aluetta
+        (IDLE -> ARMED -> LIIKKUU kuten tavallisesti; liikkuva kivi on jo hack-alueen ulkopuolella). Molempia kivia seurataan yhta aikaa: uusi heitto vahvistuu Y -100 cm:ssa,
+        kun edellinen on jo yli 7 m:ssa, joten seurannat eivat sekoitu, ja edellisen rata saadaan kuvan reunaan asti. Kun edellinen paattyy (kuvan reuna, kivi hukassa), viritetty
+        tai liikkeella oleva odottaja jatkaa paan seuraajana ilman 2 s:n taukoa (seuraavalle kivelle tulee uusi odottaja); tyhja odottaja poistetaan (paa jatkaa kuten ennen)."""
+        for puoli, hp in list(self.paat.items()):
+            od = self.odottajat.get(puoli)
+            h = hp.heitto
+            seuraa = h is not None and hp.tila == "LIIKKUU" and h.tila == "vahvistettu"
+            if od is None:
+                if not seuraa:
+                    continue
+                od = self.odottajat[puoli] = Heittopaa(self, puoli)
+            od.kasittele(f, ruutu)
+            uh = od.heitto
+            if uh is not None and uh.tila == "vahvistettu" and uh not in self.heitot:
+                self._numeroi(uh)
+                self.heitot.append(uh)
+            if not seuraa:                                                    # edellinen heitto paattyi itse
+                del self.odottajat[puoli]
+                if od.tila != "IDLE":
+                    self.paat[puoli] = od
+                    self.tapahtumat.append(("nopea_tahti", uh.tunnus if uh is not None else None, f, f"{puoli}: seuraava kivi jo {od.tila}, kun edellinen heitto paattyi"))
 
     def ohita(self):
         """Ruutu nakyy tulosteessa mutta sita ei analysoida (analyysi myohassa): kopioruututesti ei saa verrata kahta eri ruutua."""

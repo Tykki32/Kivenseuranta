@@ -6,6 +6,7 @@
 Ei tarvitse videota, YouTubea eika verkkoa. Poistumiskoodi 1, jos jokin testi epaonnistuu."""
 import base64
 import collections
+import contextlib
 import csv
 import io
 import json
@@ -353,11 +354,9 @@ def testaa_silmukka():
             ajot.append(cmd)
             return 1                                                              # nopea epaonnistuminen: lahetys ei ole alkanut
 
-        np_.palvele(a, ps, ajuri_ei_saatavilla, 32.0, lambda: nyt)
-        tarkista("nopeat epaonnistumiset pidentavat odotusta (60, 120, 240, 480 s)", ps.nukkumiset == [60.0, 120.0, 240.0, 480.0], str(ps.nukkumiset))
-        ps = EsiPysaytys(pysayta_nukkumisella=8)
-        np_.palvele(a, ps, ajuri_ei_saatavilla, 32.0, lambda: nyt)
-        tarkista("odotus ei kasva yli 15 min", max(ps.nukkumiset) <= np_.ODOTUS_MAX_S, str(ps.nukkumiset))
+        with contextlib.redirect_stdout(io.StringIO()):
+            np_.palvele(a, ps, ajuri_ei_saatavilla, 32.0, lambda: nyt)
+        tarkista("lahde ei saatavilla (nopeat epaonnistumiset): yritetaan NETTI_ODOTUS_S (60 s) valein, odotus ei pitene", ps.nukkumiset == [60.0] * 4 and len(ajot) == 4, str(ps.nukkumiset))
 
         # kansioiden oikeudet: selkea virhe heti
         tiedosto_kansion_tilalla = kirjoita(os.path.join(t, "tiedosto"), "x")
@@ -416,8 +415,15 @@ def testaa_linkkilista():
         for i in range(1, np_.LINKKI_YRITYKSIA_MAX + 1):
             r = k.kirjaa("youtube_lista", "hnTTLqHr5x8", False, nyt, 60.0)
             odotukset.append(r["seuraava"] - nyt)
-            tarkista(f"epaonnistuminen {i}: " + ("rivi jaa pois" if i >= np_.LINKKI_YRITYKSIA_MAX else "yritetaan uudelleen"), k.valmis("youtube_lista", "hnTTLqHr5x8") == (i >= np_.LINKKI_YRITYKSIA_MAX))
-        tarkista("odotus pitenee 60, 120, 240, 480, 900 s ja pysyy 900 s:ssa", odotukset[:7] == [60.0, 120.0, 240.0, 480.0, 900.0, 900.0, 900.0] and max(odotukset) == np_.ODOTUS_MAX_S, str(odotukset))
+            tarkista(f"alkanut analyysi epaonnistui {i}: " + ("rivi jaa pois" if i >= np_.LINKKI_YRITYKSIA_MAX else "yritetaan uudelleen"), k.valmis("youtube_lista", "hnTTLqHr5x8") == (i >= np_.LINKKI_YRITYKSIA_MAX))
+        tarkista("odotus on aina NETTI_ODOTUS_S (60 s)", odotukset == [60.0] * np_.LINKKI_YRITYKSIA_MAX, str(odotukset))
+        for _ in range(2000):
+            r = k.kirjaa("youtube_lista", "https://youtu.be/zzzzzzzzzzz", False, nyt, 60.0, nopea=True)
+        tarkista("linkki ei saatavilla (nopea epaonnistuminen) 2000 kertaa: ei koskaan jaa pois, yrityksia ei lasketa, ei_saatavilla-laskuri kasvaa",
+                 not k.valmis("youtube_lista", "zzzzzzzzzzz") and r["yrityksia"] == 0 and r["ei_saatavilla"] == 2000 and r["seuraava"] - nyt == 60.0, str(r))
+        r = k.kirjaa("youtube_lista", "zzzzzzzzzzz", False, nyt, 60.0)
+        tarkista("ei saatavilla -> alkanut analyysi epaonnistui: lasketaan (1 / 10)", r["yrityksia"] == 1 and "ei_saatavilla" not in r and not k.valmis("youtube_lista", "zzzzzzzzzzz"))
+        tarkista("tiedoston nopea epaonnistuminen lasketaan silti (3 yrityksen raja)", k.kirjaa("tiedostot", os.path.join(t, "y.mp4"), False, nopea=True)["yrityksia"] == 1)
         k.kirjaa("youtube_lista", "abcdefghijk", False, nyt, 60.0)
         tarkista("odottaa(): ennen seuraavaa yritysta tosi, sen jalkeen epatosi", k.odottaa("youtube_lista", "abcdefghijk", nyt + 59) and not k.odottaa("youtube_lista", "abcdefghijk", nyt + 60))
         r = k.kirjaa("youtube_lista", "abcdefghijk", True, nyt + 61, 60.0)
@@ -487,9 +493,12 @@ def testaa_linkkilista():
             ajat.append(ek.t - 1_800_000_000.0)
             return 1                                                              # esim. lahetys ei ole viela alkanut
 
-        np_.palvele(a, EsiPysaytys(pysayta_nukkumisella=120, kello=ek), ajuri_vika, 32.0, ek)
-        tarkista(f"epaonnistuva linkki: {np_.LINKKI_YRITYKSIA_MAX} yritysta pidentyvin valein (0, 60, 180, 420, 900, 1800 ... s), sitten rivi jaa pois", ajat == [0, 60, 180, 420, 900, 1800, 2700, 3600, 4500, 5400], str(ajat))
-        tarkista("epaonnistunut linkki ei kuormita: muisti sailyy ja rivi on 'valmis' (ohitettu)", np_.Kasitellyt(a.kasitellyt_polku).valmis("youtube_lista", "hnTTLqHr5x8"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            np_.palvele(a, EsiPysaytys(pysayta_nukkumisella=300, kello=ek), ajuri_vika, 32.0, ek)
+        tarkista("linkki, joka ei ole saatavilla (ajastettu lahetys): yritetaan minuutin valein eika koskaan luovuta (300 yritysta, 5 h)",
+                 ajat == [60.0 * i for i in range(300)] and not np_.Kasitellyt(a.kasitellyt_polku).valmis("youtube_lista", "hnTTLqHr5x8"), str(ajat[:5]) + " ... " + str(ajat[-2:]))
+        tarkista("muisti: ei_saatavilla-laskuri, yrityksia 0", np_.Kasitellyt(a.kasitellyt_polku).data["lista:yt_hnTTLqHr5x8"]["ei_saatavilla"] == 300
+                 and np_.Kasitellyt(a.kasitellyt_polku).data["lista:yt_hnTTLqHr5x8"]["yrityksia"] == 0)
 
     with tempfile.TemporaryDirectory() as t:
         ek = EsiKello()
@@ -522,10 +531,76 @@ def testaa_odotuksen_ylivuoto():
         try:
             with contextlib.redirect_stdout(io.StringIO()):
                 rc = np_.palvele(a, ps, ajuri_ei_lahetysta, 32.0, ek)
-            tarkista("odotus pysyy rajoissa 1300 perakkaisen nopean epaonnistumisen jalkeen: ei ylivuotoa, odotus enintaan 15 min", rc == 0 and len(ps.nukkumiset) == 1300 and max(ps.nukkumiset) == np_.ODOTUS_MAX_S,
-                     f"{rc} {len(ps.nukkumiset)} {max(ps.nukkumiset)}")
+            tarkista("kiintea lahde, 1300 perakkaista nopeaa epaonnistumista: ei ylivuotoa, odotus aina 60 s (minuutin valein)", rc == 0 and len(ps.nukkumiset) == 1300 and set(ps.nukkumiset) == {60.0},
+                     f"{rc} {len(ps.nukkumiset)} {set(ps.nukkumiset)}")
         except OverflowError as e:
             tarkista("odotus pysyy rajoissa 1300 perakkaisen nopean epaonnistumisen jalkeen: ei ylivuotoa", False, str(e))
+
+
+def testaa_hiljainen_odotus():
+    print("valvonta: lahde, joka ei ole saatavilla: sama virhe lokiin kerran (sitten kerran tunnissa), lapsen tuloste putken kautta")
+    with tempfile.TemporaryDirectory() as t:
+        ek = EsiKello()
+        kirjoita(os.path.join(t, "youtube.txt"), "hnTTLqHr5x8\n")
+        a = np_.Asetukset(dict(NETTI_DATA=t, NETTI_ODOTUS_S="60"))
+        lokiin = []
+        tuloste = np_.LapsenTuloste(kirjoita=lokiin.append)
+        ajot = []
+
+        def ajuri(cmd, env=None, cwd=None):
+            n = len(ajot)
+            ajot.append(ek.t)
+            if n >= 200:
+                tuloste.rivi("analyysi kaynnissa\n")
+                return 0                                                             # lahetys alkoi
+            tuloste.rivi("[youtube] hnTTLqHr5x8: Downloading webpage\n")
+            if n < 150:
+                tuloste.rivi(f"ERROR: [youtube] hnTTLqHr5x8: This live event will begin in {300 - n} minutes.\n")
+            else:
+                tuloste.rivi("ERROR: [youtube] hnTTLqHr5x8: Video unavailable\n")       # virhe muuttuu: tulostetaan
+            tuloste.rivi("YouTube-virran haku epaonnistui\n")
+            return 1
+
+        loki = io.StringIO()
+        with contextlib.redirect_stdout(loki):
+            np_.palvele(a, EsiPysaytys(pysayta_nukkumisella=203, kello=ek), ajuri, 32.0, ek, tuloste=tuloste)
+        rivit = loki.getvalue().splitlines() + "".join(lokiin).splitlines()
+        lapsen = "".join(lokiin)
+        yhteenvedot = [r for r in rivit if "ei vielakaan saatavilla (" in r and "yritysta" in r]
+        tarkista("odotus: 200 yritysta minuutin valein, sitten lahetys alkaa ja analysoidaan", len(ajot) == 201 and np_.Kasitellyt(a.kasitellyt_polku).valmis("youtube_lista", "hnTTLqHr5x8"),
+                 str(len(ajot)))
+        tarkista("lapsen virhe lokiin kokonaan vain ensimmaisella kerralla ja kun virhe muuttuu (ei 200 kertaa)", lapsen.count("This live event will begin") == 1 and lapsen.count("Video unavailable") == 1
+                 and lapsen.count("Downloading webpage") == 2, f"{lapsen.count('This live event will begin')} {lapsen.count('Video unavailable')}")
+        tarkista("yhteenvetorivi kerran tunnissa (150 min: 60 ja 120 min), viimeisin virhe mukana", len(yhteenvedot) == 2 and "This live event will begin" in yhteenvedot[0]
+                 and "61 yritysta" in yhteenvedot[0], " | ".join(yhteenvedot))
+        tarkista("palvelimen omat rivit eivat toistu joka minuutti (kaynnistetaan / uusi yritys / ei uusia videoita)", sum("kaynnistetaan:" in r for r in rivit) == 1
+                 and not any("uusi yritys" in r for r in rivit) and sum("ei uusia videoita" in r for r in rivit) <= 8, str(sum("ei uusia videoita" in r for r in rivit)))
+        tarkista("lahteen alkaessa: 'lahde saatavilla N. yrityksella', analyysin tuloste ja kirjaus", any("lahde saatavilla 201. yrityksella" in r for r in rivit)
+                 and "analyysi kaynnissa" in lapsen and any("linkki analysoitu" in r for r in rivit))
+        tarkista("koko loki 200 yrityksesta lyhyt (alle 40 rivia)", len(rivit) < 40, str(len(rivit)))
+
+    # aja_lapsi + LapsenTuloste oikealla lapsiprosessilla
+    lokiin = []
+    tul = np_.LapsenTuloste(kirjoita=lokiin.append)
+    koodi = "import sys\nprint('rivi 1 \u00e4')\nprint('virhe', file=sys.stderr)\nsys.exit(3)\n"
+    tul.aloita(hiljaa=True)
+    rc = np_.aja_lapsi([sys.executable, "-c", koodi], np_.Pysaytys(), tuloste=tul)
+    pidossa = tul.lopeta()
+    tarkista("aja_lapsi(tuloste): hiljaa -> stdout ja stderr pidossa (ei lokiin), paluukoodi, aakkoset sailyvat", rc == 3 and lokiin == [] and "rivi 1 \u00e4" in pidossa and "virhe" in pidossa
+             and list(tul.hanta) == ["rivi 1 \u00e4", "virhe"], repr(pidossa))
+    tul.aloita(hiljaa=False)
+    rc = np_.aja_lapsi([sys.executable, "-c", koodi], np_.Pysaytys(), tuloste=tul)
+    tarkista("aja_lapsi(tuloste): normaalisti rivit lokiin heti", rc == 3 and "".join(lokiin).count("rivi 1") == 1 and tul.lopeta() == "", repr(lokiin))
+    lokiin.clear()
+    koodi2 = "import time\nprint('alku')\ntime.sleep(1.5)\nprint('loppu')\n"
+    tul.aloita(hiljaa=True, puskuri_s=0.5)
+    ajat = {}
+    vanha = tul._kirjoita
+    tul._kirjoita = lambda s: (ajat.setdefault(s.strip(), time.monotonic()), vanha(s))
+    t0 = time.monotonic()
+    rc = np_.aja_lapsi([sys.executable, "-c", koodi2], np_.Pysaytys(), tuloste=tul)
+    tarkista("aja_lapsi(tuloste): ajo jatkuu yli puskuriajan -> pidossa olleet rivit lokiin jo ajon aikana (PYTHONUNBUFFERED: ei viivetta putkessa)",
+             rc == 0 and "alku" in ajat and ajat["alku"] - t0 < 1.4 and "".join(lokiin) == "alku\nloppu\n" and tul.lopeta() == "", f"{ {k: round(v - t0, 2) for k, v in ajat.items()} }")
 
 
 def testaa_lapsiprosessi():
@@ -1254,6 +1329,197 @@ def testaa_web_lisaviive():
     tarkista("sivu: lisaviiveella toisto etenee 1x (tuotannon vauhtia seurataan vain nopeassa ajossa, S.nopea)", "S.kiri&&S.nopea" in sivu and "S.nopea=t.viive_s===null" in sivu)
 
 
+def lue_syote_hitaasti(w, kuittaus=None, historia=0, kesto_s=3.0, kasittely_s=0.0, tauko=None, uudelleen=True):
+    """Selain puskuroivan valityspalvelimen (esim. Cloudflare) takana: kaikki luetaan heti muistiin (palvelimen kirjoitukset eivat koskaan esty, joten palvelin ei nae jaamista), mutta
+    "selain" saa kuvat vasta kasittely_s s:n valein (hidas yhteys) ja kuittaa viimeisimman saamansa kuvan (kuittaus = yhteyden kuittaustunnus; None: vanha sivu, ei kuittauksia).
+    tauko = (alku_s, loppu_s): kuittaukset eivat mene perille (kuvat luetaan silti); uudelleen: tauon jalkeen viimeisin kuva kuitataan uudelleen (kuten sivu tekee epaonnistuneelle
+    kuittaukselle), muuten vasta seuraava saapuva kuva kuitataan. Palauttaa [(hetki yhteyden alusta s, video-aika, seq, liput, palvelimen uusin video-aika kuvan perille tullessa)]
+    (myos sydankohdat: jarjestysnumero 0)."""
+    jono, valmis = collections.deque(), threading.Event()
+    param = f"historia={historia}" + (f"&kuittaus={kuittaus}" if kuittaus else "")
+    sock = socket.create_connection(("127.0.0.1", w.portti), timeout=5)
+    sock.sendall(f"GET /syote?{param} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+
+    def valityspalvelin():
+        puskuri, otsakkeet, koko = b"", False, nw.SYOTE_OTSIKKO.size
+        sock.settimeout(0.1)
+        while not valmis.is_set():
+            try:
+                osa = sock.recv(1 << 20)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            if not osa:
+                break
+            puskuri += osa
+            if not otsakkeet:
+                i = puskuri.find(b"\r\n\r\n")
+                if i < 0:
+                    continue
+                otsakkeet, puskuri = True, puskuri[i + 4:]
+            while len(puskuri) >= koko:
+                n, aika, seq, liput = nw.SYOTE_OTSIKKO.unpack(puskuri[:koko])
+                if len(puskuri) < koko + n:
+                    break
+                jono.append((n, aika, seq, liput))
+                puskuri = puskuri[koko + n:]
+
+    t_ = threading.Thread(target=valityspalvelin, daemon=True)
+    t_.start()
+    tulos, alku, viim, kuitattu = [], time.monotonic(), None, None
+    try:
+        while time.monotonic() - alku < kesto_s:
+            if jono:
+                n, aika, seq, liput = jono.popleft()
+                if n > 0 and kasittely_s:
+                    time.sleep(kasittely_s)
+                tulos.append((time.monotonic() - alku, aika, seq, liput, syote_aika(w, -1)))
+                if n > 0:
+                    viim = seq
+            else:
+                time.sleep(0.005)
+            if kuittaus and viim is not None and viim != kuitattu:
+                if tauko and tauko[0] <= time.monotonic() - alku < tauko[1]:
+                    if not uudelleen:
+                        kuitattu = viim                                 # kuittaus hukkui, eika sita yriteta uudelleen
+                else:
+                    pyyda(w.portti, f"/kuittaus?k={kuittaus}&n={viim}")
+                    kuitattu = viim
+    finally:
+        valmis.set()
+        sock.close()
+        t_.join(2)
+    return tulos
+
+
+def testaa_web_syote_kuittaus():
+    print("selaimen kuittaukset (/kuittaus, /syote?kuittaus=): hitaalle yhteydelle kuvia ohitetaan, ettei viive kasva, vaikka valityspalvelin puskuroi")
+    vanhat = (nw.SYOTE_MATKALLA_S, nw.SYOTE_KUITTAUS_ODOTUS_S, nw.SYOTE_SYDAN_S, nw.SYOTE_KUITTAUKSIA_MAX, nw.SYOTE_IKKUNA_MIN, nw.SYOTE_MATKALLA_MAX_S)
+    w = nw.WebNaytto(0, None, leveys=160, fps=10, laatu=95, tila=lambda: dict(lahde="testi", viive_s=10.0))
+    p = w.portti
+    tuottaja, seis = None, threading.Event()
+
+    def tuota():
+        t0 = 100.0
+        while not seis.is_set():
+            tuota_kuvia(w, t0, 0.5)
+            t0 += 0.5
+
+    def kuvat(tulos, alku_s=0.0):
+        return [x for x in tulos if x[2] > 0 and x[0] >= alku_s]
+
+    def viive(x):
+        return x[4] - x[1]
+
+    try:
+        nw.SYOTE_MATKALLA_S, nw.SYOTE_SYDAN_S, nw.SYOTE_IKKUNA_MIN = 0.6, 1.0, 1        # pienet testikuvat (muutama kt): ikkuna vain mitatun siirtonopeuden mukaan
+        tarkista("oletukset: matkalla noin 1 s siirtoa, vanhin enintaan 3 s, luotain sydankohdan tahtiin (5 s)", vanhat[0] == 1.0 and vanhat[5] == 3.0 and vanhat[4] >= 128 * 1024 and vanhat[2] == 5.0)
+        sivu = pyyda(p, "/")[2].decode("utf-8")
+        tarkista("sivu: syoteyhteys kuitataan omalla tunnuksellaan, kuittaukset /kuittaus, ohituksesta ilmoitus", all(x in sivu for x in ('"&kuittaus="', '"kuittaus?k="', "hidas yhteys", "o.liput&2")))
+        for kysely in ("", "?k=abc", "?n=1", "?k=abc&n=x", "?k=abc&n=-1", "?k=a%20b&n=1", "?k=" + "a" * 41 + "&n=1", f"?k=abc&n={2 ** 32}"):
+            tarkista(f"/kuittaus{kysely or ' (ei parametreja)'}: virheellinen pyynto -> 400", pyyda(p, "/kuittaus" + kysely)[0] == 400)
+        s, _, b = pyyda(p, "/kuittaus?k=tuntematon&n=5")
+        tarkista("/kuittaus tuntemattomalle yhteydelle: 404, tyhja vastaus", s == 404 and b == b"")
+        tarkista("/tila: hitaille katsojille ohitetut kuvat (alussa 0)", json.loads(pyyda(p, "/tila")[2])["syote_ohitettu_hidas"] == 0)
+
+        tuottaja = threading.Thread(target=tuota, daemon=True)
+        tuottaja.start()
+        odota(lambda: len(w._syote) > 0 or w._syote_katsojia == 0, 1.0)
+
+        # nopea, kuittaava selain: kaikki kuvat tulevat, mitaan ei ohiteta
+        t1 = threading.Thread(target=lambda: tulos1.append(lue_syote_hitaasti(w, "nopea1", kesto_s=2.5)), daemon=True)
+        tulos1 = []
+        t1.start()
+        tarkista("kuittaava yhteys rekisteroidaan (kuittaus tunnetaan: 200)", odota(lambda: "nopea1" in w._syote_vuot, 3.0) and pyyda(p, "/kuittaus?k=nopea1&n=0")[0] == 200)
+        s, _, b = pyyda(p, "/kuittaus?k=nopea1&n=0", metodi="HEAD")
+        tarkista("HEAD /kuittaus: 200 ilman sisaltoa", s == 200 and b == b"")
+        t1.join(10)
+        k1 = kuvat(tulos1[0])
+        tarkista("nopea kuittaava selain: kuvia tulee (noin 10 / s)", len(k1) >= 15, str(len(k1)))
+        tarkista("nopea kuittaava selain: jarjestysnumerot perakkaisia (ei ohitettuja kuvia), ei lippua 2", [x[2] for x in k1] == list(range(k1[0][2], k1[0][2] + len(k1))) and not any(x[3] & 2 for x in k1) if k1 else False)
+        tarkista("yhteyden suljettua kuittaustunnus unohdetaan (404)", odota(lambda: "nopea1" not in w._syote_vuot, 3.0) and pyyda(p, "/kuittaus?k=nopea1&n=1")[0] == 404)
+
+        # hidas selain puskuroivan valityspalvelimen takana: ilman kuittauksia (vanha sivu) viive kasvaa koko ajan
+        kesto, kasittely = 4.0, 0.3                                     # kuvia tulee perille noin 3 / s, tuotetaan 10 / s
+        k_vanha = kuvat(lue_syote_hitaasti(w, None, kesto_s=kesto, kasittely_s=kasittely))
+        tarkista("vertailu: ilman kuittauksia hidas katsoja jaa yha kauemmas (viive kasvaa, palvelin ei huomaa: valityspalvelin ottaa kaiken)",
+                 len(k_vanha) >= 6 and viive(k_vanha[-1]) > 2.0 and viive(k_vanha[-1]) > viive(k_vanha[len(k_vanha) // 2]) + 0.5,
+                 f"viive puolivalissa {viive(k_vanha[len(k_vanha) // 2]):.1f} s, lopussa {viive(k_vanha[-1]):.1f} s" if k_vanha else "ei kuvia")
+
+        # sama hidas selain kuittaa: kuvia ohitetaan, viive pysyy rajattuna
+        ohitettu_ennen = w.syote_ohitettu_hidas()
+        tulos3 = lue_syote_hitaasti(w, "hidas1", kesto_s=kesto, kasittely_s=kasittely)
+        k3 = kuvat(tulos3)
+        loppu = [x for x in k3 if x[0] >= 2.0]
+        tarkista("hidas kuittaava selain: kuvia tulee koko ajan", len(k3) >= 8 and len(loppu) >= 4, f"{len(k3)} kuvaa, joista {len(loppu)} jalkimmaisella puoliskolla")
+        tarkista("hidas kuittaava selain: viive pysyy rajattuna (enintaan SYOTE_MATKALLA_S + kasittely + vara), ei kasva",
+                 bool(loppu) and max(viive(x) for x in loppu) <= nw.SYOTE_MATKALLA_S + kasittely + 0.6, f"viive lopussa enintaan {max(viive(x) for x in loppu):.2f} s" if loppu else "")
+        tarkista("hidas kuittaava selain: kuvia ohitettiin (jarjestysnumeroissa aukkoja), ohitusta seuraava kuva lipulla 2",
+                 any(b[2] - a[2] > 1 for a, b in zip(k3, k3[1:])) and all(bool(b[3] & 2) == (b[2] - a[2] > 1) for a, b in zip(k3, k3[1:])), str([(x[2], x[3]) for x in k3][:12]))
+        aukot = [b[2] - a[2] - 1 for a, b in zip(loppu, loppu[1:])]
+        tarkista("hidas kuittaava selain: ohitus tasaista (yksittaisia kuvia jaa valista, ei pitkia aukkoja eika kuvaryppaita)", bool(aukot) and max(aukot) <= 5 and min(aukot) >= 1,
+                 f"ohitettuja kuvia valeissa: {aukot}")
+        tarkista("hidas kuittaava selain: video-aika kasvaa (jarjestys sailyy)", all(b[1] > a[1] for a, b in zip(k3, k3[1:])))
+        tarkista("/tila: ohitetut kuvat lasketaan (syote_ohitettu_hidas kasvoi)", odota(lambda: json.loads(pyyda(p, "/tila")[2])["syote_ohitettu_hidas"] > ohitettu_ennen, 3.0))
+
+        # historia (yhteyden alku, esim. sivun uudelleenlataus): nopealle kokonaan; hitaalle harvennettuna niin, etta se on perilla viimeistaan SYOTE_HISTORIA_MIN_S:ssa (ei minuutteja)
+        odota(lambda: syote_aika(w, -1) - syote_aika(w, 0) >= 2.5, 5.0)
+        k4 = [x for x in kuvat(lue_syote_hitaasti(w, "nopea2", historia=2, kesto_s=1.0)) if x[3] & 1]
+        tarkista("historia nopealle kuittaavalle selaimelle: kokonaan (perakkaiset jarjestysnumerot)", len(k4) >= 15 and [x[2] for x in k4] == list(range(k4[0][2], k4[0][2] + len(k4))), str(len(k4)))
+        uusin_alussa = syote_aika(w, -1)
+        tulos4 = kuvat(lue_syote_hitaasti(w, "hidas2", historia=2, kesto_s=4.5, kasittely_s=0.3))
+        hist, elava = [x for x in tulos4 if x[3] & 1], [x for x in tulos4 if not x[3] & 1]
+        tarkista("historia hitaalle: harvennettu (kuvia jaa valiin, lippu 2), mutta mukana historian uusin kuva",
+                 3 <= len(hist) <= 12 and any(x[3] & 2 for x in hist[1:]) and hist[-1][1] >= uusin_alussa - 0.15, f"{len(hist)} kuvaa: {[(round(x[1] - uusin_alussa, 2), x[3]) for x in hist]}")
+        tarkista("historia hitaalle: perilla ajoissa (noin SYOTE_HISTORIA_MIN_S), sen jalkeen tuoreet kuvat pienella viiveella",
+                 bool(hist) and hist[-1][0] <= nw.SYOTE_HISTORIA_MIN_S + 0.8 and len(elava) >= 4 and max(viive(x) for x in elava[1:]) <= nw.SYOTE_MATKALLA_S + 0.3 + 0.6,
+                 f"historia perilla {hist[-1][0]:.2f} s, tuoreiden viive enintaan {max(viive(x) for x in elava[1:]):.2f} s" if hist and len(elava) > 1 else str(len(elava)))
+
+        # kuittaukset eivat mene perille (yhteys jumissa): kuvia lahtee vain luotaimena (enintaan SYOTE_SYDAN_S valein); kuittausten palattua kuvat jatkuvat heti tuoreina
+        tulos5 = lue_syote_hitaasti(w, "jumi1", kesto_s=3.5, tauko=(0.5, 2.5))
+        jumissa = [x for x in kuvat(tulos5) if 1.4 <= x[0] < 2.5]
+        tarkista("kuittaukset jumissa: tuoreita kuvia ohitetaan, vain luotain (enintaan 1 kuva / SYOTE_SYDAN_S)", len(jumissa) <= 2, str([(round(x[0], 2), x[2]) for x in jumissa]))
+        jalkeen = [x for x in kuvat(tulos5) if x[0] >= 2.5]
+        tarkista("kuittausten palattua (sivu kuittaa uudelleen) kuvat jatkuvat heti: ensimmainen lipulla 2 ja tuore (ei vanhoja kuvia jonosta)",
+                 bool(jalkeen) and jalkeen[0][0] < 2.9 and jalkeen[0][3] & 2 and viive(jalkeen[0]) < 0.5 and len(jalkeen) >= 5,
+                 str([(round(x[0], 2), round(viive(x), 2), x[3]) for x in jalkeen[:3]]))
+        tulos5b = lue_syote_hitaasti(w, "jumi2", kesto_s=4.0, tauko=(0.5, 2.0), uudelleen=False)
+        jalkeen = [x for x in kuvat(tulos5b) if x[0] >= 2.0 + nw.SYOTE_SYDAN_S + 0.3]
+        tarkista("hukkuneet kuittaukset (ei uudelleenyritysta): luotainkuva korjaa tilanteen, kuvat jatkuvat SYOTE_SYDAN_S:n kuluessa",
+                 len(jalkeen) >= 4 and all(b[0] - a[0] < 0.4 for a, b in zip(jalkeen, jalkeen[1:])), str([round(x[0], 2) for x in kuvat(tulos5b) if x[0] >= 1.5]))
+
+        # selain ei kuittaa lainkaan (esim. valityspalvelin estaa kuittaukset): vuonohjaus pois SYOTE_KUITTAUS_ODOTUS_S:n jalkeen, kuvat tulevat kuten ennen
+        nw.SYOTE_KUITTAUS_ODOTUS_S = 1.0
+        virheet = io.StringIO()
+        with contextlib.redirect_stderr(virheet):
+            tulos6 = lue_syote_hitaasti(w, "eikuittaa", kesto_s=3.0, tauko=(0.0, 99.0))
+        k6 = kuvat(tulos6, 1.3)
+        tarkista("ei kuittauksia: vuonohjaus pois, kuvat tulevat taas kaikki (perakkaiset jarjestysnumerot) ja lokiin ilmoitus",
+                 len(k6) >= 10 and [x[2] for x in k6] == list(range(k6[0][2], k6[0][2] + len(k6))) and "vuonohjaus pois" in virheet.getvalue(), f"{len(k6)} kuvaa; {virheet.getvalue().strip()[-120:]}")
+
+        # sama kuittaustunnus kahdesti samaan aikaan: jalkimmainen ilman vuonohjausta (ei sotke ensimmaista)
+        nw.SYOTE_KUITTAUS_ODOTUS_S = vanhat[1]
+        ta = threading.Thread(target=lambda: lue_syote_hitaasti(w, "sama", kesto_s=1.5), daemon=True)
+        ta.start()
+        odota(lambda: "sama" in w._syote_vuot, 3.0)
+        ensimmainen = w._syote_vuot.get("sama")
+        tb = threading.Thread(target=lambda: lue_syote_hitaasti(w, "sama", kesto_s=0.8), daemon=True)
+        tb.start()
+        tb.join(5)
+        tarkista("sama kuittaustunnus toiseen yhteyteen: ensimmaisen vuonohjaus sailyy", ensimmainen is not None and w._syote_vuot.get("sama") is ensimmainen)
+        ta.join(5)
+        nw.SYOTE_KUITTAUKSIA_MAX = 0
+        k8 = kuvat(lue_syote_hitaasti(w, "liikaa", kesto_s=1.5, kasittely_s=0.3))
+        tarkista("kuittaavia yhteyksia enimmaismaara: ylimenevat ilman vuonohjausta (kaikki kuvat jonosta)", bool(k8) and [x[2] for x in k8] == list(range(k8[0][2], k8[0][2] + len(k8))) and "liikaa" not in w._syote_vuot)
+    finally:
+        seis.set()
+        if tuottaja is not None:
+            tuottaja.join(5)
+        w.sulje()
+        nw.SYOTE_MATKALLA_S, nw.SYOTE_KUITTAUS_ODOTUS_S, nw.SYOTE_SYDAN_S, nw.SYOTE_KUITTAUKSIA_MAX, nw.SYOTE_IKKUNA_MIN, nw.SYOTE_MATKALLA_MAX_S = vanhat
+
+
 def testaa_web_syote_ei_hukkaa():
     print("selaimen syote ei hukkaa kuvia (julkaisijan saie valitsee, koodaaja koodaa jonosta): viivastynyt paasaie tai koodaaja ei jata aukkoa video-aikaan -> soitin ei pysahdy eika hyppaa")
     vanhat = (nw.SYOTE_JONO_MAX, nw.SYOTE_ODOTUS_S, nw.SYOTE_SYDAN_S)
@@ -1836,9 +2102,144 @@ def testaa_joutilas():
         tarkista("main: NETTI_WEB_PORTTI=0 (selainnakyma pois) -> ei joutilassivua", len(kaapattu) == 2 and kaapattu[1][1] is None)
 
 
+def testaa_web_hls():
+    """Kelattava video (HLS): tallenteen koodaus tekee myos 2 s:n palat (ffmpegin tee), selain hakee ne hls/<tunnus>/; Aloitus kelatusta kohdasta soittimen ajalla."""
+    print("kelattava video (HLS): netti_palvelin --hls, netti_live ffmpeg-komento ja kansio, WebNaytto-reitit")
+    import netti_live as nl
+    with tempfile.TemporaryDirectory() as t:
+        kirjoita(os.path.join(t, "video", "a.mp4"))
+        env = dict(NETTI_DATA=t, NETTI_LAHDE="a.mp4")
+        a = np_.Asetukset(env)
+        c = np_.rakenna_komento(a, a.laji, a.arvo["kuvio"], "x")
+        tarkista("palvelin: --hls <ulos>/.hls, kun selain ja tallenne ovat kaytossa", c[c.index("--hls") + 1] == os.path.join(t, "ulos", ".hls"))
+        for lisa, nimi in ((dict(NETTI_HLS="0"), "NETTI_HLS=0"), (dict(NETTI_WEB_PORTTI="0"), "ei selainta"), (dict(NETTI_VIDEO="0"), "ei tallennetta")):
+            a2 = np_.Asetukset(dict(env, **lisa))
+            tarkista(f"palvelin: ei --hls ({nimi})", "--hls" not in np_.rakenna_komento(a2, a2.laji, a2.arvo["kuvio"], "x"))
+    c0 = nl.ffmpeg_komento("ffmpeg", "/x/k.mp4", 25.0, ["-c:v", "libx264"])
+    tarkista("ffmpeg ilman HLS:aa ennallaan (faststart, tallenne viimeisena)", c0[-3:] == ["-movflags", "+faststart", "/x/k.mp4"] and "tee" not in c0)
+    c1 = nl.ffmpeg_komento("ffmpeg", "/x/it's: a|b [c].mp4", 25.0, ["-c:v", "libx264"], hls=True)
+    c2 = nl.ffmpeg_komento("ffmpeg", "/x/k.mp4", 25.0, ["-c:v", "libx264"], hls=True, hls_aani=("/v/a.mp4", 12.5))
+    tarkista("ffmpeg HLS + aani: aani alku_s:sta, vain HLS:aan (tallenne select=v), apad + shortest", c2[c2.index("-ss") + 1:c2.index("-ss") + 4] == ["12.500", "-i", "/v/a.mp4"]
+             and "-an" not in c2 and "1:a:0?" in c2 and "apad" in c2 and "-shortest" in c2 and c2[-1].startswith("[select=v:f=mp4:"), " ".join(c2))
+    tarkista("ffmpeg ilman HLS:aa: aanta ei lueta (liitetaan lopuksi)", "-i" in c0 and c0.count("-i") == 1 and "-an" in c0)
+    tarkista("ffmpeg HLS:lla: avainkuva palan valein, tee: tallenne lainattuna + HLS-palat (virhe ei kaada tallennetta)",
+             c1[c1.index("-force_key_frames") + 1] == "expr:gte(t,n_forced*2)" and c1[c1.index("-f", c1.index("-force_key_frames")) + 1] == "tee"
+             and c1[-1].startswith("[f=mp4:movflags=+faststart]'/x/it'\\''s: a|b [c].mp4'|[f=hls:onfail=ignore:") and c1[-1].endswith("]live.m3u8"), c1[-1])
+    with tempfile.TemporaryDirectory() as t:
+        juuri = os.path.join(t, ".hls")
+        os.makedirs(os.path.join(juuri, "vanha"))
+        kirjoita(os.path.join(juuri, "vanha", "s000000.ts"), "x", time.time() - 3600)
+        os.utime(os.path.join(juuri, "vanha"), (time.time() - 3600, time.time() - 3600))
+        os.makedirs(os.path.join(juuri, "toinen"))
+        kirjoita(os.path.join(juuri, "toinen", "s000000.ts"), "x")
+        tunnus, kansio = nl.hls_valmistele(juuri)
+        tarkista("HLS-kansio: uusi ajokohtainen alikansio; vanha (kaatunut ajo) pois, tuore (toinen kontti) jaa",
+                 os.path.isdir(kansio) and os.path.basename(kansio) == tunnus and nw.HLS_TUNNUS_RE.match(tunnus) and not os.path.exists(os.path.join(juuri, "vanha"))
+                 and os.path.isdir(os.path.join(juuri, "toinen")), str(os.listdir(juuri)))
+        exe = nl._etsi_ffmpeg(None)
+        if exe is None:
+            print("  (ffmpeg puuttuu: HLS-koodausta ei testata)")
+        else:
+            polku = os.path.join(t, "it's: a|b [c].mp4")
+            k = nl.Kirjoittaja(polku, 25.0, "cpu", None, "ultrafast", hls_kansio=kansio)
+            tarkista("Kirjoittaja: HLS kaytossa ffmpegilla", k.hls == kansio)
+            kuva = np.zeros((1080, 1920, 3), np.uint8)
+            for i in range(70):
+                kuva[:] = (i * 3) % 255
+                k.kirjoita(kuva)
+            k.sulje()
+            cap = cv2_kaappaus(polku)
+            lista = open(os.path.join(kansio, "live.m3u8")).read()
+            palat = [x for x in os.listdir(kansio) if x.endswith(".ts")]
+            tarkista("tallenne ehja (70 kuvaa, erikoismerkit nimessa) ja HLS: EVENT-soittolista paattyy, 2 s:n palat",
+                     cap == 70 and "#EXT-X-PLAYLIST-TYPE:EVENT" in lista and "#EXT-X-ENDLIST" in lista and len(palat) >= 2
+                     and all(nw.HLS_NIMI_RE.match(x) for x in palat) and "#EXT-X-TARGETDURATION:2" in lista, f"{cap} kuvaa, palat {sorted(palat)}")
+            import netti_aani as na
+            lahde = os.path.join(t, "lahde.mp4")
+            subprocess.run([exe, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=8", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=8",
+                            "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", "-y", lahde], check=True)
+            k2_kansio = os.path.join(t, "hls2")
+            os.makedirs(k2_kansio)
+            polku2 = os.path.join(t, "aanella.mp4")
+            k = nl.Kirjoittaja(polku2, 25.0, "cpu", None, "ultrafast", aani=na.Aanilahde("tiedosto", lahde, 2.0), hls_kansio=k2_kansio)
+            tarkista("Kirjoittaja: paikallisen tiedoston aani myos HLS:aan (alku_s)", k.hls_aani == (lahde, 2.0), str(k.hls_aani))
+            for i in range(250):                                                   # 10 s kuvaa, aanta 6 s (8 - 2): apad tayttaa, kuva ei lyhene
+                kuva[:] = (i * 3) % 255
+                k.kirjoita(kuva)
+            k.sulje()
+            tyypit = subprocess.run([exe.replace("ffmpeg", "ffprobe") if os.path.basename(exe).startswith("ffmpeg") else "ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
+                                     "-of", "csv=p=0", os.path.join(k2_kansio, "s000000.ts")], capture_output=True, text=True).stdout.split()
+            n2 = cv2_kaappaus(polku2)
+            tarkista("HLS:ssa kuva ja aani; tallenteessa kaikki 250 kuvaa (aani liitetty lopuksi kuten ennenkin)", set(tyypit) == {"audio", "video"} and n2 == 250, f"{tyypit} {n2}")
+            k = nl.Kirjoittaja(os.path.join(t, "yt.mp4"), 25.0, "cpu", None, "ultrafast", aani=na.Aanilahde("verkko", "https://x.invalid/a.m4a"), hls_kansio=k2_kansio)
+            tarkista("verkkoaani ei HLS:aan (voisi jumittaa tallenteen)", k.hls_aani is None and k.hls == k2_kansio)
+            k.aani = None
+            k.sulje()
+        w = nw.WebNaytto(0, t, tila=lambda: dict(lahde="testi"))
+        try:
+            p = w.portti
+            tarkista("ilman HLS:aa tila.hls = None", w.tila()["hls"] is None)
+            if exe is None:
+                kirjoita(os.path.join(kansio, "live.m3u8"), "#EXTM3U\n#EXTINF:1.0,\ns000000.ts\n")
+                kirjoita(os.path.join(kansio, "s000000.ts"), b"\x47" * 188)
+            kirjoita(os.path.join(kansio, "s000001.ts.tmp"), b"\x47" * 188)
+            w.hls_aseta(tunnus, kansio, 25.0, tallenne=os.path.join(t, "kivenseuranta_a.mp4"), pala_s=2.0)
+            tila = w.tila()
+            tarkista("tila.hls: soittolistan osoite ajon tunnuksella ja valmiin tallenteen nimi (ajon jalkeen soitin jatkaa siita)",
+                     tila["hls"] == dict(url=f"hls/{tunnus}/live.m3u8", tallenne="kivenseuranta_a.mp4", pala_s=2.0), str(tila["hls"]))
+            s, h, b = pyyda(p, f"/hls/{tunnus}/live.m3u8", metodi="HEAD")
+            tarkista("HEAD soittolistaan ei laske katsojaksi", s == 200 and w.tila()["katsojia"] == 0)
+            s, h, b = pyyda(p, f"/hls/{tunnus}/live.m3u8?id=sivu1")
+            tarkista("soittolista: HLS-tyyppi, ei valimuistiin; sivu lasketaan katsojaksi", s == 200 and b.startswith(b"#EXTM3U") and h["Content-Type"] == "application/vnd.apple.mpegurl"
+                     and h["Cache-Control"] == "no-store" and w.tila()["katsojia"] == 1, str((s, h.get("Content-Type"), w.tila()["katsojia"])))
+            pyyda(p, f"/hls/{tunnus}/live.m3u8?id=sivu1")
+            pyyda(p, f"/hls/{tunnus}/live.m3u8?id=sivu2")
+            tarkista("katsojat sivun tunnuksen mukaan (sama sivu kerran)", w.tila()["katsojia"] == 2)
+            s, h, b = pyyda(p, f"/hls/{tunnus}/s000000.ts")
+            tarkista("pala: MPEG-TS, valimuistiin kelpaa", s == 200 and h["Content-Type"] == "video/mp2t" and "max-age" in h["Cache-Control"] and b[:1] == b"\x47")
+            vaarat = [f"/hls/{'0' * 12}/live.m3u8", f"/hls/{tunnus}/s000001.ts.tmp", f"/hls/{tunnus}/..%2F..%2Fx", f"/hls/{tunnus}/../live.m3u8", f"/hls/{tunnus}/k.mp4", "/hls/../tila"]
+            tarkista("vaara tunnus (edellinen ajo), keskenerainen pala ja muut nimet: 404", all(pyyda(p, x)[0] == 404 for x in vaarat), str([pyyda(p, x)[0] for x in vaarat]))
+            s, h, b = pyyda(p, "/hls.light.min.js")
+            tarkista("soitinkirjasto (web/hls.light.min.js) tarjolla", s == 200 and "javascript" in h["Content-Type"] and b"Hls" in b[:400000])
+            w.aloitus_kaytossa = True
+            for i in range(100):
+                w.hls_kuva(30.0 + 0.04 * i + (0.5 if i >= 50 else 0.0))          # aukko kuvissa: video-aika ei ole soittimen aika + vakio
+            tarkista("soittimen aika -> kuvan video-aika (kuva n = n / fps)", abs(w.hls_video_aika(1.0) - 31.0) < 1e-9 and abs(w.hls_video_aika(3.0) - 33.5) < 1e-9
+                     and abs(w.hls_video_aika(99.0) - (30.0 + 0.04 * 99 + 0.5)) < 1e-9 and w.hls_video_aika(float("nan")) is None)
+            s, h, b = pyyda(p, "/aloitus?hls=2.4", metodi="POST")
+            tarkista("Aloitus kelatusta kohdasta: palvelin muuntaa soittimen ajan video-ajaksi", s == 200 and abs(json.loads(b)["aika"] - (30.0 + 0.04 * 60 + 0.5)) < 0.01
+                     and abs(w.ota_aloitus() - (30.0 + 0.04 * 60 + 0.5)) < 1e-9, b.decode())
+            s, h, b = pyyda(p, "/")
+            tarkista("sivulla video-elementti, Live-nappi ja soitin (hls.js tai selaimen oma HLS)", s == 200 and b'id="video"' in b and b'id="hls-live"' in b and b"hlsKaynnista" in b
+                     and b"liveSyncDuration" in b)
+            tarkista("ajon paatyttya soitin jatkaa valmiista tallenteesta (tiedostot/), uusi ajo ei vaihdu kesken katselun (Uusi ajo -nappi)",
+                     b"function vodKaynnista" in b and b'"tiedostot/"+encodeURIComponent(nimi)' in b and b"H.uusi=hlsNyt" in b and b"v.ended" in b)
+            tarkista("soitin toistaa aina 1x (ei hls.js:n kiria: nopeuden vaihto palan valein nykii)", b"maxLiveSyncPlaybackRate:1," in b and b"maxLiveSyncPlaybackRate:1.1" not in b)
+            tarkista("videosoitin ei ilmoita lisaviivetta (vanhan kuvanakyman muistettu lisaviive ei pysayta kiria)", b"document.hidden||(H&&(H.url||H.vod))?0:S.lisa" in b)
+        finally:
+            w.sulje()
+        nl.hls_poista(kansio)
+        tarkista("ajon lopussa HLS-kansio pois", not os.path.exists(kansio))
+    import inspect
+    m = inspect.getsource(nl.main)
+    tarkista("netti_live avaa selainportin heti (ennen kalibrointia ja laskentaprosesseja): edellisen ajon tallenteen toisto ei katkea",
+             m.index("nw.WebNaytto(") < m.index("youtube_tiedostoksi_tarvittaessa(") < m.index("kval.valitse(") < m.index("an.lampea()") and "valmistelu=True" in m
+             and m.count("nw.WebNaytto(") == 1)
+
+
+def cv2_kaappaus(polku):
+    import cv2
+    cap = cv2.VideoCapture(polku)
+    n = 0
+    while cap.read()[0]:
+        n += 1
+    cap.release()
+    return n
+
+
 def main():
-    for t in (testaa_ymparisto, testaa_asetukset, testaa_komento, testaa_tiedostot_ja_muisti, testaa_silmukka, testaa_linkkilista, testaa_odotuksen_ylivuoto, testaa_lapsiprosessi, testaa_web, testaa_netti_live_palvelinosat,
-              testaa_videon_nimi_palvelin, testaa_web_resoluutio, testaa_web_videon_nimi, testaa_web_syote, testaa_web_syote_ei_hukkaa, testaa_web_lisaviive, testaa_web_tilasto, testaa_joutilas):
+    for t in (testaa_ymparisto, testaa_asetukset, testaa_komento, testaa_tiedostot_ja_muisti, testaa_silmukka, testaa_linkkilista, testaa_odotuksen_ylivuoto, testaa_hiljainen_odotus, testaa_lapsiprosessi, testaa_web, testaa_netti_live_palvelinosat,
+              testaa_videon_nimi_palvelin, testaa_web_resoluutio, testaa_web_videon_nimi, testaa_web_syote, testaa_web_syote_kuittaus, testaa_web_syote_ei_hukkaa, testaa_web_lisaviive, testaa_web_tilasto, testaa_joutilas, testaa_web_hls):
         t()
     print()
     if VIRHEITA:
