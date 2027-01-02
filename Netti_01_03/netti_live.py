@@ -1374,10 +1374,14 @@ class Kirjaaja:
                # paneelin liuku ja heitto merkista: (suoran osuma T-viivalla - merkki_T_cm) * kierron merkki, + = kierteesta ulospain (myotapaivaan pyorivalla kivella merkista vasemmalle); tyhja, ellei merkkia tai kierron suuntaa tunneta
                "liuku_merkista_cm", "heitto_merkista_cm",
                # kaukopaan hog-viiva: kiven paikka viivalla heittajan koordinaatistossa (cm keskiviivasta, + = heittajan oikealle; hog2_lahde kertoo, mitattiinko se radasta vai ekstrapoloitiinko)
-               # ja nopeus viivalla m/s (sama mittaus kuin nopeus_hog2_cm_s, mutta vain radasta mitattuna, hog2_lahde = B-rata; tyhja ekstrapoloinnissa), vertailtavissa nopeus_hog1_m_s:aan
+               # ja nopeus viivalla m/s (sama mittaus kuin nopeus_hog2_cm_s, mutta vain radasta mitattuna, hog2_lahde = B-rata, ja kun kulku on normaali; muuten tyhja), vertailtavissa nopeus_hog1_m_s:aan
                "hog2_X_cm", "nopeus_hog2_m_s",
                # kierrosmaara lukittu kahvan kulmiin (kierre_lahde = kulmista): todennakoisyys, etta kokonaiset kierrokset ovat oikein; tyhja = ei lukittu
-               "kierre_lukitus_p"]
+               "kierre_lukitus_p",
+               # kiven matka hog-viivalta hog-viivalle (netti_seuranta.heiton_kulku): normaali | poikkeava (kivi pysahtyi matkalle tai poltettiin ja se siirrettiin perille: hog2_s ja nopeus_hog2_cm_s ovat oikeita
+               # havaintoja, mutta eivat kerro heitosta; hog-hog-aika, kierrokset ja vakiot tyhjia) | epavarma (nopeus kaukopaan viivalla mitattu liian pieneksi) | tyhja = ylitysta ei mitattu. matka_ero_pros: nopeuksista
+               # ja ajasta laskettu viivojen vali verrattuna oikeaan (21,82 m)
+               "kulku", "matka_ero_pros"]
     OTSIKKO_KIVET = ["vari", "kivi_nro", "heittoja", "A_mediaani", "A_hajonta", "kappa_heittoja", "kappa_mediaani", "kappa_hajonta", "heitot"]
 
     def __init__(self, csv_polku=None, hiljaa=False, fps=30.0, tapahtumat=False, radat_polku=None):
@@ -1478,7 +1482,7 @@ class Kirjaaja:
         k = h.kierto
         suunta = "vastapaivaan" if s["merkki"] > 0 else ("myotapaivaan" if s["merkki"] < 0 else "suunta ?")
         if s["kierre"] is None:
-            self._tulosta(f"          heitto {n} kierre: omega {k['omega_deg_s']:+.0f} deg/s ({suunta}), hog-hog-aikaa ei saatu")
+            self._tulosta(f"          heitto {n} kierre: omega {k['omega_deg_s']:+.0f} deg/s ({suunta}), " + ("kierroksia ei lasketa: kivi pysahtyi matkalle tai poltettiin" if s["poikkeava"] else "hog-hog-aikaa ei saatu"))
         else:
             lahde = "mitattu videosta" if s["kierre_mitattu"] else "arvioitu mallilla (kaukopaan hog-ylitysta ei loytynyt)"
             sd = f" +-{k['omega_sd_deg_s']:.0f}" if k.get("omega_sd_deg_s") is not None else ""
@@ -1513,7 +1517,7 @@ class Kirjaaja:
         for h in list(an.heitot):
             tv = h.tviiva_f()
             out.append((h.tunnus, h.tila, h.viivat_lopullinen, h.kierto_tila, h.kauko_kierto_tila, h.vakiot_tila, h.kauko is not None, h.hog2_f is not None,
-                        None if h.kierre is None else round(h.kierre["N"], 2), h.f_alku, None if tv is None else round(tv, 1),
+                        None if h.kierre is None else round(h.kierre["N"], 2), None if h.kulku is None else (h.kulku["tila"], None if h.kulku["matka_ero"] is None else round(h.kulku["matka_ero"], 3)), h.f_alku, None if tv is None else round(tv, 1),
                         None if h.kauko is None else "lepo_kartta" in h.kauko))
         return tuple(out)
 
@@ -1536,6 +1540,9 @@ class Kirjaaja:
             osat.append(f"hog-viiva {k['f_hog2'] / fps:.2f} s ({k['hog2_lahde']}), nopeus {_pilkku(k['v_hog_cm_s'] / 100.0, 2) if k['v_hog_cm_s'] else '?'} m/s")
         if k.get("tormays"):
             osat.append(f"tormays {k['tormays']['f'] / fps:.1f} s")
+        if h.kulku is not None and h.kulku["tila"] != "normaali":
+            ero = "" if h.kulku["matka_ero"] is None else f" (matka {100.0 * h.kulku['matka_ero']:+.0f} %)"
+            osat.append({"poikkeava": "POIKKEAVA: kivi pysahtyi matkalle tai poltettiin", "epavarma": "nopeus hog-viivalla epavarma"}[h.kulku["tila"]] + ero)
         self._tulosta(f"          heitto {n} kaukopaa: " + ", ".join(osat))
         kk = h.kauko_kierto
         if kk is not None and "virhe" not in kk:
@@ -1696,9 +1703,11 @@ class Kirjaaja:
             rivi += ["", "", 0, "", "", ""]
         rivi += [N(None if s is None else s["liuku_merkista_cm"], 1), N(None if s is None else s["heitto_merkista_cm"], 1)]
         X_h = None if k is None else k.get("X_hog2")
-        v_h = k["v_hog_cm_s"] if k is not None and k.get("hog2_lahde") == "B-rata" and k.get("v_hog_cm_s") else None
+        ku = getattr(h, "kulku", None)
+        v_h = k["v_hog_cm_s"] if k is not None and k.get("hog2_lahde") == "B-rata" and k.get("v_hog_cm_s") and (ku is None or ku["tila"] == "normaali") else None
         rivi += [N(None if X_h is None else -X_h, 1), N(None if v_h is None else v_h / 100.0, 3)]
         rivi.append(N(None if r is None else r.get("p_lukitus"), 3))
+        rivi += ["" if ku is None else ku["tila"], N(None if ku is None or ku["matka_ero"] is None else 100.0 * ku["matka_ero"], 1)]
         return rivi
 
     def _kirjoita_csv(self, an):

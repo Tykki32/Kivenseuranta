@@ -168,7 +168,7 @@ def paneelin_rivit(h, s, kierre_paalla=True):
     kierre = _luku(s["kierre"], 1) if s["kierre"] is not None else "?"
     kierre_lisa = ""
     if s["kierre"] is None and kierre_paalla:
-        kierre_lisa = "mitataan" if h.kierto_tila in (None, "kaynnissa") else "ei saatu"
+        kierre_lisa = "mitataan" if h.kierto_tila in (None, "kaynnissa") else ("matka poikkeava" if s.get("poikkeava") else "ei saatu")
     elif s["kierre"] is not None:
         kauko_kesken = h.kauko is None and h.saapuminen in (None, "haku", "loytyi") and h.kauko_kierto_tila != "valmis"            # kaukopaan mittaus tarkentaa viela
         sg = f"±{_luku(s['kierre_sigma'], 1)}" if s.get("kierre_sigma") is not None else ""                                     # epavarmuus kierroksina (1 sigma)
@@ -197,7 +197,7 @@ def paneelin_rivit(h, s, kierre_paalla=True):
         (f"Irroitus: {_luku(s['irr_hog_m'], 1)}m", VARI_VALKOINEN, ""),
         (f"Nopeus: Ennen {_luku(s['v_ennen'], 2)} m/s Jälkeen {_luku(s['v_jalkeen'], 2)} m/s", VARI_VALKOINEN, ""),
         (f"Hog-hog: {_luku(s['hh_s'], 1) + ' s' if s.get('hh_s') is not None else '?'}", VARI_VALKOINEN,                         # arvio heti nopeudesta, mitattu kun kivi ylittaa kaukopaan hog-viivan
-         ("mitattu" if s.get("hh_mitattu") else "arvio") if s.get("hh_s") is not None else "ei yllä"),
+         ("mitattu" if s.get("hh_mitattu") else "arvio") if s.get("hh_s") is not None else ("pysähtyi tai poltettu" if s.get("poikkeava") else "ei yllä")),
     ]
     return rivit
 
