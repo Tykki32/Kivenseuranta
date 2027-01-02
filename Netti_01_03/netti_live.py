@@ -1424,7 +1424,7 @@ class Kirjaaja:
                "hog2_X_cm", "nopeus_hog2_m_s",
                # kierrosmaara lukittu kahvan kulmiin (kierre_lahde = kulmista): todennakoisyys, etta kokonaiset kierrokset ovat oikein; tyhja = ei lukittu
                "kierre_lukitus_p",
-               # kiven matka hog-viivalta hog-viivalle (netti_seuranta.heiton_kulku): normaali | poikkeava (kivi pysahtyi matkalle tai poltettiin ja se siirrettiin perille: hog2_s ja nopeus_hog2_cm_s ovat oikeita
+               # kiven matka hog-viivalta hog-viivalle (netti_seuranta.heiton_kulku): normaali | poikkeava (kivi pysahtyi matkalle tai poltettiin ja se siirrettiin perille, tai kivi on sellaisen heiton, jota ohjelma ei havainnut: hog2_s ja nopeus_hog2_cm_s ovat oikeita
                # havaintoja, mutta eivat kerro heitosta; hog-hog-aika, kierrokset ja vakiot tyhjia) | epavarma (nopeus kaukopaan viivalla mitattu liian pieneksi) | tyhja = ylitysta ei mitattu. matka_ero_pros: nopeuksista
                # ja ajasta laskettu viivojen vali verrattuna oikeaan (21,82 m)
                "kulku", "matka_ero_pros",
@@ -1556,7 +1556,7 @@ class Kirjaaja:
         k = h.kierto
         suunta = "vastapaivaan" if s["merkki"] > 0 else ("myotapaivaan" if s["merkki"] < 0 else "suunta ?")
         if s["kierre"] is None:
-            self._tulosta(f"          heitto {n} kierre: omega {k['omega_deg_s']:+.0f} deg/s ({suunta}), " + ("kierroksia ei lasketa: kivi pysahtyi matkalle tai poltettiin" if s["poikkeava"] else "hog-hog-aikaa ei saatu"))
+            self._tulosta(f"          heitto {n} kierre: omega {k['omega_deg_s']:+.0f} deg/s ({suunta}), " + ("kierroksia ei lasketa: kivi pysahtyi matkalle, poltettiin tai kuuluu havaitsematta jaaneelle heitolle" if s["poikkeava"] else "hog-hog-aikaa ei saatu"))
         else:
             lahde = "mitattu videosta" if s["kierre_mitattu"] else "arvioitu mallilla (kaukopaan hog-ylitysta ei loytynyt)"
             sd = f" +-{k['omega_sd_deg_s']:.0f}" if k.get("omega_sd_deg_s") is not None else ""
@@ -1616,7 +1616,7 @@ class Kirjaaja:
             osat.append(f"tormays {k['tormays']['f'] / fps:.1f} s")
         if h.kulku is not None and h.kulku["tila"] != "normaali":
             ero = "" if h.kulku["matka_ero"] is None else f" (matka {100.0 * h.kulku['matka_ero']:+.0f} %)"
-            osat.append({"poikkeava": "POIKKEAVA: kivi pysahtyi matkalle tai poltettiin", "epavarma": "nopeus hog-viivalla epavarma"}[h.kulku["tila"]] + ero)
+            osat.append({"poikkeava": "POIKKEAVA: kivi pysahtyi matkalle, poltettiin tai kuuluu havaitsematta jaaneelle heitolle", "epavarma": "nopeus hog-viivalla epavarma"}[h.kulku["tila"]] + ero)
         self._tulosta(f"          heitto {n} kaukopaa: " + ", ".join(osat))
         kk = h.kauko_kierto
         if kk is not None and "virhe" not in kk:

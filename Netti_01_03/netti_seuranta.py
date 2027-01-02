@@ -2414,7 +2414,7 @@ def heiton_kulku(h, fps):
     """Kiven matka hog-viivalta hog-viivalle: dict(tila, matka_ero) tai None, jos kaukopaan ylitysta ei ole. matka_ero = nopeuksista ja ajasta laskettu hog-viivojen vali / 21,82 m - 1 (None, jos
     nopeutta kaukopaan viivalla ei ole mitattu).
     "normaali"   aika ja nopeudet sopivat yhteen
-    "poikkeava"  kivi viipyi matkalla liian kauan tai tuli perille nopeampana kuin lahti: se pysahtyi matkalle tai poltettiin, ja se siirrettiin perille. Ylitysaika ja nopeus ovat oikeita havaintoja, mutta
+    "poikkeava"  kivi viipyi matkalla liian kauan tai tuli perille nopeampana kuin lahti: se pysahtyi matkalle tai poltettiin, ja se siirrettiin perille, tai kivi on sellaisen heiton, jota ohjelma ei havainnut. Ylitysaika ja nopeus ovat oikeita havaintoja, mutta
                  eivat kerro heitosta: niista ei lasketa hog-hog-aikaa, kierroksia, kaartoa eika kiven vakioita
     "epavarma"   aika on liian lyhyt nopeuksiin nahden: nopeus viivalla on mitattu liian pieneksi (esim. kivi tormasi viivalla)"""
     if getattr(h, "hog1_f", None) is None or getattr(h, "hog2_f", None) is None:
@@ -3120,7 +3120,7 @@ class Analyysi:
         if k is None or "virhe" in k or "pisteet" not in k or h.kauko_kierto_tila == "kaynnissa":
             return
         if poikkeava_kulku(h):                                     # siirretyn kiven rata ei kerro kiven eika jaan kitkasta
-            self._aseta_vakiot(h, dict(ok=False, syy="kivi pysahtyi matkalle tai poltettiin"))
+            self._aseta_vakiot(h, dict(ok=False, syy="kivi pysahtyi matkalle, poltettiin tai kuuluu havaitsematta jaaneelle heitolle"))
             return
         args, lahde = vakiot_argumentit(k, h.kauko_kierto, h.kierre, h.hog2_f, self.fps)
         args["irr"] = self._irr_tarkistus_argumentit(h)
