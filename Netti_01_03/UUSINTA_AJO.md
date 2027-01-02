@@ -74,7 +74,7 @@ docker run -d --name kivenseuranta_uusinta --stop-timeout 90 \
 docker logs -f kivenseuranta_uusinta
 ```
 
-Kontti näkee vain kansion `uusinta`, joten vanhat tulokset, kalibroinnit ja `kasitellyt.json` eivät voi muuttua. Lisää samat asetukset kuin tavallisessa kontissasi, esim. `-e NETTI_KIERRE_VERKKO=1` (muuten kierre mitataan vanhalla tavalla) tai `--device=/dev/dri`.
+Kontti näkee vain kansion `uusinta`, joten vanhat tulokset, kalibroinnit ja `kasitellyt.json` eivät voi muuttua. Kierre mitataan oletuksena neuroverkolla; `-e NETTI_KIERRE_VERKKO=0` palauttaa vanhan mittauksen. Lisää muut asetukset samoin kuin tavallisessa kontissasi, esim. `--device=/dev/dri`.
 Jos tarvitset vain CSV:t, `-e NETTI_VIDEO=0` jättää mp4:n pois. Selainnäkymä on portissa 63895. Jos tulee virhe `port is already allocated`, aja `docker rm kivenseuranta_uusinta` ja vaihda komennossa luku 63895 johonkin vapaaseen porttiin.
 
 Pelit ajetaan yksi kerrallaan. Tavallinen kontti kannattaa pysäyttää siksi aikaa, jos palvelin ei jaksa kahta analyysia. Kun lokissa ei ole enää ajettavaa:
