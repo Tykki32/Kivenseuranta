@@ -31,6 +31,8 @@ HETKI_S = 1.5            # pään viimeinen heitto: pelaajat keräävät kivet h
 KULKU_ALKU_S = 8.0       # heitetyn kiven kulku haetaan löydöistä aikaisintaan näin kauan lähdöstä ...
 KULKU_TAUKO_S = 6.0      # ... ja kivi saa olla peitossa enintään näin kauan
 TAAKSE_CM = 8.0          # osuman siirtämä kivi ei voi tulla heittäjää kohti tätä enempää
+TONAISY_CM = 15.0        # löytö näin lähellä ennen heittoa ollutta samanväristä kiveä on tuo kivi tönäistynä (kivet eivät mahdu näin lähelle toisiaan) ...
+TONAISY_S = 2.0          # ... ellei heitettyä kiveä näy muualla näin pitkään aikaan
 HALK_CM = 29.0           # kiven halkaisija: osumahetkellä keskipisteet ovat näin kaukana toisistaan
 ALUE_X, ALUE_Y = 250.0, (-215.0, 700.0)      # pelialue: |X| enintään, Y välillä (takaviiva -183 cm + kiven säde ja varaa)
 
@@ -75,6 +77,8 @@ def kulku(katselut, vari, ennen, f0, f1, fps):
                     break
                 muut = [m for m in muut if g - m[0] <= 2.0 * fps]; E = []
                 for x, y, p in Q:
+                    if dt <= TONAISY_S and any(np.hypot(x - e["X"], y - e["Y"]) <= TONAISY_CM for e in vanhat):
+                        continue
                     if v is None:
                         ok, d = abs(x - x0) <= 40.0 * dt + 5.0 and -260.0 * dt <= y - y0 <= 8.0, float(np.hypot(x - x0, y - y0))
                     else:
@@ -86,7 +90,7 @@ def kulku(katselut, vari, ennen, f0, f1, fps):
                         E.append((d + 60.0 * (1.0 - p), x, y))
                 if E:
                     _, x, y = min(E); v = ((x - x0) / dt, (y - y0) / dt); nop.append(float(np.hypot(*v))); dt_ed = dt; C.append((g, x, y)); kaytetyt.add((g, (x, y)))
-            n = len(C) + (C[0][2] - C[-1][2]) / 50.0
+            n = len(C) + 3.0 * sum(a[2] > 250.0 and b[2] < a[2] - 5.0 and b[0] - a[0] <= 1.1 * fps for a, b in zip(C, C[1:]))      # heitetty kivi lähestyy kaukaa ilman pitkiä katkoja
             if len(C) >= 5 and C[0][2] - C[-1][2] >= 40.0 and n > pisteet:
                 paras, pisteet = C, n
     return paras
