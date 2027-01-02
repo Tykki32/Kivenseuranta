@@ -34,7 +34,8 @@ TAAKSE_CM = 8.0          # osuman siirtämä kivi ei voi tulla heittäjää koht
 TONAISY_CM = 15.0        # löytö näin lähellä ennen heittoa ollutta samanväristä kiveä on tuo kivi tönäistynä (kivet eivät mahdu näin lähelle toisiaan) ...
 TONAISY_S = 2.0          # ... ellei heitettyä kiveä näy muualla näin pitkään aikaan
 HALK_CM = 29.0           # kiven halkaisija: osumahetkellä keskipisteet ovat näin kaukana toisistaan
-ALUE_X, ALUE_Y = 250.0, (-215.0, 700.0)      # pelialue: |X| enintään, Y välillä (takaviiva -183 cm + kiven säde ja varaa)
+ULOS_Y = -200.0          # takaviivan (-183 cm) yli kokonaan mennyt kivi ei ole pelissä
+ALUE_X, ALUE_Y = 250.0, (-215.0, 700.0)      # haettava alue: |X| enintään, Y välillä (takaviiva -183 cm + kiven säde ja varaa)
 
 
 def ryhmat(katselut, sade=SAMA_CM):
@@ -110,13 +111,14 @@ def pysahdys(C, fps):
     return None
 
 
-def reitilla(x, y, C):
-    """Lyhin etäisyys (cm) pisteestä heitetyn kiven reittiin. Katselujen välissä kivi on jatkanut suoraan, kunnes osui, joten jokaista askelta jatketaan vielä toisen mokoman."""
+def reitilla(x, y, C, suunta=None):
+    """Lyhin etäisyys (cm) pisteestä heitetyn kiven reittiin. Katselujen välissä kivi on jatkanut suoraan, kunnes osui, joten jokaista askelta jatketaan vielä toisen mokoman.
+    suunta = siirretyn kiven lähtösuunta: osuma ei lähetä kiveä tulosuuntaa vastaan, joten sellaiseen askeleeseen lisätään 30 cm."""
     d = [9e9]
     for (_, x0, y0), (_, x1, y1) in zip(C, C[1:]):
         v = np.array([x1 - x0, y1 - y0]); n = float(np.hypot(*v))
         if n >= 4.0:
-            t = np.clip(((x - x0) * v[0] + (y - y0) * v[1]) / n ** 2, 0.0, 2.0); d.append(float(np.hypot(x0 + t * v[0] - x, y0 + t * v[1] - y)))
+            t = np.clip(((x - x0) * v[0] + (y - y0) * v[1]) / n ** 2, 0.0, 2.0); d.append(float(np.hypot(x0 + t * v[0] - x, y0 + t * v[1] - y)) + (30.0 if suunta is not None and float(v @ suunta) < 0.0 else 0.0))
     return min(d)
 
 
@@ -126,8 +128,18 @@ def osuma_hinta(r, e, C, muut=()):
     d = np.array([e[0] - r[0], e[1] - r[1]]); n = float(np.hypot(*d))
     if n < 1.0 or len(C) < 2 or C[0][2] - r[1] < 35.0:
         return 0.5
-    hinta = min(reitilla(r[0] - HALK_CM * d[0] / n, r[1] - HALK_CM * d[1] / n, C) / 15.0, 2.0)
+    hinta = min(reitilla(r[0] - HALK_CM * d[0] / n, r[1] - HALK_CM * d[1] / n, C, d) / 15.0, 2.0)
     return min(hinta, 0.6) if any(m[1] > r[1] - 10.0 and reitilla(m[0], m[1], C) <= HALK_CM + 4.0 for m in muut) else hinta
+
+
+def valissa(r, jako, siirtyneet):
+    """Lähteneet kivet, jotka ovat voineet osua kiveen r: jos kiven uusi paikka tiedetään (jako), sen matkan pitää kulkea r:n vierestä"""
+    def osuu(m):
+        e = jako.get(m)
+        if e is None:
+            return True
+        v = np.array([e[0] - m[0], e[1] - m[1]]); t = np.clip(((r[0] - m[0]) * v[0] + (r[1] - m[1]) * v[1]) / max(float(v @ v), 1.0), 0.0, 1.0); return np.hypot(m[0] + t * v[0] - r[0], m[1] + t * v[1] - r[1]) <= HALK_CM + 4.0
+    return [m for m in siirtyneet if m != r and osuu(m)]
 
 
 class Asetelma:
@@ -198,19 +210,24 @@ class LepoAsetelma:
 
     def _valitse(self, f, U):
         omat = sorted((k for k in U if k["vari"] == self.vari), key=lambda q: (-q["n"], -q["p"])); poist = [(e["X"], e["Y"]) for e in self.ennen if e["vari"] == self.vari and lahin(e, self.jalkeen) is None]
-        E = [(k["X"], k["Y"]) for k in omat]; C = self.kulku = self._kulku(f)
+        E = [(k["X"], k["Y"]) for k in omat if k["Y"] > ULOS_Y]; C = self.kulku = self._kulku(f)
         self.tulos = dict(ehdokkaat=E, f_vahv=int(f), uusia=len(E), poistuneita=len(poist), **self._ratkaise(E[:5], poist, C, f, [(e["X"], e["Y"]) for e in self.ennen if lahin(e, self.jalkeen) is None]))
 
     def _ratkaise(self, E, R, C, f, siirtyneet=()):
         """Mikä uusista kivistä on heitetty: dict(heitetty = (X, Y) tai None, peruste). Oma kivi, joka oli paikallaan ennen heittoa ja on nyt poissa (R), on voinut siirtyä uuteen paikkaan, ja silloin heitetty kivi on toinen uusista
         tai mennyt läpi. Jokaiselle vaihtoehdolle lasketaan hinta: sopiiko se löydöistä ketjutettuun kulkuun (C) ja osuman geometriaan."""
         purku = self.n_enint >= 3 and 2 * len(self.jalkeen) <= self.n_enint      # kiviä on kadonnut paljon: pää on ehkä ohi ja kivet kerätään pois
-        if len(E) == 1 and not R and not purku:
-            return dict(heitetty=E[0], peruste="ainoa uusi")
         P = pysahdys(C, self.a.fps); loppu = P[1:] if P else C[-1][1:] if C else None; lepo = P is not None and (purku or f - P[0] <= 3.0 * self.a.fps)
-        ulos = P is None and bool(C) and (loppu[1] <= -130.0 or max(abs(q[1]) for q in C) >= 185.0)
+        ulos = P is None and bool(C) and (loppu[1] <= -130.0 or max(abs(q[1]) for q in C) >= 185.0) or loppu is not None and loppu[1] <= ULOS_Y
+        if len(E) == 1 and not R and not purku:
+            if ulos and reitilla(*E[0], C) > 20.0:      # kulku jatkui ulos eikä käynyt uuden kiven kohdalla: kivi oli siinä jo ennen heittoa, mutta jäi löytymättä
+                return dict(heitetty=None, peruste="läpi")
+            return dict(heitetty=E[0], peruste="ainoa uusi")
         if not E:
-            return dict(heitetty=loppu if lepo and loppu[1] >= ALUE_Y[0] + 20.0 else None, peruste="läpi" if ulos else "kulku")
+            T = [q for q in C if P is None or q[0] <= P[0]]; peitto = max([b[0] - a[0] for a, b in zip(T, T[1:]) if b[2] < 250.0] or [0.0]) > 2.0 * self.a.fps
+            if lepo and peitto and any(np.hypot(r[0] - loppu[0], r[1] - loppu[1]) < 60.0 for r in R):       # tauon jälkeen nähty kivi voi olla vanha, jota pelaaja siirtää
+                lepo = False
+            return dict(heitetty=loppu if lepo and loppu[1] > ULOS_Y else None, peruste="läpi" if ulos else "kulku")
         V = [(e, 0.0 if loppu is not None and np.hypot(e[0] - loppu[0], e[1] - loppu[1]) <= 12.0 else 1.4 if P or ulos else 0.5) for e in E]
         if ulos:
             V.append((None, 0.0))
@@ -220,7 +237,7 @@ class LepoAsetelma:
         for h, hinta in V:
             muut = [e for e in E if e != h]; paras = 9.0
             for jako in itertools.permutations(R[:4] + [None] * len(muut), len(muut)):
-                paras = min(paras, sum(2.5 if r is None or e[1] - r[1] > TAAKSE_CM else osuma_hinta(r, e, C, [m for m in siirtyneet if np.hypot(m[0] - r[0], m[1] - r[1]) > 1.0]) for r, e in zip(jako, muut)))
+                paras = min(paras, sum(2.5 if r is None or e[1] - r[1] > TAAKSE_CM else osuma_hinta(r, e, C, valissa(r, dict(zip(jako, muut)), siirtyneet)) for r, e in zip(jako, muut)))
             L.append((hinta + paras, h, hinta))
         L.sort(key=lambda q: q[0])
         if purku and L[0][2] >= 0.5:                           # pelaajat ovat jo siirtäneet kiviä, eikä kulku vahvista paikkaa
