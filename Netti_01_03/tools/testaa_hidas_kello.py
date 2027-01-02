@@ -49,8 +49,9 @@ def main():
     tarkista("kaikki nopeudet 17 % pienia -> epailyttava", tila([heitto(k, 0.83) for k in range(20)]) == ehk.EPAILYTTAVA)
     tarkista("5 / 17 heitosta (kuten THeEAsTpjXo) -> epailyttava", tila([heitto(k, 0.83 if k < 5 else 1.0) for k in range(17)]) == ehk.EPAILYTTAVA)
     tarkista("kaikki 10 % pienia (alle heittokohtaisen rajan) -> tarkista", tila([heitto(k, 0.90) for k in range(20)]) == ehk.TARKISTA)
-    tarkista("yksi poikkeava -> tarkista", tila([heitto(k, 0.83 if k == 3 else 1.0) for k in range(20)]) == ehk.TARKISTA)
-    tarkista("liian suuret nopeudet eivat ole tama virhe", tila([heitto(k, 1.25) for k in range(20)]) == ehk.OK)
+    tarkista("yksittainen mittausvirhe (1 / 20, 2 / 61) -> ok", tila([heitto(k, 0.83 if k == 3 else 1.0) for k in range(20)]) == tila([heitto(k, 0.83 if k < 2 else 1.0) for k in range(61)]) == ehk.OK)
+    tarkista("2 / 21 poikkeaa -> tarkista", tila([heitto(k, 0.83 if k < 2 else 1.0) for k in range(21)]) == ehk.TARKISTA)
+    tarkista("liian suuret nopeudet (kuten 4hX6eJKux18) -> tarkista, ei epailyttava", tila([heitto(k, 1.5) for k in range(15)]) == ehk.TARKISTA)
     tarkista("alle 5 mitattua heittoa tai ekstrapoloitu ylitys -> ei arviota", tila([heitto(k, 0.83) for k in range(4)] + [heitto(k, 0.83, "ekstrapolointi") for k in range(20)]) == ehk.EI_ARVIOTA)
 
     with tempfile.TemporaryDirectory() as d:

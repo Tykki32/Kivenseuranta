@@ -21,7 +21,8 @@ import sys
 
 MATKA_M = 21.82            # hog-viivojen keskiviivojen vali, jolla ohjelma ajoittaa ylitykset: (HOUSE_DISTANCE_CM - 2 * HOG_KESKI_CM) / 100 (netti_seuranta.py)
 RAJA = 0.08                # heiton ero, jonka yli heitto poikkeaa
-MEDIAANI_RAJA = 0.04       # koko pelin mediaaniero, jonka yli peli kannattaa tarkistaa, vaikka yksittaiset heitot eivat ylita RAJAa
+MEDIAANI_RAJA = 0.04       # koko pelin mediaaniero (kumpaan suuntaan tahansa), jonka yli peli kannattaa tarkistaa, vaikka yksittaiset heitot eivat ylita RAJAa
+TARKISTA_OSUUS = 0.05      # tarkista: poikkeavia (kumpaan suuntaan tahansa) vahintaan tama osuus ja vahintaan 2. Kunnossa olevissa peleissa yksittaisia mittausvirheita on 0-4 % heitoista
 OSUUS_RAJA = 0.10          # epailyttava: poikkeavia vahintaan tama osuus ja vahintaan 2
 MIN_HEITTOJA = 5           # alle taman ei arvioida
 AIKA_MIN_S, AIKA_MAX_S = 3.0, 40.0
@@ -54,16 +55,17 @@ def arvioi(rivit):
     erot = [(r.get("heitto"), e) for r in rivit for e in [heiton_ero(r)] if e is not None]
     n = len(erot)
     poikkeavat = [(h, e) for h, e in erot if e[0] > RAJA]
+    vastakkaisia = sum(e[0] < -RAJA for _, e in erot)          # liian suuri nopeus tai liian pitka hog-hog-aika: jokin muu vika kuin tama kello
     med = statistics.median(e[0] for _, e in erot) if erot else None
     if n < MIN_HEITTOJA:
         tila = EI_ARVIOTA
     elif len(poikkeavat) >= 2 and len(poikkeavat) >= OSUUS_RAJA * n:
         tila = EPAILYTTAVA
-    elif poikkeavat or med > MEDIAANI_RAJA:
+    elif abs(med) > MEDIAANI_RAJA or (len(poikkeavat) + vastakkaisia >= 2 and len(poikkeavat) + vastakkaisia >= TARKISTA_OSUUS * n):
         tila = TARKISTA
     else:
         tila = OK
-    return dict(tila=tila, heittoja=len(rivit), n=n, poikkeavia=len(poikkeavat), vastakkaisia=sum(e[0] < -RAJA for _, e in erot), mediaani=med, heitot=poikkeavat)
+    return dict(tila=tila, heittoja=len(rivit), n=n, poikkeavia=len(poikkeavat), vastakkaisia=vastakkaisia, mediaani=med, heitot=poikkeavat)
 
 
 def lue(polku):

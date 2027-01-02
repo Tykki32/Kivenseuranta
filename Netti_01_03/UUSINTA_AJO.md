@@ -18,10 +18,10 @@ Väärin ovat heittopään radasta lasketut nopeudet (`nopeus_hog1_m_s`, `nopeus
 
 ## 1. Rakenna korjattu kuva
 
-Kopioi kansio `Netti_01_03` palvelimelle ja rakenna se uudella nimellä, niin käytössä oleva kuva säilyy:
+Hae GitHubista uusin `Netti_01_03`, jossa on tiedosto `tools/etsi_hidas_kello.py`, ja kopioi se palvelimelle omaan kansioon `Netti_01_03_kello`. Palvelimella ennestään oleva `Netti_01_03` voi olla vanha versio ilman korjausta. Rakenna kuva uudella nimellä, niin käytössä oleva kuva säilyy:
 
 ```bash
-cd /mnt/user/kivenseuranta/Netti_01_03
+cd /mnt/user/kivenseuranta/Netti_01_03_kello
 docker build -t kivenseuranta:01_03_kello .
 docker run --rm --entrypoint grep kivenseuranta:01_03_kello -c KOPIO_OSUUS_LIIKE /app/netti_seuranta.py
 ```
@@ -42,9 +42,9 @@ Skripti toimii myös ilman Dockeria millä tahansa koneella, jossa on Python: `p
 | Tila | Merkitys |
 |---|---|
 | `EPÄILYTTÄVÄ` | Vähintään 2 heittoa ja 10 % heitoista poikkeaa yli 8 %. Aja uudelleen |
-| `TARKISTA` | Yksi poikkeava heitto, tai koko pelin mediaani on yli 4 %. Katso tulosteesta, onko kyse yhdestä mittausvirheestä |
+| `TARKISTA` | Koko pelin mediaani on yli 4 % jompaankumpaan suuntaan, tai vähintään 2 heittoa ja 5 % heitoista poikkeaa. Jos mediaani on selvästi miinuksella, nopeudet ovat liian suuria ja vika on jokin muu kuin tämä |
 | `ei arviota` | Alle 5 heittoa, joissa molempien hog-viivojen ylitys ja nopeus on mitattu |
-| `ok` | Poikkeamaa ei näy |
+| `ok` | Poikkeamaa ei näy. Yksittäisiä mittausvirheitä voi olla (`poikkeavia`-sarake) |
 
 Poikkeama on hog–hog-ajasta laskettu keskinopeus verrattuna nopeuksien `nopeus_hog1_m_s` ja `nopeus_hog2_cm_s` keskiarvoon. Jos sarakkeessa `vastakk.` on yhtä paljon heittoja kuin poikkeavia, syy on luultavasti mittauksen hajonta eikä kello.
 Skripti ei tunnista hallia, vaan käy läpi kaikki heitto-CSV:t. Peli, jossa vain muutama heitto on lievästi väärin, voi jäädä huomaamatta.
