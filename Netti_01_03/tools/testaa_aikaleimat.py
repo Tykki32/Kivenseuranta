@@ -187,7 +187,7 @@ def testaa_kaukopaa():
     tarkista("jokaista Aikajana-kutsua edeltaa aseta_aikaperusta", len(kutsut) == 3 and all(any("aseta_aikaperusta(" in r for r in rivit[max(0, i - 9):i]) for i in kutsut), str(kutsut))
 
 
-def epatasainen_rata(kamera, siemen=0, vaihto=None, a=0.5, Y_irr=480.0):
+def epatasainen_rata(kamera, siemen=0, vaihto=None, a=0.5, Y_irr=480.0, kohina=0.3):
     """Kivi, jota tyonnetaan (a m/s2) kohtaan Y_irr, 60 r/s -videossa, josta analysoidaan joka toinen ruutu. kamera: 50 = 50 r/s -kamera, 6 = joka kuudes ruutu on edellisen kopio, None = 60 r/s ilman kopioita.
     vaihto = analyysiruutu, josta alkaen kopion paikka siirtyy. Palauttaa ruudut, kuvaushetkien poikkeamat (s, keskiarvo 0) ja paikat."""
     f = np.arange(0, 130, dtype=float)
@@ -205,7 +205,7 @@ def epatasainen_rata(kamera, siemen=0, vaihto=None, a=0.5, Y_irr=480.0):
         Yh.append(y)
         y += v * 0.001
         v += (100.0 * a if 250.0 < y < Y_irr else -7.0) * 0.001
-    Y = np.interp(tau, hienot, Yh) + np.random.default_rng(siemen).normal(0, 0.3, len(f))
+    Y = np.interp(tau, hienot, Yh) + np.random.default_rng(siemen).normal(0, kohina, len(f))
     ei = np.random.default_rng(50 + siemen).random(len(f)) > 0.08
     o = tau - f / 30.0
     return f[ei], (o - o[ei].mean())[ei], Y[ei]
@@ -230,6 +230,14 @@ def testaa_epatasainen_vali():
                 lista.append(abs(r["Y_r"] - 480.0))
         tarkista(f"{nimi}: kuvaushetken virhe {max(ennen):.1f} -> {max(jalkeen):.1f} ms", min(ennen) > 4.0 and max(jalkeen) < 3.0)
         tarkista(f"{nimi}: irroituksen virhe enintaan {max(irr_j):.0f} cm (tasaisella kellolla {max(irr_e):.0f} cm)", max(irr_j) <= 40.0)
+    huonompia = 0
+    for kamera in (50, 6, None):
+        for kohina in (0.45, 0.8, 1.3):
+            for s in range(3):
+                f, o, Y = epatasainen_rata(kamera, s, kohina=kohina)
+                e = ap.Aikajana(f, Y, kello=True).aika(f) - f / 30.0 - o
+                huonompia += float(np.std(e)) > float(np.std(o)) + 1e-4
+    tarkista("kohinainen rata: korjaus ei tee ajoista huonompia kuin tasainen kello", huonompia == 0)
     f, o, Y = epatasainen_rata(None)
     tarkista("tasainen ruutuvali: ei korjausta", ap.vaihesiirrot(f, Y) is None and np.array_equal(ap.Aikajana(f, Y, kello=True).aika(f), f / 30.0))
     tarkista("lyhyt rata tai paikallaan oleva kivi: ei korjausta", ap.vaihesiirrot(f[:20], Y[:20]) is None and ap.vaihesiirrot(f, Y * 0 + np.random.default_rng(1).normal(0, 0.5, len(f))) is None)

@@ -40,6 +40,8 @@ VAIHE_SIGMA_KELLO_S = 0.025   # ... kuvaushetken tavallinen poikkeama kellosta (
 VAIHE_V_MIN_CM_S = 60.0       # ... hitaammalla kivella poikkeama ei erotu paikan kohinasta
 VAIHE_MIN_N = 30              # ... naytteita vahintaan
 VAIHE_MIN_S = 0.003           # ... poikkeaman itseisarvon mediaani vahintaan tama ja
+VAIHE_MAX_JAANNOS_CM = 0.5    # ... korjatun radan hajonta (1,48 MAD) paikallisesta paraabelista enintaan taman verran: oikein luettu ajoitus jattaa jaljelle vain sovituksen kohinan (0,2-0,35 cm); kohinaisesta
+                              # radasta ruutujen valeja ei voi lukea, ja korjaus tekisi ajoista huonommat
 VAIHE_MAX_JAANNOS = 0.7       # ... radan epatasaisuuden pienennyttava vahintaan tahan osaan; muuten ruutuvali on tasainen eika mitaan korjata
 ASKEL_RAJA = 0.35             # ... ja ennustejaannoksen sallittu poikkeama kokonaisesta askelmaarasta (osuus askelesta), jotta se luetaan askelvirheeksi
 
@@ -241,9 +243,9 @@ def vaihesiirrot(f, Y):
         u = _epatasaisuus(t + o, Y, v)
         jaannos = float(np.nanmedian(np.abs(u))) if np.isfinite(u).sum() >= VAIHE_MIN_N else np.inf
         if paras is None or jaannos < paras[0]:
-            paras = jaannos, o
-    jaannos, o = paras
-    if not jaannos <= VAIHE_MAX_JAANNOS * float(np.nanmedian(np.abs(u0))) or float(np.median(np.abs(o[np.isfinite(u0)]))) < VAIHE_MIN_S:
+            paras = jaannos, o, 1.4826 * float(np.nanmedian(np.abs(u * v)))
+    jaannos, o, hajonta = paras
+    if not hajonta <= VAIHE_MAX_JAANNOS_CM or not jaannos <= VAIHE_MAX_JAANNOS * float(np.nanmedian(np.abs(u0))) or float(np.median(np.abs(o[np.isfinite(u0)]))) < VAIHE_MIN_S:
         return None
     return o
 
