@@ -22,9 +22,9 @@ class Aineisto:
         for a, k in enumerate(kansiot):
             I = np.load(os.path.join(k, "indeksi.npz")); self.raaka.append(np.memmap(os.path.join(k, "kuvat.bin"), np.uint8, "r")); q = I["kuvat"].copy(); n = len(q); q[:, 0] += len(self.pelit); K.append(q); al = I["alku"]; W.append(np.column_stack([np.full(n, a), al[:-1], al[1:]])); nk = len(I["pelit"])
             self.pelit += [str(p) for p in I["pelit"]]; self.puolet += [str(p) for p in I["puolet"]]; self.tausta += [I[f"tausta{i}"] for i in range(nk)]; self.sall += [I[f"sallittu{i}"] for i in range(nk)]
-            J = I["kivet"]; self.kivet += np.split(J[:, 1:], np.searchsorted(J[:, 0], np.arange(1, n))); J = I["ohita"]; self.ohi += np.split(J[:, 1:3], np.searchsorted(J[:, 0], np.arange(1, n)))
+            J = I["kivet"]; J = J if J.shape[1] == 10 else np.insert(J, 7, -1.0, 1); self.kivet += np.split(J[:, 1:], np.searchsorted(J[:, 0], np.arange(1, n))); J = I["ohita"]; self.ohi += np.split(J[:, 1:3], np.searchsorted(J[:, 0], np.arange(1, n)))
         self.kuvat, self.missa = np.concatenate(K), np.concatenate(W); t = np.array([self.pelit[c] in testi for c in self.kuvat[:, 0]]); self.opetus, self.testi = np.nonzero(~t)[0], np.nonzero(t)[0]; self.kam = {c: np.nonzero(self.kuvat[:, 0] == c)[0] for c in range(len(self.pelit))}
-        self.hyvat = {c: [(i, q) for i in ix for q, s in enumerate(self.kivet[i]) if s[4] >= 0.8 and s[5] > 5 and s[2] >= 0 and s[6] >= 0.4] for c, ix in self.kam.items()}
+        self.hyvat = {c: [(i, q) for i in ix for q, s in enumerate(self.kivet[i]) if s[4] >= 0.8 and s[5] > 5 and s[2] >= 0 and (s[6] >= 0.4 or s[6] < 0)] for c, ix in self.kam.items()}
 
     def kuva(self, i):
         a, b, c = self.missa[i]; return cv2.imdecode(np.asarray(self.raaka[a][b:c]), cv2.IMREAD_COLOR)
@@ -47,7 +47,7 @@ def nayte(D, i, r, lisaa=True):
             j, q = D.hyvat[c][r.integers(len(D.hyvat[c]))]; s = D.kivet[j][q]; sx, sy = s[0], s[1]; dx, dy = int(r.integers(-22, 23)), int(r.integers(-h // 2, h // 2)); x, y = sx + dx, sy + dy
             if not (12 <= x < w - 12 and 12 <= y < h - 12 and 14 <= sx < w - 14 and 14 <= sy < h - 14) or not sall[int(y), int(x)] or any(np.hypot(x - k[0], y - k[1]) < 17 for k in kivet):
                 continue
-            g = D.kuva(j); a = D.etuala(g, c) * kivialue(sx, sy, h, w); a = np.roll(a, (dy, dx), (0, 1))[..., None]; u = np.roll(g, (dy, dx), (0, 1)).astype(np.float32); im = im * (1 - a) + u * a; kivet.append([x, y, s[2], 1.0]); ohi = [o for o in ohi if np.hypot(o[0] - x, o[1] - y) > 12]
+            g = D.kuva(j); a = D.etuala(g, c) * kivialue(sx, sy, h, w); a = np.roll(a, (dy, dx), (0, 1))[..., None]; u = np.roll(g, (dy, dx), (0, 1)).astype(np.float32); im = im * (1 - a) + u * a; kivet.append([x, y, s[2], 1.0 if s[6] >= 0.4 else 0.05]); ohi = [o for o in ohi if np.hypot(o[0] - x, o[1] - y) > 12]
     if lisaa and r.random() < 0.55:                                                 # pelaajia toisesta saman kameran kuvasta kivien päälle
         j = int(D.kam[c][r.integers(len(D.kam[c]))]); g = D.kuva(j); a = D.etuala(g, c)
         for k in D.kivet[j]:

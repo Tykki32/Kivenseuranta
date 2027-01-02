@@ -21,7 +21,8 @@ class Palat:
             if not n:
                 self.raaka.append(None); continue
             self.raaka.append(np.memmap(os.path.join(k, "palat.bin"), np.uint8, "r")); al = I["alku"]; self.missa.append(np.column_stack([np.full(n, a), al[:-1], al[1:]])); self.peli += [str(I["pelit"][c]) for c in I["palat"][:, 0]]
-            for L, J in ((self.kivet, I["kivet"]), (self.ohi, I["ohita"])):
+            KI = I["kivet"]; KI = KI if KI.shape[1] == 8 else np.insert(KI, 7, 0.0, 1)         # ensimmäisissä paketeissa ei ole kelvollisten pisteiden osuutta: paikkaa ei opeteta niistä
+            for L, J in ((self.kivet, KI), (self.ohi, I["ohita"])):
                 L += np.split(J[:, 1:], np.searchsorted(J[:, 0], np.arange(1, n)))
         self.missa = np.concatenate(self.missa); t = np.isin(self.peli, list(testi)); self.opetus, self.testi = np.nonzero(~t)[0], np.nonzero(t)[0]
 
