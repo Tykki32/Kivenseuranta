@@ -96,3 +96,32 @@ Uudelleen ajetun pelin pitää olla `ok`. Jos se on yhä `EPÄILYTTÄVÄ`, syy o
 Livenä analysoidun pelin ajat (`alku_s`) ja heittojen numerot voivat erota uudesta ajosta, koska tallenne alkaa eri kohdasta.
 
 Pelaajatilastoa varten kopioi uudet CSV:t kansioon `ulos`. Nimessä on ajon aika, joten ne eivät korvaa vanhoja.
+
+## 6. Kameroiden aikaero ja hog–hog-ajat
+
+Joissakin tallenteissa radan toisen pään kuva on toista jäljessä. Silloin hog–hog-aika on toiseen suuntaan heitetyillä kivillä liian lyhyt ja toiseen liian pitkä. Nopeudet ovat oikein, koska ne mitataan kummankin kameran omasta kuvasta.
+Vika on tallenteessa, joten uusinta-ajo ei auta. Erillinen skripti kertoo aikaeron, eikä kirjoita mitään:
+
+```bash
+docker run --rm --entrypoint python -v /mnt/user/kivenseuranta/ulos:/ulos:ro \
+  kivenseuranta:01_03 /app/tools/kameroiden_aikaero.py /ulos
+```
+
+| Tila | Merkitys |
+|---|---|
+| `AIKAERO` | Aikaero on vähintään 0,10 s ja pysyy pelin ajan samana. Ajat voi korjata |
+| `VAIHTELEE` | Aikaero muuttuu pelin aikana yli 0,20 s, joten sitä ei voi korjata yhdellä luvulla |
+| `KELLO VÄÄRIN` | Nopeudet ovat väärin (kohdat 1–5). Aja peli ensin uudelleen |
+| `ei arviota` | Mitattuja heittoja on alle 20 tai jommastakummasta päästä alle 8 |
+| `ok` | Aikaeroa ei ole, tai se on alle 0,10 s |
+
+Lisää `--tallenna`, niin jokaisesta `AIKAERO`-pelistä syntyy uusi tiedosto `<nimi>_aikaero.csv`. Alkuperäinen CSV ei muutu, eikä olemassa olevaa tiedostoa korvata:
+
+```bash
+docker run --rm --user 99:100 --entrypoint python -v /mnt/user/kivenseuranta/ulos:/ulos \
+  kivenseuranta:01_03 /app/tools/kameroiden_aikaero.py /ulos --tallenna /ulos
+```
+
+Uudessa tiedostossa `hog_hog_s` on korjattu. Lopussa ovat sarakkeet `hog_hog_alkup_s` (aika ennen korjausta) ja `kameroiden_aikaero_s`. Muut sarakkeet ovat ennallaan: `hog1_s`, `hog2_s` ja `pysahtyi_s` ovat videon aikoja, eikä kierteen tai miettimisajan lukuihin tehdä korjausta.
+
+Jos skripti `etsi_hidas_kello.py` merkitsee pelin epäilyttäväksi ja poikkeavat heitot ovat kaikki samasta päästä, kyse voi olla aikaerosta eikä kellosta. Tarkista se tällä skriptillä ennen uusinta-ajoa.
