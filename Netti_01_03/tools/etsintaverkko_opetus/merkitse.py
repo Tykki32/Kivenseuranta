@@ -154,6 +154,18 @@ def merkitse(D, al, T=None, kasin=None):
                 elif sis and g["n"] >= 3 or e < 0.8 * et and et > 10.0:
                     o[2].append((g["X"], g["Y"]))                             # joku on kiven edessä, tai kivi on vasta tulossa tai juuri lähdössä
             o[2] = [q for q in o[2] if not any(np.hypot(q[0] - k[0], q[1] - k[1]) < 14.0 for k in o[1])]
+    for p in R:                                                               # kivi näkyy jo hetken ennen kuin ohjelma alkaa seurata sitä: kohta auki, jos muuta merkintää ei ole
+        for r in R[p]:
+            j = r.F <= r.F[0] + fps if len(r.F) else np.zeros(0, bool)
+            if not r.kauko or j.sum() < 6 or np.ptp(r.F[j]) < 0.3 * fps:
+                continue
+            cx, cy = (np.polyfit(r.F[j] - r.F[0], r.P[j, n], 1) for n in (1, 2))
+            for s, kivet, ohi in out:
+                t = s["f"] - r.F[0]
+                if s["puoli"] == p and -1.5 * fps <= t < 0:
+                    X, Y = float(np.polyval(cx, t)), float(np.polyval(cy, t))
+                    if not any(np.hypot(X - k[0], Y - k[1]) < 30.0 for k in kivet):
+                        ohi.append((X, Y))
     for o in out:                                                             # kaksi kiveä ei mahdu alle 29 cm:n päähän toisistaan: lähekkäisistä merkinnöistä jää luotettavin
         L = []
         for k in sorted(o[1], key=lambda k: -(k[4] + 0.02 * min(k[5], 15.0))):
